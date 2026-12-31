@@ -1,5 +1,8 @@
 name: CI
 
+# Split as small as it goes: one runner per test file, all at the same time.
+# A new test file gets its own runner without anybody editing this file.
+
 on:
   push:
     branches: [main]
@@ -8,21 +11,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  check:
+  plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      # A throwaway database that exists only while these checks run.
-      TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    timeout-minutes: 5
+    outputs:
+      files: ${{ steps.list.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: list
+        run: |
+          files=$(find src -name '*.test.ts' | sort | jq -R . | jq -cs .)
+          count=$(jq length <<<"$files")
+          echo "$count test files"
+          # GitHub allows 256 jobs in one matrix. No tests at all is a mistake, not a pass.
+          [ "$count" -ge 1 ] && [ "$count" -le 256 ]
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+
+  static:
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [typecheck, build]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -31,5 +48,45 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
+      - run: pnpm run ${{ matrix.task }}
+
+  test:
+    name: test ${{ matrix.file }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        file: ${{ fromJSON(needs.plan.outputs.files) }}
+    env:
+      # A throwaway database that exists only while this job runs.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      TEST_FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Start the PostgreSQL that is already on the runner
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run "$TEST_FILE"
+
+  # One result to look at. It fails if anything above failed, was cancelled or was skipped.
+  ci:
+    name: CI result
+    if: always()
+    needs: [plan, static, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ]; done
