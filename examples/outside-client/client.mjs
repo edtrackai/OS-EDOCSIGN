@@ -1,0 +1,105 @@
+/**
+ * A stand-in for somebody else's software.
+ *
+ * It uses only what any language has: HTTP, JSON and SHA-256. It imports nothing
+ * from this package, so it proves the service can be used from outside. It is also
+ * the shortest worked example of the API.
+ */
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+
+export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/** One client per API key. Throws an error carrying `status` and `code` when a call is refused. */
+export function createClient({ baseUrl, apiKey }) {
+  async function call(method, path, { json, body, headers = {}, raw = false } = {}) {
+    const response = await fetch(new URL(path, baseUrl), {
+      method,
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        ...(json === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers,
+      },
+      body: json === undefined ? body : JSON.stringify(json),
+    });
+    if (!response.ok) {
+      const problem = await response.json().catch(() => ({}));
+      const code = problem.error?.code ?? 'unknown';
+      throw Object.assign(new Error(`${method} ${path} answered ${response.status} ${code}`), {
+        status: response.status,
+        code,
+      });
+    }
+    if (raw) return new Uint8Array(await response.arrayBuffer());
+    return response.status === 204 ? null : response.json();
+  }
+
+  const once = (key = randomUUID()) => ({ 'idempotency-key': key });
+
+  return {
+    uploadPdf: (bytes, filename, key) =>
+      call('POST', `/v1/documents?filename=${encodeURIComponent(filename)}`, {
+        body: bytes,
+        headers: { 'content-type': 'application/pdf', ...once(key) },
+      }),
+    createRequest: (input, key) => call('POST', '/v1/signature-requests', { json: input, headers: once(key) }),
+    getRequest: (id) => call('GET', `/v1/signature-requests/${id}`),
+    listRequests: (query = '') => call('GET', `/v1/signature-requests${query}`),
+    voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
+    evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
+    download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),
+    addWebhook: (url, events) => call('POST', '/v1/webhook-endpoints', { json: { url, events } }),
+  };
+}
+
+/** Does what the signing page does for a person who opens their emailed link and types their name. */
+export async function signFromLink(link) {
+  const url = new URL(link);
+  const token = new URLSearchParams(url.hash.slice(1)).get('t');
+  const requestId = url.pathname.split('/').pop();
+  const endpoint = new URL(`/link/sign/${requestId}`, url.origin);
+  const headers = { authorization: `Bearer ${token}` };
+
+  const opened = await fetch(endpoint, { headers });
+  if (!opened.ok) throw Object.assign(new Error('The signing link was refused'), { status: opened.status });
+  const view = await opened.json();
+
+  const shown = await fetch(new URL(`${endpoint.pathname}/document`, url.origin), { headers });
+  if (!shown.ok) throw Object.assign(new Error('The document was refused'), { status: shown.status });
+  if (sha256(new Uint8Array(await shown.arrayBuffer())) !== view.documentSha256) {
+    throw new Error('The document shown is not the one being signed');
+  }
+
+  const signed = await fetch(endpoint, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      signature: { method: 'typed', typedName: view.signerName },
+      consent: { version: view.consent.version, accepted: true },
+      documentSha256: view.documentSha256,
+    }),
+  });
+  if (!signed.ok) throw Object.assign(new Error('The signature was refused'), { status: signed.status });
+  return view;
+}
+
+/**
+ * Checks that a webhook really came from the service and is recent. `rawBody` must
+ * be the exact bytes received. Returns the event, or throws.
+ */
+export function verifyWebhook({ secret, headers, rawBody, now = Date.now() }) {
+  const id = headers['webhook-id'];
+  const timestamp = headers['webhook-timestamp'];
+  if (!id || !timestamp || Math.abs(now / 1000 - Number(timestamp)) > 300) {
+    throw new Error('The webhook is missing its headers or is too old');
+  }
+  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
+  const expected = createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest();
+  // During a secret rotation the header carries more than one signature.
+  const matches = String(headers['webhook-signature'] ?? '')
+    .split(' ')
+    .filter((part) => part.startsWith('v1,'))
+    .map((part) => Buffer.from(part.slice(3), 'base64'))
+    .some((given) => given.length === expected.length && timingSafeEqual(given, expected));
+  if (!matches) throw new Error('The webhook signature does not match');
+  return JSON.parse(rawBody);
+}
