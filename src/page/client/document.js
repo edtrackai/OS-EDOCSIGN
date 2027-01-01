@@ -1,0 +1,308 @@
+import { getDocument, PDFWorker } from './pdf/pdf.mjs';
+import { element, button, control } from './dom.js';
+import { percentages, sha256 } from './logic.js';
+import { navigationState, readingProgress, pageReadable, readingText, recommendedZoom, zoomLevels, pageRenderBudget } from './reading.js';
+import { isHarmlessPdfWarning } from './pdf-warnings.js';
+import { readTab, writeTab } from './session.js';
+
+/** PDF.js takes ownership of its input. Keep the verified bytes for retry and downloads. */
+export async function verifiedDocument(bytes, expected) {
+  if (expected && await sha256(bytes) !== expected) throw { code: 'hash' };
+  const listeners = new Set();
+  let incomplete = false, task, port, worker, pdf, failed, captureWarn;
+  const invalidate = () => {
+    incomplete = true;
+    for (const listener of listeners) listener();
+  };
+  let originalWarn;
+  async function destroy() {
+    try { if (task) await Promise.race([task.destroy(),failed,new Promise(resolve=>setTimeout(resolve,1000))]); }
+    catch { /* A failed worker may already be gone. */ }
+    finally {
+      worker?.destroy();
+      port?.terminate();
+      if (console.warn === captureWarn) console.warn = originalWarn;
+      task = port = worker = pdf = undefined;
+    }
+  }
+  async function open() {
+    incomplete = false;
+    port = new Worker(new URL('./pdf-worker-entry.js',import.meta.url), { type: 'module' });
+    worker = new PDFWorker({ port });
+    port.addEventListener('message', event => {
+      if (event.data?.incompleteDocument === true) invalidate();
+    });
+    failed = new Promise((_, reject) => {
+      port.addEventListener('error', () => { invalidate(); reject({ code: 'document_unreadable' }); }, { once: true });
+    });
+    failed.catch(() => {});
+    originalWarn = console.warn;
+    captureWarn = (...args) => {
+      if (typeof args[0] === 'string' && args[0].startsWith('Warning: ')) {
+        if (!isHarmlessPdfWarning(...args)) invalidate();
+      } else originalWarn.apply(console,args);
+    };
+    console.warn = captureWarn;
+    let timeout;
+    const deadline = new Promise((_,reject)=>{timeout=setTimeout(()=>reject({code:'connection'}),60000);});
+    try {
+      task = getDocument({
+        data: new Uint8Array(bytes.slice(0)), worker, isEvalSupported: false, useWasm: false,
+        enableXfa: false, disableFontFace: true, useSystemFonts: false,
+        disableWorkerRendering: true, isImageDecoderSupported: false,
+        cMapUrl: new URL('./pdf/cmaps/',import.meta.url).href, cMapPacked: true,
+        standardFontDataUrl: new URL('./pdf/standard_fonts/',import.meta.url).href, wasmUrl: new URL('./pdf/decoders/',import.meta.url).href, iccUrl: new URL('./pdf/iccs/',import.meta.url).href,
+        stopAtErrors: true,
+      });
+      pdf = await Promise.race([task.promise,failed,deadline]);
+      const metadata = await Promise.race([pdf.getMetadata(),failed,deadline]);
+      if (metadata.info.IsXFAPresent) invalidate();
+    } catch(error) {
+      await destroy();
+      throw typeof error?.code==='string'?error:{code:'document_unreadable'};
+    } finally {clearTimeout(timeout);}
+  }
+  await open();
+  return {
+    get numPages() { return pdf.numPages; },
+    getPage: number => Promise.race([pdf.getPage(number),failed]),
+    render: (source, options) => Promise.race([source.render(options).promise,failed]),
+    text: source => Promise.race([source.getTextContent(),failed]),
+    get incomplete() { return incomplete; },
+    onIncomplete(listener) { listeners.add(listener); if (incomplete) listener(); },
+    async cleanup() { await Promise.race([pdf.cleanup(),failed]); },
+    async reload() { await destroy(); await open(); },
+    destroy,
+  };
+}
+
+const maxPixels = 4_000_000;
+const maxSide = 4096;
+function renderScale(width,height,wanted,pixelLimit=maxPixels) {
+  return Math.min(wanted,maxSide/Math.max(width,height),Math.sqrt(pixelLimit/(width*height)));
+}
+function clearCanvas(canvas) {
+  if (!canvas) return;
+  canvas.remove();
+  canvas.width = canvas.height = 0;
+}
+function transcriptOf(items) {
+  let result = '';
+  for (const item of items) {
+    if (typeof item.str === 'string') result += item.str + (item.hasEOL ? '\n' : '');
+  }
+  return result.trim();
+}
+
+export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey) {
+  const section = element('section',undefined,parent);
+  element('h2','Document pages',section);
+  let current=1, loading=false, failed=false, selected=null, rendered=false, zoomIndex=0;
+  let source, preview, tile, previewScale=0, smallest=null, pending, timer, disposed=false;
+  let extractedItems=[],lastTinyText='';
+  const budget=pageRenderBudget();
+  const progress = readingProgress(pages.length,progressKey ? readTab(progressKey,[]) : []);
+  const label = element('p','',section);
+  label.setAttribute('role','status');
+  const navItems=[];
+  function navigation(parent) {
+    const nav=element('div',undefined,parent);nav.className='actions';
+    const prev=button('Previous page',nav,()=>navigate('previous',current-1));
+    const next=button('Next page',nav,()=>navigate('next',current+1));
+    const unread=button('Next unread page',nav,()=>{const n=progress.nextUnread(current);if(n!==null)show(n);});
+    const retry=button('Retry page',nav,()=>navigate('retry',current));
+    retry.addEventListener('blur',()=>{if(!failed)retry.hidden=true;});
+    const jump=control(nav,'Page number','input','number');
+    jump.min='1';jump.max=String(pages.length);jump.step='1';jump.value='1';
+    const go=button('Go to page',nav,()=>show(Number(jump.value)));
+    jump.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();show(Number(jump.value));}});
+    navItems.push({prev,next,unread,retry,jump,go});
+  }
+  navigation(section);
+  const zoom=element('div',undefined,section);zoom.className='actions';
+  const smaller=button('Zoom out',zoom,()=>resize(Math.max(0,zoomIndex-1)));
+  const zoomLabel=element('span','Fit to width',zoom);zoomLabel.setAttribute('role','status');
+  const larger=button('Zoom in',zoom,()=>resize(Math.min(zoomLevels.length-1,zoomIndex+1)));
+  const readable=button('Make text readable',zoom,()=>{if(rendered&&!loading)resize(recommendedZoom(smallest,fitDensity(),zoomIndex));});
+  element('span','Use Zoom out to shrink the page again.',zoom);
+  const frame=element('div',undefined,section);
+  frame.className='page-frame';frame.tabIndex=0;
+  frame.setAttribute('role','region');frame.setAttribute('aria-label','Scrollable document page');
+  const page=element('div',undefined,frame);page.className='page';
+  const tiny=element('div',undefined,section);tiny.hidden=true;tiny.className='small-text';
+  element('h3','Text too small to read at this zoom',tiny);
+  const tinyFull=element('p','',tiny);tinyFull.className='transcript';
+  navigation(section);
+  const text=element('details',undefined,section);
+  element('summary','Read page text',text);
+  element('p','This text comes from the file and can differ from the picture. If you cannot read the document, ask the sender for a readable version before agreeing.',text);
+  const transcript=element('p','',text);transcript.className='transcript';
+  function persist() { if(progressKey)writeTab(progressKey,progress.snapshot()); }
+  function notify() { persist();onPage?.(current,progress.remaining,rendered); }
+  function dimensions() {
+    const info=pages[current-1];
+    page.style.width=zoomLevels[zoomIndex]*100+'%';
+    page.style.aspectRatio=info.widthPt+' / '+info.heightPt;
+    zoomLabel.textContent=zoomIndex===0?'Fit to width':zoomLevels[zoomIndex]*100+'%';
+    smaller.setAttribute('aria-disabled',String(zoomIndex===0));
+    larger.setAttribute('aria-disabled',String(zoomIndex===zoomLevels.length-1));
+  }
+  function updateNavigation() {
+    const state=navigationState(current,pages.length,loading,failed);
+    readable.setAttribute('aria-disabled',String(!rendered||loading||recommendedZoom(smallest,fitDensity(),zoomIndex)===zoomIndex));
+    for(const {prev,next,unread,retry,jump,go} of navItems) {
+      prev.setAttribute('aria-disabled',String(!state.previous));
+      next.setAttribute('aria-disabled',String(!state.next));
+      retry.setAttribute('aria-disabled',String(!state.retry));
+      retry.hidden=!failed && document.activeElement!==retry;
+      unread.setAttribute('aria-disabled',String(!progress.remaining));
+      if (document.activeElement!==jump) jump.value=String(current);
+      go.setAttribute('aria-disabled','false');
+    }
+  }
+  function navigate(action,number) {
+    if(navigationState(current,pages.length,loading,failed)[action]) show(number);
+  }
+  function resize(index) {
+    if(index===zoomIndex||disposed)return;
+    zoomIndex=index;dimensions();
+    if(rendered){updateReadingText();updateNavigation();scheduleTile();}
+  }
+  function overlay() {
+    page.querySelectorAll('.box, .box-handle').forEach(node=>node.remove());
+    if(!rendered)return;
+    for(const [index,box] of boxes().entries()) {
+      if(box.page!==current)continue;
+      const node=element('div',undefined,page);
+      node.className='box'+(box.other?' other-box':'')+(box===selected?' selected':'')+(editable?' editable':'');
+      node.dataset.box=String(index);node.setAttribute('aria-hidden','true');
+      element('span',String(index+1),node).className='box-label';
+      const rect=percentages(box,pages[current-1]);
+      for(const [key,value] of Object.entries(rect))node.style[key]=value+'%';
+      if(editable&&box===selected) {
+        const move=element('span','↕',page);move.className='box-handle move-handle';move.dataset.box=String(index);move.setAttribute('aria-hidden','true');
+        move.style.left=`clamp(0px, calc(${rect.left}% - 24px), calc(100% - 48px))`;
+        move.style.top=`clamp(0px, calc(${rect.top}% - 24px), calc(100% - 24px))`;
+        const resize=element('span',undefined,page);resize.className='box-handle resize-handle';resize.dataset.box=String(index);resize.setAttribute('aria-hidden','true');
+        resize.style.left=`clamp(24px, ${rect.left+rect.width}%, calc(100% - 24px))`;
+        resize.style.top=`clamp(0px, calc(${rect.top+rect.height}% - 12px), calc(100% - 24px))`;
+      }
+    }
+  }
+  function failure() {
+    progress.invalidate();rendered=false;failed=true;
+    label.textContent='Page could not be displayed completely. Check your connection and retry the page or reload. If it still fails, ask the sender for a new PDF.';
+    updateNavigation();notify();
+  }
+  function cssScale() { return page.getBoundingClientRect().width/pages[current-1].widthPt; }
+  function fitDensity(){return cssScale()/zoomLevels[zoomIndex];}
+  function updateReadingText(density=cssScale()){
+    if(!density)return;
+    const maxDensity=density/zoomLevels[zoomIndex]*zoomLevels.at(-1);
+    const result=readingText(extractedItems,maxDensity,density);
+    smallest=result.smallest;
+    if(result.tooSmall===lastTinyText)return;
+    lastTinyText=result.tooSmall;tiny.hidden=!lastTinyText;
+    tinyFull.textContent=lastTinyText;
+  }
+  function recordRead(sharp) {
+    if(!rendered||pdf.incomplete||!sharp)return;
+    const density=cssScale();
+    updateReadingText(density);
+    if (pageReadable(smallest,density,zoomIndex>0,sharp)) progress.record(current,true);
+    label.textContent='Page '+current+' of '+pages.length+'. '+progress.remaining+' unread.'+
+      (progress.snapshot().includes(current)?'':' Zoom in until the text is readable.')+
+      (lastTinyText?' Small text is written below the page.':'');
+    updateNavigation();notify();
+  }
+  // Render the visible part at screen density. The bounded preview underneath
+  // retains the whole page, while only one high-resolution tile is kept.
+  let tiling=false, tileAgain=false;
+  async function renderTile() {
+    if(tiling){tileAgain=true;return;}
+    if(!rendered||loading||disposed||pdf.incomplete)return;
+    tiling=true;
+    const pageNumber=current, zoom=zoomIndex, active=source;
+    try {
+      const density=cssScale(),dpr=window.devicePixelRatio||1;
+      if(previewScale>=density*dpr) {
+        clearCanvas(tile);tile=undefined;recordRead(true);return;
+      }
+      const area=page.getBoundingClientRect(), clip=frame.getBoundingClientRect();
+      const x=Math.max(0,clip.left-area.left),y=Math.max(0,clip.top-area.top);
+      const layoutZoom=area.width/page.clientWidth;
+      const width=Math.min(area.width-x,frame.clientWidth*layoutZoom),height=Math.min(area.height-y,frame.clientHeight*layoutZoom);
+      if(width<=0||height<=0)return;
+      const ratio=renderScale(width,height,dpr,frame.clientWidth<=500?1_200_000:maxPixels);
+      const canvas=document.createElement('canvas');
+      canvas.className='page-tile';canvas.width=Math.ceil(width*ratio);canvas.height=Math.ceil(height*ratio);
+      canvas.setAttribute('aria-hidden','true');
+      Object.assign(canvas.style,{left:x/layoutZoom+'px',top:y/layoutZoom+'px',width:width/layoutZoom+'px',height:height/layoutZoom+'px'});
+      try {
+        await pdf.render(active,{canvas,viewport:active.getViewport({scale:density}),transform:[ratio,0,0,ratio,-x*ratio,-y*ratio],annotationMode:1});
+        if(disposed||current!==pageNumber||zoomIndex!==zoom||pdf.incomplete||!rendered){clearCanvas(canvas);return;}
+        clearCanvas(tile);tile=canvas;page.append(canvas);overlay();recordRead(ratio>=1);
+      } catch(error) {clearCanvas(canvas);throw error;}
+      finally {active.cleanup();}
+    } catch {failure();}
+    finally {
+      tiling=false;
+      if(pending)drain();
+      else if(tileAgain){tileAgain=false;scheduleTile();}
+    }
+  }
+  function scheduleTile() { clearTimeout(timer);timer=setTimeout(renderTile,100); }
+  frame.addEventListener('scroll',scheduleTile);
+  const observer=new ResizeObserver(()=>{if(rendered){updateReadingText();updateNavigation();scheduleTile();}});observer.observe(frame);
+  async function draw(number) {
+    current=number;loading=true;rendered=false;clearTimeout(timer);
+    label.textContent='Loading page '+number;updateNavigation();notify();
+    clearCanvas(tile);clearCanvas(preview);tile=preview=undefined;
+    source?.cleanup();source=undefined;page.replaceChildren();transcript.textContent='';
+    extractedItems=[];smallest=null;lastTinyText='';tiny.hidden=true;tinyFull.textContent='';dimensions();
+    try {
+      if(pdf.incomplete||failed){await pdf.reload();progress.reset();budget.reset();}
+      else if(budget.exhausted){await pdf.cleanup();budget.reset();}
+      source=await pdf.getPage(number);
+      const info=pages[number-1];
+      previewScale=renderScale(info.widthPt,info.heightPt,Math.min(3,Math.max(1,fitDensity()*(window.devicePixelRatio||1))),600_000);
+      const viewport=source.getViewport({scale:previewScale});
+      preview=document.createElement('canvas');
+      preview.className='page-preview';preview.width=Math.ceil(viewport.width);preview.height=Math.ceil(viewport.height);
+      preview.setAttribute('role','img');preview.setAttribute('aria-label','Document page '+number);
+      await pdf.render(source,{canvas:preview,viewport,annotationMode:1});
+      const extracted=await pdf.text(source);
+      if(pdf.incomplete)throw new Error('Incomplete document');
+      page.append(preview);
+      extractedItems=extracted.items;updateReadingText();budget.record();
+      transcript.textContent=transcriptOf(extracted.items)||'No selectable text on this page. Ask the sender for a readable version if you cannot read the picture.';
+      rendered=true;failed=false;overlay();
+      recordRead(previewScale>=cssScale());
+    } catch {clearCanvas(preview);preview=undefined;failure();}
+    finally {source?.cleanup();loading=false;updateNavigation();notify();}
+    if(rendered)scheduleTile();
+  }
+  function drain() {
+    if(loading||tiling||disposed||!pending)return;
+    const request=pending;pending=undefined;
+    draw(request.number).finally(()=>{request.resolve(rendered&&current===request.number);drain();});
+  }
+  function show(number) {
+    if(!Number.isInteger(number)||number<1||number>pages.length||disposed)return Promise.resolve(false);
+    return new Promise(resolve=>{
+      if(pending)pending.resolve(false);
+      pending={number,resolve};drain();
+    });
+  }
+  queueMicrotask(()=>pdf.onIncomplete(()=>{if(!disposed)failure();}));
+  dimensions();updateNavigation();
+  return {show,page,frame,overlay,select(box){selected=box;overlay();},get current(){return current;},
+    visible() {
+      const area=page.getBoundingClientRect(),clip=frame.getBoundingClientRect(),info=pages[current-1],scale=cssScale();
+      const x=Math.max(0,clip.left-area.left)/scale,y=Math.max(0,clip.top-area.top)/scale;
+      const layoutZoom=area.width/page.clientWidth;
+      return {x,y,width:Math.min(info.widthPt-x,frame.clientWidth*layoutZoom/scale),height:Math.min(info.heightPt-y,frame.clientHeight*layoutZoom/scale)};
+    },
+    dispose(){disposed=true;observer.disconnect();clearTimeout(timer);clearCanvas(tile);clearCanvas(preview);source?.cleanup();},
+  };
+}
