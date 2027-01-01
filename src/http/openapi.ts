@@ -137,7 +137,7 @@ export function openapi() {
     } } };
   }
   return {
-    openapi: '3.1.0', info: { title: 'OSDOCUSIGN', version: '1.0.0',
+    openapi: '3.1.0', info: { title: 'OS-EDOCSIGN', version: '1.0.0',
       description:'Machine API and link API. Hosted signing, placement and completed files pages are at /sign/{requestId}, /place/{requestId} and /files/{requestId}; their static assets under /assets/ are browser implementation details.' },
     servers:[{url:'/'}], paths,
     webhooks:{signatureRequestEvent:{post:{

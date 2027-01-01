@@ -7,7 +7,7 @@ test('OpenAPI operations describe every contract route', async () => {
   try {
     const document = await (await f.call(SYSTEM_ROUTES.openapi)).json();
     expect(document.openapi).toBe('3.1.0');
-    expect(document.info.title).toBe('OSDOCUSIGN');
+    expect(document.info.title).toBe('OS-EDOCSIGN');
     expect(document.components.securitySchemes.apiKey).toMatchObject({ type: 'http', scheme: 'bearer' });
     for (const [name, route] of Object.entries({ ...API_ROUTES, ...LINK_ROUTES })) {
       const operation = document.paths[route.path.replace(/:(\w+)/g, '{$1}')][route.method.toLowerCase()];

@@ -1,4 +1,4 @@
-# OSDOCUSIGN
+# OS-EDOCSIGN
 
 An open-source, self-hosted service for simple electronic signatures. Software connects through an HTTP API; signers use private browser links. The sender decides whether simple electronic signatures meet the legal requirements for each document.
 
@@ -42,8 +42,8 @@ conversation using nothing but HTTP. The exact formats are in [`src/contract`](s
 Use Git, Node 22, pnpm 10.14.0, Docker, Docker Compose and curl. Start with 2 GiB of memory for the service, plus memory for PostgreSQL, and measure your workload. Two PDF workers may each use up to 384 MiB of heap; simultaneous uploads, downloads and the runtime require additional memory. Clone the repository into a new directory, enter it, and run the local trial. Ports 3000 and 8025 must be free.
 
 ```sh
-git clone https://github.com/edtrackai/OSDOCUSIGN.git
-cd OSDOCUSIGN
+git clone https://github.com/edtrackai/OS-EDOCSIGN.git
+cd OS-EDOCSIGN
 bash scripts/compose-demo.sh
 ```
 
@@ -118,7 +118,7 @@ For a machine integration you can set exact boxes with `PUT /v1/signature-reques
 
 To stop the trial, run `docker compose down`. Its database volume and private
 `.env` remain available for later starts. Use `docker compose up -d` to resume them.
-If the Docker image build fails, the script may already have created the database and `.env`. Check Docker's access to the npm registry. Run `docker compose down` from the failed checkout to stop its containers. After correcting the build environment, use a fresh checkout and a unique Compose project name (`export COMPOSE_PROJECT_NAME=osdocusign-trial-2`) to repeat the disposable trial. The script refuses to run if `.env` already exists. Do not delete existing database volumes
+If the Docker image build fails, the script may already have created the database and `.env`. Check Docker's access to the npm registry. Run `docker compose down` from the failed checkout to stop its containers. After correcting the build environment, use a fresh checkout and a unique Compose project name (`export COMPOSE_PROJECT_NAME=osedocsign-trial-2`) to repeat the disposable trial. The script refuses to run if `.env` already exists. Do not delete existing database volumes
 containing real documents. The direct Node setup below also works without building an image.
 
 For a real deployment use an HTTPS public origin, a trusted SMTP server and a database role
@@ -140,7 +140,7 @@ mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --disable-version-check
 If you already have Docker, the equivalent command is:
 
 ```sh
-docker run --rm -d --name osdocusign-mail -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.27.8
+docker run --rm -d --name osedocsign-mail -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.27.8
 ```
 
 From the project directory:
@@ -158,13 +158,13 @@ Set `POSTGRES_ADMIN_URL` to your PostgreSQL administrator connection in your pri
 keep both outside version control.
 
 ```sql
-CREATE ROLE osdocusign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'migration-password-placeholder';
-CREATE ROLE osdocusign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'service-password-placeholder';
-CREATE DATABASE osdocusign OWNER osdocusign_migrator;
+CREATE ROLE osedocsign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'migration-password-placeholder';
+CREATE ROLE osedocsign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD 'service-password-placeholder';
+CREATE DATABASE osedocsign OWNER osedocsign_migrator;
 ```
 
 Edit `.env`. Set `DATABASE_URL` and `ADMIN_DATABASE_URL` to the two connections
-(for example `postgres://osdocusign:password@127.0.0.1:5432/osdocusign`).
+(for example `postgres://osedocsign:password@127.0.0.1:5432/osedocsign`).
 Use the migration role for ADMIN_DATABASE_URL and the restricted service role for DATABASE_URL, with the actual PostgreSQL port. URL-encode passwords. Generate each key independently with `openssl rand -base64 32` and set the outputs as `LINK_KEY`, `WEBHOOK_ENCRYPTION_KEY` and `PROOF_SIGNING_KEY` (generate three independent keys). Keep the default
 `BASE_URL=http://localhost:3000` and the loopback SMTP host and port for the mail catcher.
 Set `SMTP_FROM` to a valid email address. Leave both SMTP login settings empty for the local trial.

@@ -1,12 +1,12 @@
 // sessionStorage belongs to this browser tab. Storage may be disabled.
 export function readTab(key, fallback = null) {
-  try { return JSON.parse(sessionStorage.getItem('osdocusign:' + key)) ?? fallback; }
+  try { return JSON.parse(sessionStorage.getItem('osedocsign:' + key)) ?? fallback; }
   catch { return fallback; }
 }
 export function writeTab(key, value) {
   try {
-    if (value === null) sessionStorage.removeItem('osdocusign:' + key);
-    else sessionStorage.setItem('osdocusign:' + key, JSON.stringify(value));
+    if (value === null) sessionStorage.removeItem('osedocsign:' + key);
+    else sessionStorage.setItem('osedocsign:' + key, JSON.stringify(value));
   } catch { /* The page remains usable when storage is unavailable. */ }
 }
 const tokens = new Map();

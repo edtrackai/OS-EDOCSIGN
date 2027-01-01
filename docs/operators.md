@@ -154,9 +154,9 @@ connection privately and create a PostgreSQL custom-format dump. For remote Post
 ```sh
 umask 077
 ADMIN_DATABASE_URL=$(node --env-file=.env.admin -p 'process.env.ADMIN_DATABASE_URL')
-mkdir -p ../osdocusign-backups
-chmod 700 ../osdocusign-backups
-backup_file="../osdocusign-backups/osdocusign-$(date -u +%Y%m%dT%H%M%SZ).dump"
+mkdir -p ../osedocsign-backups
+chmod 700 ../osedocsign-backups
+backup_file="../osedocsign-backups/osedocsign-$(date -u +%Y%m%dT%H%M%SZ).dump"
 pg_dump --format=custom --file="$backup_file" "$ADMIN_DATABASE_URL"
 unset ADMIN_DATABASE_URL
 ```
@@ -171,10 +171,10 @@ dump. Do not restore over a live database. For example, using psql as a database
 administrator, create an empty database:
 
 ```sql
-CREATE DATABASE osdocusign_restore OWNER osdocusign_migrator;
+CREATE DATABASE osedocsign_restore OWNER osedocsign_migrator;
 ```
 
-Set `RESTORE_ADMIN_DATABASE_URL` to the migration role connection for the new database (the database name in the URL must be `osdocusign_restore`) and `backup_file` to the actual dump path. Then run:
+Set `RESTORE_ADMIN_DATABASE_URL` to the migration role connection for the new database (the database name in the URL must be `osedocsign_restore`) and `backup_file` to the actual dump path. Then run:
 
 ```sh
 pg_restore --exit-on-error --dbname="$RESTORE_ADMIN_DATABASE_URL" "$backup_file"

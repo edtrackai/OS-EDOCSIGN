@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { databaseConnection } from '../config/index.js';
 import { ApiScopeSchema, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
 
-export const usage = 'Usage: osdocusign [serve | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
+export const usage = 'Usage: osedocsign [serve | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
 export class CommandError extends Error {}
 
 export function validateCommand(args: string[]) {

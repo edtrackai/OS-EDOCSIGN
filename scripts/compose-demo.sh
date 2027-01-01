@@ -18,8 +18,8 @@ proof_key=$(node -e "console.log(require('node:crypto').randomBytes(32).toString
 umask 077
 cat > .env <<ENV
 POSTGRES_PASSWORD=$postgres_password
-DATABASE_URL=postgres://osdocusign:$app_password@db:5432/osdocusign
-ADMIN_DATABASE_URL=postgres://osdocusign_migrator:$admin_password@db:5432/osdocusign
+DATABASE_URL=postgres://osedocsign:$app_password@db:5432/osedocsign
+ADMIN_DATABASE_URL=postgres://osedocsign_migrator:$admin_password@db:5432/osedocsign
 BASE_URL=http://localhost:3000
 LINK_KEY=$link_key
 WEBHOOK_ENCRYPTION_KEY=$webhook_key
@@ -29,11 +29,11 @@ ENV
 
 docker compose up -d --wait db
 docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -v password="$app_password" -v admin_password="$admin_password" <<'SQL'
-CREATE ROLE osdocusign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'password';
-CREATE ROLE osdocusign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD :'admin_password';
-CREATE DATABASE osdocusign OWNER osdocusign_migrator;
+CREATE ROLE osedocsign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'password';
+CREATE ROLE osedocsign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD :'admin_password';
+CREATE DATABASE osedocsign OWNER osedocsign_migrator;
 SQL
-export ADMIN_DATABASE_URL="postgres://osdocusign_migrator:$admin_password@db:5432/osdocusign"
+export ADMIN_DATABASE_URL="postgres://osedocsign_migrator:$admin_password@db:5432/osedocsign"
 docker compose build app
 docker compose run --rm -e ADMIN_DATABASE_URL app migrate
 unset ADMIN_DATABASE_URL

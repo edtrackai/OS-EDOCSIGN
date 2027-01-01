@@ -158,7 +158,7 @@ try {
     if(await consentControl().isChecked()||await button('Sign document').isEnabled())throw Error('Reload restored agreement');
   }
   async function noDraft(){
-    if(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.startsWith('osdocusign:signature-draft:'+location.pathname+':'))))throw Error('Finished signature draft remained in the tab');
+    if(await page.evaluate(()=>Object.keys(sessionStorage).some(key=>key.startsWith('osedocsign:signature-draft:'+location.pathname+':'))))throw Error('Finished signature draft remained in the tab');
   }
   async function stroke(points,rotate=false){
     const [first,...rest]=points;

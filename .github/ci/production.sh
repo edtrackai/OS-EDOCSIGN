@@ -7,7 +7,7 @@ app_password=$(openssl rand -hex 24)
 admin_password=$(openssl rand -hex 24)
 cat > .env.ci <<ENV
 POSTGRES_PASSWORD=$postgres_password
-DATABASE_URL=postgres://osdocusign:$app_password@db:5432/osdocusign?sslmode=disable
+DATABASE_URL=postgres://osedocsign:$app_password@db:5432/osedocsign?sslmode=disable
 BASE_URL=https://localhost
 LINK_KEY=$(openssl rand -base64 32)
 WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)
@@ -21,12 +21,12 @@ ENV
 trap ' "${compose[@]}" down --volumes || true; rm -f .env.ci' EXIT
 "${compose[@]}" up -d --wait db
 "${compose[@]}" exec -T db psql -U postgres -v ON_ERROR_STOP=1 -v password="$app_password" -v admin_password="$admin_password" <<'SQL'
-CREATE ROLE osdocusign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'password';
-CREATE ROLE osdocusign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD :'admin_password';
-CREATE DATABASE osdocusign OWNER osdocusign_migrator;
+CREATE ROLE osedocsign LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'password';
+CREATE ROLE osedocsign_migrator LOGIN NOSUPERUSER BYPASSRLS PASSWORD :'admin_password';
+CREATE DATABASE osedocsign OWNER osedocsign_migrator;
 SQL
 "${compose[@]}" build app
-"${compose[@]}" run --rm -e "ADMIN_DATABASE_URL=postgres://osdocusign_migrator:$admin_password@db:5432/osdocusign?sslmode=disable" app migrate
+"${compose[@]}" run --rm -e "ADMIN_DATABASE_URL=postgres://osedocsign_migrator:$admin_password@db:5432/osedocsign?sslmode=disable" app migrate
 # Only this start publishes the proxy ports; the migration run publishes none.
 port_filter='( sport = :80 or sport = :443 )'
 port_listeners() {

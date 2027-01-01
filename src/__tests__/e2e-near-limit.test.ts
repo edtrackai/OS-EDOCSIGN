@@ -21,7 +21,7 @@ vi.mock('../pdf/index.js', async importOriginal => {
       try { return await engine.inspect(bytes); }
       finally {
         const elapsed=Math.round(performance.now()-start);
-        const path=process.env.NEAR_LIMIT_TIMING === '1' ? join(tmpdir(),'osdocusign-near-limit-timing.log') : process.env.NEAR_LIMIT_TIMING!;
+        const path=process.env.NEAR_LIMIT_TIMING === '1' ? join(tmpdir(),'osedocsign-near-limit-timing.log') : process.env.NEAR_LIMIT_TIMING!;
         appendFileSync(path,`Near-limit inspection ms: ${elapsed}\n`);
       }
     }};
