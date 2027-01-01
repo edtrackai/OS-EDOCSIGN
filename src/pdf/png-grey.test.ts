@@ -1,0 +1,6 @@
+import { it } from 'vitest';
+import { checkFormats } from './png-fixtures.js';
+
+it('validates and seals grey PNGs at every bit depth, with transparency and Adam7', async () => {
+  await checkFormats(0, [1,2,4,8,16]);
+}, 55000);

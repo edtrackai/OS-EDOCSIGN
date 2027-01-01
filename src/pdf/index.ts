@@ -1,0 +1,154 @@
+import { drawnSignatureLimits } from './signature-ink.mjs';
+import { boxFits, boxIssue } from './placement-check.mjs';
+import { Worker } from 'node:worker_threads';
+import { existsSync } from 'node:fs';
+import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
+import { EsignError, LIMITS, type PdfEngine, type PageInfo, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+
+const workerUrl = new URL('./engine.mjs', import.meta.url);
+const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
+
+// A single process-wide queue bounds the combined memory of PDF jobs.
+const pdfQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 2, capacity: Infinity };
+const imageQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 1, capacity: 8 };
+let activeJobs = 0, contentionEpoch = 0;
+const inspectionHeadroom = 512 * 1024 * 1024;
+const complexDocument = () => new EsignError('document_unreadable', {issues:[{path:'document',message:'This PDF is too complex to inspect. Print it to a new PDF or split it into smaller documents.'}]});
+export const DRAWN_SIGNATURE_LIMITS = { ...drawnSignatureLimits, minimumBoxPt:LIMITS.signatureBoxMinPt } as const;
+export function formatDate(instant: string): string {
+  return printDate(instant);
+}
+
+export function canPrintName(name: string): boolean {
+  return formatName(name) === name.normalize('NFC');
+}
+
+let nameCharacters: Set<number> | undefined;
+let fontChecked = false;
+export function formatName(name: string): string {
+  return printable(name, nameCharacters ??= new Set(fontCharacters()), true);
+}
+
+function run<T>(operation: 'inspect' | 'seal' | 'signature_image', bytes: Uint8Array, input?: SealInput): Promise<T> {
+  const image = operation === 'signature_image';
+  const queue = image ? imageQueue : pdfQueue;
+  if (queue.waiting.length >= queue.capacity) return Promise.reject(new EsignError('unavailable'));
+  const maximum = image ? LIMITS.signatureImageChars : operation === 'seal' ? LIMITS.presentedBytes : LIMITS.documentBytes;
+  if (!(bytes instanceof Uint8Array)) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_unreadable', image ? {issues:[{path:'signature.imagePng',message:'Submit a PNG image or draw your signature again.'}]} : undefined));
+  if (bytes.byteLength > maximum) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_too_large', image ? {issues:[{path:'signature.imagePng',message:'Draw a smaller signature image and try again.'}]} : undefined));
+  const resourceError = () => new EsignError('unavailable');
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      queue.active++;
+      if (++activeJobs > 1) contentionEpoch++;
+      const epoch = contentionEpoch;
+      const enoughMemory = process.availableMemory() >= inspectionHeadroom;
+      const isolated = () => operation === 'inspect' && enoughMemory && activeJobs === 1 && epoch === contentionEpoch && process.availableMemory() >= inspectionHeadroom;
+      const sealing = operation === 'seal';
+      let worker: Worker;
+      try {
+        worker = new Worker(existsSync(workerUrl) ? workerUrl : sourceUrl, {
+          workerData: { operation, bytes, input, limits: LIMITS, supportedCharacters: sealing ? fontCharacters() : undefined },
+          // A combined 20 MB, 200-page, 100,000-object job used under 125 MiB of live heap.
+          resourceLimits: { maxOldGenerationSizeMb: sealing ? 384 : 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+        });
+      } catch {
+        release(queue); reject(resourceError()); return;
+      }
+      let finished = false;
+      // The combined load took under 7 seconds to inspect and 18 seconds to seal.
+      const deadline = sealing ? 45000 : 15000;
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        if (!isolated() || typeof worker.cpuUsage !== 'function') { finish(resourceError()); return; }
+        // CPU time close to the wall-clock limit means the worker had its
+        // processor available. A descheduled worker receives a retryable answer.
+        const fallback = setTimeout(() => finish(resourceError()), 50);
+        void worker.cpuUsage().then(usage => {
+          clearTimeout(fallback);
+          finish(isolated() && usage.user + usage.system >= deadline * 800 ? complexDocument() : resourceError());
+        }, () => { clearTimeout(fallback); finish(resourceError()); });
+      }, deadline);
+      function finish(error?: EsignError, value?: T) {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        void worker.terminate().catch(() => undefined).then(() => {
+          release(queue);
+          if (error) reject(error);
+          else resolve(value as T);
+        });
+      }
+      worker.once('message', (message: { error?: ErrorCode; issues?: ErrorIssue[]; value?: T }) => {
+        if (!timedOut) finish(message.error ? new EsignError(message.error, {issues:message.issues}) : undefined, message.value);
+      });
+      worker.once('error', error => {
+        if (!timedOut) finish((error as NodeJS.ErrnoException).code === 'ERR_WORKER_OUT_OF_MEMORY' && isolated() ? complexDocument() : resourceError());
+      });
+      worker.once('exit', () => { if (!timedOut) finish(resourceError()); });
+    };
+    if (queue.active < queue.concurrency) start();
+    else queue.waiting.push(start);
+  });
+}
+
+function release(queue: typeof pdfQueue): void {
+  queue.active--;
+  activeJobs--;
+  queue.waiting.shift()?.();
+}
+
+function assertPlacement(pages: PageInfo[], placement: PlacementInput, signers: readonly {key:string;name:string}[]): void {
+  const names = new Map(signers.map(signer => [signer.key,signer.name]));
+  function requireText(text:string, box:{width:number;height:number}, path:string, who:string) {
+    if (!layoutText(text,box)) throw new EsignError('invalid_request',{issues:[{path,message:`The printed text for ${who} will be too small. Choose a larger box or a shorter name.`}]});
+  }
+  if (placement.mode === 'signature_page') {
+    for (const [index,signer] of signers.entries()) requireText(formatName(signer.name),signaturePageNameBox,`signers.${index}.name`,signer.name);
+    return;
+  }
+  for (const [index, field] of placement.fields.entries()) {
+    const page = pages[field.page - 1], minimum = field.type === 'signature' ? LIMITS.signatureBoxMinPt : LIMITS.textBoxMinPt;
+    if (!boxFits(page,field)) throw new EsignError('field_out_of_bounds',{issues:[boxIssue(field,index,field.signer)]});
+    if (field.width < minimum.width || field.height < minimum.height) throw new EsignError('invalid_request',{issues:[{path:`fields.${index}`,message:`Box ${index+1} must be at least ${minimum.width} by ${minimum.height} points. Enlarge the box.`}]});
+    if (field.type === 'name') {
+      const name = names.get(field.signer);
+      if (name !== undefined) requireText(formatName(name),field,`fields.${index}`,name);
+    } else if (field.type === 'date') requireText('2000-00-00 UTC',field,`fields.${index}`,field.signer);
+  }
+}
+
+export function createPdfEngine(): PdfEngine {
+  if (!fontChecked) {
+    try {
+      const supported = new Set(fontCharacters());
+      const sample = 'Signer 0123456789';
+      const width = textWidth(sample, 12);
+      if (![...sample].every(char => supported.has(char.codePointAt(0)!)) || !Number.isFinite(width) || width <= 0)
+        throw new Error('Required glyphs or metrics are missing');
+      nameCharacters = supported;
+      fontChecked = true;
+    } catch (cause) {
+      throw new Error('The bundled PDF font DejaVuSans.ttf is missing or invalid. Reinstall the service.', { cause });
+    }
+  }
+  const supported = nameCharacters!;
+  return {
+    async inspect(bytes) {
+      return run<Awaited<ReturnType<PdfEngine['inspect']>>>('inspect', bytes);
+    },
+    assertPlacement,
+    async assertSignatureImage(png) {
+      await run<void>('signature_image', png);
+    },
+    assertTypedSignature(name, boxes) {
+      if (!typedSignatureSupported(name, supported)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'Type a name using supported letters without symbols, or draw your signature.'}]});
+      for(const box of boxes.length ? boxes : [signaturePageMarkBox]) if(!layoutText(name.normalize('NFC'),box)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'The typed name is too long to print clearly. Use a shorter name, draw your signature, or ask the sender for a larger box.'}]});
+    },
+    formatName, canPrintName, formatDate,
+    async seal(input) {
+      return run<SealedFiles>('seal', input.presented, input);
+    },
+  };
+}

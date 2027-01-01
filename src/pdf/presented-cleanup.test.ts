@@ -1,0 +1,51 @@
+import { expect, it } from 'vitest';
+import { PDFDocument, PDFDict, PDFName, PDFRef, PDFRawStream, PDFString } from 'pdf-lib';
+import { engine } from './fixtures.js';
+const n=PDFName.of;
+
+it('ignores missing Annots, Fields and Kids references',async()=>{
+  const pdf=await PDFDocument.create(),page=pdf.addPage(),missing=PDFRef.of(10000);
+  page.node.set(n('Annots'),pdf.context.obj([missing]));
+  const parent=pdf.context.register(pdf.context.obj({T:PDFString.of('Parent'),Kids:[missing]}));
+  pdf.catalog.set(n('AcroForm'),pdf.context.obj({Fields:[missing,parent]}));
+  const {presented}=await engine.inspect(await pdf.save({updateFieldAppearances:false}));
+  const clean=await PDFDocument.load(presented);
+  expect(clean.getPage(0).node.Annots()?.size()).toBe(0);
+  expect(clean.catalog.has(n('AcroForm'))).toBe(false);
+}, 20000);
+it('removes hide and reset actions while keeping clean internal and URI links',async()=>{
+  const pdf=await PDFDocument.create(),page=pdf.addPage();
+  pdf.catalog.set(n('OpenAction'),pdf.context.obj({S:'Hide',T:PDFString.of('Field')}));
+  pdf.catalog.set(n('AA'),pdf.context.obj({WC:{S:'ResetForm'}}));
+  page.node.set(n('AA'),pdf.context.obj({O:{S:'ResetForm'}}));
+  const link=pdf.context.register(pdf.context.obj({Type:'Annot',Subtype:'Link',Rect:[0,0,20,20],A:{S:'URI',URI:PDFString.of('https://example.com'),Next:{S:'Hide'}},AA:{E:{S:'ResetForm'}}}));
+  page.node.addAnnot(link);
+  const {presented}=await engine.inspect(await pdf.save());
+  const clean=await PDFDocument.load(presented);
+  expect(clean.catalog.has(n('OpenAction'))).toBe(false);
+  expect(clean.catalog.has(n('AA'))).toBe(false);
+  const p=clean.getPage(0).node;
+  expect(p.has(n('AA'))).toBe(false);
+  const a=p.Annots()!.lookup(0,PDFDict).lookup(n('A'),PDFDict);
+  expect(a.lookup(n('S'))).toBe(n('URI'));expect(a.has(n('Next'))).toBe(false);
+}, 20000);
+it('removes print alternates and embedded files',async()=>{
+  const pdf=await PDFDocument.create(),page=pdf.addPage();
+  const alternate=pdf.context.register(pdf.context.flateStream(Uint8Array.of(255),{Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceGray',BitsPerComponent:8}));
+  const primary=pdf.context.register(pdf.context.flateStream(Uint8Array.of(0),{Type:'XObject',Subtype:'Image',Width:1,Height:1,ColorSpace:'DeviceGray',BitsPerComponent:8,Alternates:[{Image:alternate,DefaultForPrinting:true}]}));
+  page.node.set(n('Resources'),pdf.context.obj({XObject:{Im:primary}}));
+  page.node.set(n('Contents'),pdf.context.register(pdf.context.flateStream('q 10 0 0 10 0 0 cm /Im Do Q')));
+  await pdf.attach(Uint8Array.of(1,2,3),'example.txt');
+  const embedded=pdf.context.register(pdf.context.flateStream(Uint8Array.of(4,5,6),{Type:'EmbeddedFile'}));
+  const associated=pdf.context.register(pdf.context.obj({Type:'Filespec',F:PDFString.of('associated.txt'),EF:{F:embedded}}));
+  pdf.catalog.set(n('AF'),pdf.context.obj([associated]));
+  const {presented}=await engine.inspect(await pdf.save());
+  const clean=await PDFDocument.load(presented);
+  expect(clean.context.lookup(alternate)).toBeUndefined();
+  expect(clean.catalog.has(n('AF'))).toBe(false);
+  expect(clean.context.lookup(embedded)).toBeUndefined();
+  const image=clean.context.lookup(primary);
+  expect(image).toBeInstanceOf(PDFRawStream);
+  expect((image as PDFRawStream).dict.has(n('Alternates'))).toBe(false);
+  expect(clean.context.enumerateIndirectObjects().some(([,object])=>object instanceof PDFRawStream && object.dict.lookup(n('Type'))===n('EmbeddedFile'))).toBe(false);
+}, 20000);
