@@ -1,0 +1,672 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { contacted, evidenceTime, isCompletionFailed, type ContactRecord } from './evidence-state.js';
+import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
+import {
+  EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, signerConsentStatement, nameDifferenceStatement, SavePlacementSchema,
+  pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
+  VoidRequestSchema, ListRequestsQuerySchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
+} from '../contract/index.js';
+import type {
+  Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
+  StoredRequest, StoredDocument, Document, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
+  PlacementInput, Placement, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
+} from '../contract/index.js';
+
+export const realClock: Clock = { now: () => new Date() };
+export const realIds: IdGenerator = { next: kind => ID_PREFIX[kind] + '_' + randomBytes(17).toString('hex').slice(0,26) };
+export const realIdGenerator = realIds;
+const hash = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+const matches = (stored: string | null, token: string) => {
+  const expected = Buffer.from(stored ?? '0'.repeat(64),'hex');
+  return expected.length === 32 && timingSafeEqual(expected,Buffer.from(hash(token),'hex')) && stored !== null;
+};
+const required = <T>(value: T | null | undefined, code: 'not_found' | 'link_invalid' | 'not_ready' = 'not_found'): T => {
+  if (value == null) throw new EsignError(code);
+  return value;
+};
+const state = (ok: boolean) => { if (!ok) throw new EsignError('invalid_state'); };
+const invalidLink = () => { throw new EsignError('link_invalid'); };
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const parse = <T>(schema: {safeParse(v:unknown): {success:true;data:T}|{success:false;error?:{issues:readonly {path:readonly PropertyKey[];message:string}[]}}}, value: unknown): T => {
+  const result = schema.safeParse(value);
+  if (!result.success) throw new EsignError('invalid_request',{issues:result.error?.issues.map(issue=>({path:issue.path.map(String).join('.'),message:issue.message}))});
+  return result.data;
+};
+export interface Dependencies {
+  store: Store; blobs: BlobStore; pdf: PdfEngine; mailer: CancellableMailer; clock: Clock;
+  ids: IdGenerator; logger: Logger; linkKey: string | Uint8Array; baseUrl: string; accountStorageBytes?: number; accountEmailsPerDay?:number; proofSigner:ProofSigner;
+}
+export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNotifyOutcome'|'runFinalise'> & {
+  runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal):Promise<void>;
+  runNotifyOutcome(job:Extract<Job,{kind:'notify_outcome'}>,signal?:AbortSignal):Promise<void>;
+  runFinalise(job:Extract<Job,{kind:'finalise_request'}>,signal?:AbortSignal):Promise<void>;
+  recordCompletionFailed(job:Extract<Job,{kind:'finalise_request'}>):Promise<void>;
+  uploadDocument(caller:Caller,input:{filename:string;bytes:Uint8Array},answer?:import('../store/index.js').UploadAnswer):Promise<Document>;
+};
+export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,linkKey,baseUrl,accountStorageBytes=5120*1024*1024,accountEmailsPerDay=1000,proofSigner}: Dependencies): AtomicSigningService {
+  const now = () => clock.now().toISOString();
+  const after = (ms: number) => new Date(clock.now().getTime()+ms).toISOString();
+  const request = (tx: AccountTx,id: string) => tx.getRequest(id).then(r=>required(r));
+  const lock = (tx: AccountTx,id: string) => tx.lockRequest(id).then(r=>required(r));
+  const document = (tx: AccountTx,id: string) => tx.getDocument(id).then(d=>required(d));
+  const documentKey = async (tx: AccountTx,r: StoredRequest,presented=true) => {
+    const d=await document(tx,r.request.documentId);
+    return presented?d.presentedBlobKey:d.blobKey;
+  };
+  const putRecordBlob=(tx:AccountTx,key:string,bytes:Uint8Array)=>(tx as import('../store/index.js').EmailAccountTx).putRecordBlob(key,bytes);
+  const readBlob = async (accountId:string,key:string,maxBytes=LIMITS.presentedBytes) => required(await blobs.get(accountId,key,maxBytes),'not_ready');
+  const readVerifiedBlob = async (accountId:string,key:string,expected:string,presented=false) => {
+    const bytes=await readBlob(accountId,key);
+    if(presented&&bytes.length>LIMITS.presentedBytes) throw new EsignError('document_too_large');
+    if(hash(bytes)!==expected) throw new EsignError('internal_error');
+    return bytes;
+  };
+  const token = (r: StoredRequest, signerId: string, generation: number) =>
+    createHmac('sha256',linkKey).update(`${r.request.id}.${signerId}.${generation}`).digest('base64url');
+  const filesToken=(r:StoredRequest,s:Signer)=>createHmac('sha256',linkKey).update(r.request.id+'.'+s.id+'.files').digest('base64url');
+  const recordedTime=(tx:AccountTx,r:StoredRequest,proposed=now())=>evidenceTime(tx,r.request.id,proposed,backwardsMs=>logger.warn('evidence_clock_moved',{requestId:r.request.id,durationMs:backwardsMs}));
+  const evidence = async (tx: AccountTx,r: StoredRequest,type: EvidenceType, extra: Partial<EvidenceEvent> = {}) => {
+    const occurredAt=await recordedTime(tx,r,extra.occurredAt??now());
+    await tx.appendEvidence(r.request.id,{id:ids.next('evidence'),type,documentSha256:r.request.hashes.presented,
+      signerId:null,apiKeyId:null,ip:null,userAgent:null,statement:null,signature:null,files:null,reason:null,...extra,occurredAt});
+    return occurredAt;
+  };
+  const event = async (tx: AccountTx,r: StoredRequest,type: WebhookEventType,occurredAt:string,signerId: string | null = null) => tx.enqueue({
+    kind:'fan_out_event',accountId:r.accountId,event:{id:ids.next('event'),type,occurredAt,
+      data:{requestId:r.request.id,status:r.request.status,signerId,metadata:r.request.metadata}},
+  });
+  const job = (r: StoredRequest): Job => ({kind:'finalise_request',accountId:r.accountId,requestId:r.request.id});
+  const logFailure = (requestId: string, kind: string, error: unknown) => logger.error('signing_job_failed', {
+    requestId, kind, code: error instanceof EsignError ? error.code : 'internal_error',
+    ...(error instanceof EsignError&&!(error instanceof MailDeliveryError)?{}:{error}),
+  });
+  const worker = async (j: {requestId:string;kind:string}, work:()=>Promise<void>) => {
+    try { await work(); } catch (error) { logFailure(j.requestId,j.kind,error); throw error; }
+  };
+  const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...o});
+  const secret = (r: StoredRequest,s: Signer) => r.signerSecrets.find(x=>x.signerId===s.id)! as ContactRecord;
+  const outcomeId=(r:StoredRequest,s:Signer)=>r.request.id+'.'+s.id+'.'+r.request.status+
+    (r.request.status==='completed'&&secret(r,s).filesTokenHash?'.'+secret(r,s).filesTokenHash!.slice(0,16):'');
+  const notify = async (tx:AccountTx,r:StoredRequest) => {
+    for (const s of r.request.signers) {
+      if (r.request.status==='completed'||(s.status!=='declined' && contacted(secret(r,s)))) {
+        await tx.enqueue({kind:'notify_outcome',accountId:r.accountId,requestId:r.request.id,signerId:s.id});
+      }
+    }
+  };
+  const clearLinks = (r: StoredRequest) => {
+    for (const s of r.signerSecrets) s.tokenHash=null;
+    r.placementTokenHash=null;
+    r.placementTokenExpiresAt=null;
+    r.placementTokenCreatedAt=null;
+  };
+  const invite = async (tx: AccountTx,r: StoredRequest,s: Signer) => {
+    const sec = secret(r,s);
+    sec.linkGeneration++;
+    sec.tokenHash=hash(token(r,s.id,sec.linkGeneration));
+    sec.outcomeTokenHash=sec.tokenHash;
+    s.status='invited';
+    s.viewedAt=null;
+    await tx.enqueue({kind:'invite_signer',accountId:r.accountId,requestId:r.request.id,signerId:s.id,linkGeneration:sec.linkGeneration});
+  };
+  const advance = async (tx: AccountTx,r: StoredRequest) => {
+    const pending = r.request.signers.filter(s=>s.status!=='signed');
+    if (!pending.length) {
+      r.request.status='completing';
+      clearLinks(r);
+      await tx.enqueue(job(r));
+      return;
+    }
+    const order = Math.min(...pending.map(s=>s.order));
+    for (const s of pending) if (s.order===order && s.status==='waiting') await invite(tx,r,s);
+  };
+  const placement = (r: StoredRequest,d: StoredDocument,input: PlacementInput): Placement => {
+    input=parse(PlacementInputSchema,input);
+    pdf.assertPlacement(d.pages,input,r.request.signers);
+    if (input.mode==='signature_page') return input;
+    return {mode:'fields',fields:input.fields.map(({signer,...box})=>{
+      const s=r.request.signers.find(s=>s.key===signer);
+      if (!s) throw new EsignError('invalid_request');
+      return {...box,signerId:s.id,id:ids.next('field')};
+    })};
+  };
+  const assertCapacity = async(tx:AccountTx,key:string,signers:number) => {
+    const images=signers*1572864;
+    if(accountStorageBytes && accountStorageBytes<=images)throw new EsignError('storage_limit');
+    await tx.assertRequestCapacity(key,accountStorageBytes?accountStorageBytes-images:0);
+  };
+  const reserveEmails=async(tx:AccountTx,signers:Signer[])=>{
+    await (tx as import('../store/index.js').EmailAccountTx).reserveEmails(signers.map(s=>s.email),now(),accountEmailsPerDay);
+  };
+  const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,capacityChecked=false) => {
+    state(r.request.status==='draft');
+    const p=r.request.placement;
+    if(p.mode==='fields'){
+      const issues=r.request.signers.flatMap((s,index)=>p.fields.some(f=>f.signerId===s.id&&f.type==='signature')?[]:[{path:'signers.'+index,message:'Each signer needs at least one signature field before sending: '+s.name}]);
+      if(issues.length)throw new EsignError('invalid_request',{issues});
+    }
+    if(!capacityChecked)await assertCapacity(tx,await documentKey(tx,r),r.request.signers.length);
+    await reserveEmails(tx,r.request.signers);
+    const duration = Date.parse(r.request.expiresAt!) - Date.parse(r.request.createdAt);
+    r.request.status='in_progress';
+    const sentWallAt=now();
+    r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt});
+    r.request.expiresAt=new Date(Date.parse(sentWallAt)+duration).toISOString();
+    clearLinks(r);
+    await event(tx,r,'request.sent',r.request.sentAt);
+    await advance(tx,r);
+    await tx.updateRequest(r);
+    return r.request;
+  };
+  const terminate = async (tx: AccountTx,r: StoredRequest,type:'voided'|'declined'|'expired',extra:Partial<EvidenceEvent>={}) => {
+    r.request.status=type;
+    clearLinks(r);
+    const occurredAt=await evidence(tx,r,type,extra);
+    if(type==='declined'&&extra.signerId)r.request.signers.find(s=>s.id===extra.signerId)!.declinedAt=occurredAt;
+    await event(tx,r,`request.${type}`,occurredAt,extra.signerId ?? null);
+    await notify(tx,r);
+    await tx.updateRequest(r);
+  };
+  const expireLocked=async(tx:AccountTx,r:StoredRequest)=>{
+    if(r.request.status!=='in_progress'||r.request.expiresAt!>now())return false;
+    await terminate(tx,r,'expired');return true;
+  };
+  function checkLink(r:StoredRequest,t:string,kind:'sign'|'place'):Signer {
+    if (kind==='place') {
+      if (r.request.status!=='draft'||!r.placementTokenExpiresAt||!r.placementTokenCreatedAt||r.placementTokenExpiresAt<=now()||Date.parse(r.placementTokenCreatedAt)+LIMITS.placementMaxHours*3600000<=clock.now().getTime()||!matches(r.placementTokenHash,t)) invalidLink();
+      return r.request.signers[0]!;
+    }
+    if (r.request.status!=='in_progress'||!r.request.expiresAt||r.request.expiresAt<=now()) invalidLink();
+    const sec=r.signerSecrets.find(s=>matches(s.tokenHash,t));
+    const s=required(r.request.signers.find(s=>s.id===sec?.signerId),'link_invalid');
+    if (s.status!=='invited'&&s.status!=='viewed') invalidLink();
+    return s;
+  }
+  async function link<T>(id:string,t:string,kind:'sign'|'place',work:(tx:AccountTx,r:StoredRequest,s:Signer)=>Promise<T>,mutate=false):Promise<T> {
+    const account=required(await store.system.findAccountForRequest(id),'link_invalid');
+    return store.forAccount(account,async tx=>{
+      let r=required(await tx.getRequest(id),'link_invalid');
+      let s=checkLink(r,t,kind);
+      if(mutate){
+        r=required(await tx.lockRequest(id),'link_invalid');
+        s=checkLink(r,t,kind);
+      }
+      return work(tx,r,s);
+    });
+  }
+  async function streamBlob(accountId:string,key:string,expected:string,maxBytes?:number,beforeLast?:()=>Promise<void>,checkMissing?:()=>Promise<unknown>):Promise<FileDownload> {
+    async function existing<T>(value:T|null):Promise<T>{
+      if(value===null){await checkMissing?.();throw new EsignError('not_ready');}
+      return value;
+    }
+    const size=await existing(await blobs.size(accountId,key));
+    if(maxBytes!==undefined&&size>maxBytes)throw new EsignError('document_too_large');
+    if(!Number.isSafeInteger(size)||size<=0)throw new EsignError('internal_error');
+    async function* pieces() {
+      const digest=createHash('sha256');
+      for(let offset=0;offset<size;offset+=LIMITS.downloadPieceBytes) {
+        const length=Math.min(LIMITS.downloadPieceBytes,size-offset);
+        const piece=await existing(await blobs.readRange(accountId,key,offset,length));
+        if(piece.byteLength!==length)throw new EsignError('internal_error');
+        digest.update(piece);
+        if(offset+length===size){
+          if(digest.digest('hex')!==expected)throw new EsignError('internal_error');
+          await beforeLast?.();
+        }
+        yield piece;
+      }
+    }
+    return {size,pieces:pieces()};
+  }
+  const generationReason=(r:StoredRequest,s:Signer)=>'Link generation '+secret(r,s).linkGeneration;
+  const recordOpened=async(tx:AccountTx,r:StoredRequest,s:Signer,o:RequestOrigin)=>{
+    const reason=generationReason(r,s);
+    if(!(await tx.listEvidence(r.request.id)).some(e=>e.type==='link_opened'&&e.signerId===s.id&&e.reason===reason))
+      await evidence(tx,r,'link_opened',{...o,signerId:s.id,reason});
+  };
+  const readLinkDocument = async (id:string,t:string,o:RequestOrigin) => {
+    const {accountId,key,expected}=await link(id,t,'sign',async(tx,r,s)=>{await recordOpened(tx,r,s,o);return {accountId:r.accountId,key:await documentKey(tx,r),expected:r.request.hashes.presented};},true);
+    return streamBlob(accountId,key,expected,LIMITS.presentedBytes,()=>link(id,t,'sign',async(tx,r,s)=>{
+      if(r.request.hashes.presented!==expected||await documentKey(tx,r)!==key)throw new EsignError('link_invalid');
+      await recordOpened(tx,r,s,o);
+      if(s.status!=='viewed'){
+        s.status='viewed';
+        s.viewedAt=await evidence(tx,r,'document_delivered',{...o,signerId:s.id,reason:generationReason(r,s)});
+        await event(tx,r,'request.viewed',s.viewedAt,s.id);
+        await tx.updateRequest(r);
+      }
+    },true),()=>link(id,t,'sign',async()=>{}));
+  };
+  const changePlacement = async (tx:AccountTx,r:StoredRequest,p:PlacementInput,apiKeyId:string|null) => {
+    state(r.request.status==='draft');
+    r.request.placement=placement(r,await document(tx,r.request.documentId),p);
+    r.placementRevision=(r.placementRevision??0)+1;
+    await evidence(tx,r,'placement_changed',{apiKeyId,reason:apiKeyId?'API key':'Placement link'});
+    await tx.updateRequest(r);
+    return r.request;
+  };
+  const refreshPlacement=async(tx:AccountTx,r:StoredRequest):Promise<PlacementView>=>{
+    r.placementTokenExpiresAt=new Date(Math.min(clock.now().getTime()+LIMITS.placementIdleMinutes*60000,Date.parse(r.placementTokenCreatedAt!)+LIMITS.placementMaxHours*3600000)).toISOString();
+    await tx.updateRequest(r);
+    return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages:(await document(tx,r.request.documentId)).pages,expiresAt:r.placementTokenExpiresAt};
+  };
+  const proofDownload=(r:StoredRequest):FileDownload=>{
+    const bytes=Buffer.from(required(r.proof,'not_ready'));
+    if(hash(bytes)!==r.request.hashes.proof)throw new EsignError('internal_error');
+    return {size:bytes.length,pieces:(async function*(){yield bytes;})()};
+  };
+  const signedFile=async(r:StoredRequest,file:SignedFile,checkMissing:()=>Promise<unknown>):Promise<FileDownload>=>{
+    if(file==='proof')return proofDownload(r);
+    return streamBlob(r.accountId,required(file==='sealed'?r.sealedBlobKey:r.certificateBlobKey,'not_ready'),required(r.request.hashes[file],'not_ready'),undefined,undefined,checkMissing);
+  };
+  const filesLink=async(id:string,t:string)=>{
+    const account=required(await store.system.findAccountForRequest(id),'link_invalid');
+    return store.forAccount(account,async tx=>{
+      const r=required(await tx.getRequest(id),'link_invalid');
+      if(r.request.status!=='completed')invalidLink();
+      const sec=required(r.signerSecrets.find(s=>s.filesTokenExpiresAt&&s.filesTokenExpiresAt>now()&&matches(s.filesTokenHash,t)),'link_invalid');
+      return {r,s:required(r.request.signers.find(s=>s.id===sec.signerId),'link_invalid'),expiresAt:sec.filesTokenExpiresAt!};
+    });
+  };
+  const mail = (s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel='Open the document to sign',signal?:AbortSignal) => mailer.send({
+    messageId,to:{name:s.name,email:s.email},subject,
+    text:url?text+'\n'+url:text,
+    html:'<p>'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+
+      (url?'<p><a href="'+escapeHtml(url)+'">'+escapeHtml(linkLabel)+'</a></p><p>'+escapeHtml(url)+'</p>':''),
+  },signal);
+  const short = (text:string,max:number) => {
+    const characters=Array.from(text);
+    return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
+  };
+  return {
+    async uploadDocument(c,{filename,bytes},answer?:import('../store/index.js').UploadAnswer) {
+      if(bytes.length>LIMITS.documentBytes) throw new EsignError('document_too_large');
+      const inspected=await pdf.inspect(bytes);
+      const id=ids.next('document');
+      const {presented,...metadata}=inspected;
+      if(presented.length>LIMITS.presentedBytes) throw new EsignError('document_too_large');
+      const d={id,filename,byteSize:bytes.length,createdAt:now(),...metadata};
+      const presentedBlobKey=id+'.presented';
+      const record={...d,accountId:c.accountId,blobKey:id,presentedBlobKey};
+      const files=[{key:id,bytes},{key:presentedBlobKey,bytes:presented}];
+      return (await blobs.putDocumentUpload(record,files,accountStorageBytes,answer))??d;
+    },
+    getDocument: (c,id)=>store.forAccount(c.accountId,async tx=>DocumentSchema.parse(await document(tx,id))),
+    async createRequest(c,input,o,existingTx) {
+      input=parse(CreateSignatureRequestSchema,input);
+      const create = async (tx:AccountTx)=>{
+        const d=await document(tx,input.documentId);
+        // Both creation paths take the account reservation before locking the document.
+        await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
+        const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
+        const r:StoredRequest={accountId:c.accountId,request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
+          senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,
+          expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),
+          hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
+          placementRevision:0,placementTokenHash:null,placementTokenExpiresAt:null,placementTokenCreatedAt:null,sealedBlobKey:null,certificateBlobKey:null,proof:null};
+        r.request.placement=placement(r,d,input.placement);
+        await tx.insertRequest(r);
+        await evidence(tx,r,'created',{...actor(c,o),statement:{version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy:input.senderConfirmation.confirmedBy}});
+        return input.send?send(tx,r,c,o,true):r.request;
+      };
+      return existingTx ? create(existingTx) : store.forAccount(c.accountId,create);
+    },
+    getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>(await request(tx,id)).request),
+    listRequests: (c,q)=>store.forAccount(c.accountId,tx=>tx.listRequests(parse(ListRequestsQuerySchema,q))),
+    replacePlacement: (c,id,p)=>store.forAccount(c.accountId,async tx=>changePlacement(tx,await lock(tx,id),p,c.apiKeyId)),
+    sendRequest: (c,id,o)=>store.forAccount(c.accountId,async tx=>send(tx,await lock(tx,id),c,o)),
+    resendRequest: async(c,id,o)=>{
+      const result=await store.forAccount(c.accountId,async tx=>{
+        const r=await lock(tx,id);
+        if(await expireLocked(tx,r))return null;
+        state(r.request.status==='in_progress');
+        const last=(await tx.listEvidence(id)).filter(e=>e.type==='sent'||e.type==='resent').at(-1);
+        if(last&&clock.now().getTime()-Date.parse(last.occurredAt)<LIMITS.resendWaitSeconds*1000)throw new EsignError('email_limit');
+        const active=r.request.signers.filter(s=>s.status==='invited'||s.status==='viewed');
+        await reserveEmails(tx,active);
+        for(const s of active)await invite(tx,r,s);
+        await evidence(tx,r,'resent',actor(c,o));
+        await tx.updateRequest(r);
+        return r.request;
+      });
+      if(!result)throw new EsignError('invalid_state');
+      return result;
+    },
+    voidRequest: (c,id,reason,o)=>store.forAccount(c.accountId,async tx=>{
+      const r=await lock(tx,id);
+      if(await expireLocked(tx,r))return r.request;
+      state(r.request.status==='draft'||r.request.status==='in_progress');
+      await terminate(tx,r,'voided',{...actor(c,o),reason:parse(VoidRequestSchema,{reason}).reason});
+      return r.request;
+    }),
+    listEvidence: (c,id)=>store.forAccount(c.accountId,async tx=>{await request(tx,id);const events=await tx.listEvidence(id);if(!events.length)throw new EsignError('not_found');return events;}),
+    async readFile(c,id,file) {
+      const checkRequest=()=>store.forAccount(c.accountId,tx=>request(tx,id));
+      const r=await checkRequest();
+      if(file==='original'||file==='presented'){
+        const key=await store.forAccount(c.accountId,async tx=>documentKey(tx,await lock(tx,id),file==='presented'));
+        return streamBlob(c.accountId,key,r.request.hashes[file],file==='presented'?LIMITS.presentedBytes:LIMITS.documentBytes,undefined,checkRequest);
+      }
+      if(r.request.status!=='completed')throw new EsignError('not_ready');
+      return signedFile(r,file,checkRequest);
+    },
+    async openFiles(id,t){
+      const {r,s,expiresAt}=await filesLink(id,t);
+      const files=await Promise.all((['sealed','certificate','proof'] as const).map(async file=>({file,size:(await signedFile(r,file,()=>filesLink(id,t))).size,sha256:required(r.request.hashes[file],'not_ready')})));
+      return {title:r.request.title,senderName:r.request.senderName,signerName:s.name,completedAt:r.request.completedAt!,expiresAt,files};
+    },
+    async readSignedFile(id,t,file){const {r}=await filesLink(id,t);return signedFile(r,parse(SignedFileSchema,file),()=>filesLink(id,t));},
+    createPlacementSession: (c,id)=>store.forAccount(c.accountId,async tx=>{
+      const r=await lock(tx,id);
+      state(r.request.status==='draft');
+      const t=randomBytes(32).toString('base64url');
+      r.placementTokenHash=hash(t);
+      r.placementTokenCreatedAt=now();
+      r.placementTokenExpiresAt=after(LIMITS.placementIdleMinutes*60000);
+      await tx.updateRequest(r);
+      return {url:pageUrl(baseUrl,'place',id,t),expiresAt:r.placementTokenExpiresAt};
+    }),
+    async signingOutcome(id,t){
+      const account=required(await store.system.findAccountForRequest(id),'link_invalid');
+      return store.forAccount(account,async tx=>{
+        const lookup=(r:StoredRequest)=>required(r.signerSecrets.find(sec=>matches(sec.outcomeTokenHash??null,t)),'link_invalid');
+        const initial=required(await tx.getRequest(id),'link_invalid');
+        lookup(initial);
+        const r=required(await tx.lockRequest(id),'link_invalid');
+        const sec=lookup(r);
+        await expireLocked(tx,r);
+        const s=required(r.request.signers.find(person=>person.id===sec.signerId),'link_invalid');
+        const ended=['completed','declined','voided','expired'].includes(r.request.status);
+        const ending=ended?(await tx.listEvidence(id)).findLast(e=>e.type===r.request.status):undefined;
+        return {title:r.request.title,senderName:r.request.senderName,signerName:s.name,signerStatus:s.status,signedAt:s.signedAt,declinedAt:s.declinedAt,
+          requestStatus:r.request.status,endedAt:ending?.occurredAt??null,completionFailed:isCompletionFailed(r.request,ending)};
+      });
+    },
+    openSigning: (id,t,o)=>link(id,t,'sign',async(tx,r,s)=>{
+      await recordOpened(tx,r,s,o);
+      const d=await document(tx,r.request.documentId);
+      const renderedNames = new Map<string,string>();
+      const formatName = (name:string) => {
+        let rendered=renderedNames.get(name);
+        if(rendered===undefined){rendered=pdf.formatName(name);renderedNames.set(name,rendered);}
+        return rendered;
+      };
+      const printedDate=pdf.formatDate(await recordedTime(tx,r));
+      return {title:r.request.title,senderName:r.request.senderName,message:r.request.message,signerName:s.name,
+        addsSignaturePage:r.request.placement.mode==='signature_page',printedDate,nameDifferenceStatement:nameDifferenceStatement(s.name),
+        signers:r.request.signers.map(person=>{const sig=secret(r,person).signature;return {name:person.name,order:person.order,status:person.status,signedAt:person.signedAt,signature:sig?{method:sig.method,typedName:sig.typedName}:null};}),
+        documentSha256:d.presentedSha256,pages:d.pages,fields:r.request.placement.mode==='fields'?r.request.placement.fields.filter(f=>f.signerId===s.id).map(f=>({...f,...(f.type==='name'?{text:formatName(s.name)}:f.type==='date'?{text:printedDate}:{})})):[],
+        otherFields:r.request.placement.mode==='fields'?r.request.placement.fields.filter(f=>f.signerId!==s.id).map(f=>{
+          const person=required(r.request.signers.find(signer=>signer.id===f.signerId));
+          const {id,signerId,...box}=f;
+          return {...box,signerName:person.name,...(f.type==='name'?{text:formatName(person.name)}:{})};
+        }):[],
+        consent:{version:SIGNER_CONSENT_VERSION,text:signerConsentStatement(s.name)},expiresAt:r.request.expiresAt!};
+    },true),
+    readSigningDocument: (id,t,o)=>readLinkDocument(id,t,o),
+    async submitSignature(id,t,input,o) {
+      const checked=await link(id,t,'sign',async(tx,r,s)=>{
+        if(s.status!=='viewed')throw new EsignError('document_not_opened');
+        const parsed=parse(SubmitSignatureSchema,input);
+        const fold=(name:string)=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
+        if(parsed.signature.method==='typed'&&fold(parsed.signature.typedName)!==fold(s.name)&&!parsed.signature.nameDifferenceAccepted)throw new EsignError('typed_name_differs');
+        if(parsed.documentSha256!==r.request.hashes.presented) throw new EsignError('invalid_request',{issues:[{path:'documentSha256',message:'Reload the document before signing.'}]});
+        const boxes=r.request.placement.mode==='fields'?r.request.placement.fields.filter(f=>f.signerId===s.id&&f.type==='signature'):[];
+        return {parsed,accountId:r.accountId,signerId:s.id,key:await documentKey(tx,r),boxes};
+      });
+      const sig=checked.parsed.signature;
+      const png=sig.method==='drawn'?Buffer.from(sig.imagePng.split(',')[1]!,'base64'):null;
+      if(sig.method==='typed') pdf.assertTypedSignature(sig.typedName,checked.boxes);
+      else if(png) await pdf.assertSignatureImage(png);
+      const imageKey=sig.method==='drawn'?checked.signerId+'-'+hash(sig.imagePng):null;
+      await link(id,t,'sign',async(tx,r,s)=>{
+        if(s.id!==checked.signerId||r.accountId!==checked.accountId) invalidLink();
+        if(s.status!=='viewed')throw new EsignError('document_not_opened');
+        if(checked.parsed.documentSha256!==r.request.hashes.presented||await documentKey(tx,r)!==checked.key) throw new EsignError('invalid_request',{issues:[{path:'documentSha256',message:'Reload the document before signing.'}]});
+        const signedAt=await recordedTime(tx,r);
+        if(checked.parsed.printedDate!==pdf.formatDate(signedAt))throw new EsignError('date_changed');
+        if(png)await putRecordBlob(tx,imageKey!,png);
+        const sec=secret(r,s);
+        sec.signature={method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageBlobKey:imageKey};
+        sec.tokenHash=null;
+        s.status='signed';
+        const fold=(name:string)=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
+        s.signedAt=await evidence(tx,r,'signed',{...o,occurredAt:signedAt,signerId:s.id,signature:{method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageSha256:png?hash(png):null,nameDifferenceStatement:sig.method==='typed'&&fold(sig.typedName)!==fold(s.name)?nameDifferenceStatement(s.name):null},statement:{version:SIGNER_CONSENT_VERSION,text:signerConsentStatement(s.name),agreedBy:s.name}});
+        await advance(tx,r);
+        await event(tx,r,'request.signer_signed',s.signedAt,s.id);
+        await tx.updateRequest(r);
+      },true);
+    },
+    decline: (id,t,input,o)=>link(id,t,'sign',async(tx,r,s)=>{
+      input=parse(DeclineSchema,input);
+      s.status='declined';
+      await terminate(tx,r,'declined',{...o,signerId:s.id,reason:input.reason??null});
+    },true),
+    openPlacement: (id,t)=>link(id,t,'place',refreshPlacement,true),
+    keepPlacement: (id,t)=>link(id,t,'place',refreshPlacement,true),
+    async readPlacementDocument(id,t){
+      const {accountId,key,expected}=await link(id,t,'place',async(tx,r)=>({accountId:r.accountId,key:await documentKey(tx,r),expected:r.request.hashes.presented}));
+      return streamBlob(accountId,key,expected,LIMITS.presentedBytes,()=>link(id,t,'place',async(tx,r)=>{await refreshPlacement(tx,r);},true),()=>link(id,t,'place',async()=>{}));
+    },
+    savePlacement: (id,t,input)=>link(id,t,'place',async(tx,r)=>{
+      const {revision,placement}=parse(SavePlacementSchema,input);
+      if(revision!==(r.placementRevision??0))throw new EsignError('placement_changed');
+      await changePlacement(tx,r,placement,null);return refreshPlacement(tx,r);
+    },true),
+    runInviteSigner: (j,signal)=>worker(j,async()=>{
+      signal?.throwIfAborted();
+      const invitation=await store.forAccount(j.accountId,async tx=>{
+        const r=await tx.getRequest(j.requestId);
+        if(!r||r.request.status!=='in_progress')return null;
+        const current=await tx.lockRequest(j.requestId);
+        signal?.throwIfAborted();
+        if(!current||current.request.status!=='in_progress')return null;
+        if(await expireLocked(tx,current))return null;
+        const s=current.request.signers.find(person=>person.id===j.signerId);
+        if(!s)return null;
+        const sec=secret(current,s);
+        if(!sec.tokenHash||sec.linkGeneration!==j.linkGeneration||sec.sentGeneration>=j.linkGeneration)return null;
+        if(!matches(sec.tokenHash,token(current,s.id,j.linkGeneration))){
+          await invite(tx,current,s);
+          await evidence(tx,current,'resent',{reason:'Link key changed',signerId:s.id});
+          await tx.updateRequest(current);
+          return null;
+        }
+        return {r:current,s};
+      });
+      if(!invitation)return;
+      signal?.throwIfAborted();
+      const pending=await store.forAccount(j.accountId,async tx=>{
+        const current=await tx.lockRequest(j.requestId);
+        signal?.throwIfAborted();
+        const signer=current?.request.signers.find(person=>person.id===j.signerId);
+        if(!current||!signer||current.request.status!=='in_progress'||current.request.expiresAt!<=now())return null;
+        const sec=secret(current,signer);
+        if(sec.linkGeneration!==j.linkGeneration||sec.sentGeneration>=j.linkGeneration||!matches(sec.tokenHash,token(current,signer.id,j.linkGeneration)))return null;
+        const attemptedAt=await recordedTime(tx,current);
+        signal?.throwIfAborted();
+        sec.attemptedGeneration=Math.max(sec.attemptedGeneration??0,j.linkGeneration);
+        sec.attemptedAt=attemptedAt;
+        await tx.updateRequest(current);
+        return {r:current,s:signer};
+      });
+      if(!pending)return;
+      // Once committed, even cancellation before SMTP starts leaves an uncertain attempt.
+      const {r,s}=pending;
+      const url=pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration));
+      let failure:MailDeliveryError|undefined;
+      try {
+        await mail(s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
+          `Sign ${short(r.request.title,45)} — named sender: ${short(r.request.senderName,40)}`,
+          `A signing request for ${r.request.title} names ${r.request.senderName} as the sender and asks you to sign.\n${r.request.message??''}`,url,undefined,signal);
+      } catch(error) { failure=mailDiagnostic(error); }
+      await store.forAccount(j.accountId,async tx=>{
+        const current=await tx.lockRequest(j.requestId);
+        if(!current)return;
+        const signer=current.request.signers.find(x=>x.id===j.signerId);
+        if(!signer)return;
+        const sec=secret(current,signer);
+        const alreadyAccepted=sec.sentGeneration>=j.linkGeneration;
+        if(!failure)sec.sentGeneration=Math.max(sec.sentGeneration,j.linkGeneration);
+        if(await expireLocked(tx,current))return;
+        if(current.request.status==='in_progress'&&sec.linkGeneration===j.linkGeneration&&!alreadyAccepted){
+          if(failure){if(!signal?.aborted&&sec.tokenHash)await evidence(tx,current,'invite_failed',{signerId:s.id});}
+          else await evidence(tx,current,'invited',{signerId:s.id});
+        }
+        await tx.updateRequest(current);
+      });
+      if(failure)throw failure.code||failure.responseCode?failure:new EsignError('unavailable');
+    }),
+    runNotifyOutcome: (j,signal)=>worker(j,async()=>{
+      signal?.throwIfAborted();
+      const outcome=await store.forAccount(j.accountId,async tx=>{
+        const r=await tx.lockRequest(j.requestId);
+        signal?.throwIfAborted();
+        if(!r)return null;
+        const s=r.request.signers.find(s=>s.id===j.signerId);
+        if(!s||s.status==='declined'||(r.request.status!=='completed'&&!contacted(secret(r,s))))return null;
+        if(r.request.status==='completed'&&secret(r,s).filesTokenExpiresAt!>now()&&!matches(secret(r,s).filesTokenHash,filesToken(r,s))){
+          const sec=secret(r,s);
+          if(sec.filesTokenExpiresAt&&sec.filesTokenExpiresAt>now()){
+            sec.filesTokenHash=hash(filesToken(r,s));
+            await tx.updateRequest(r);
+          }
+        }
+        const title=r.request.title;
+        const ending=r.request.status==='voided'?(await tx.listEvidence(r.request.id)).findLast(e=>e.type==='voided'):undefined;
+        const failedSealing=isCompletionFailed(r.request,ending);
+        const wording={
+          completed:`The service has recorded all required signatures and prepared the completed files for ${title}.`,
+          declined:`A decline was recorded for ${title}. The signing request has ended.`,
+          voided:failedSealing?
+            `We could not produce a signed PDF for ${title}. The signing request has ended. Please contact the sender named in the request (${r.request.senderName}) for more information.`:
+            `The signing request for ${title} was cancelled. Please contact the sender named in the request (${r.request.senderName}) for more information.`,
+          expired:`The signing deadline for ${title} has passed. The request has expired.`,
+        };
+        const status=r.request.status;
+        if(status==='draft'||status==='in_progress'||status==='completing')return null;
+        const messageId=outcomeId(r,s);
+        if(secret(r,s).outcomeMessageId===messageId)return null;
+        return {r,s,text:wording[status],messageId};
+      });
+      if(outcome){
+        const {text,messageId}=outcome;
+        signal?.throwIfAborted();
+        const pending=await store.forAccount(j.accountId,async tx=>{
+          const current=await tx.getRequest(j.requestId);
+          const signer=current?.request.signers.find(person=>person.id===j.signerId);
+          if(!current||!signer||signer.status==='declined'||(current.request.status!=='completed'&&!contacted(secret(current,signer)))||
+            outcomeId(current,signer)!==messageId||secret(current,signer).outcomeMessageId===messageId)return null;
+          return {r:current,s:signer};
+        });
+        signal?.throwIfAborted();
+        if(!pending)return;
+        const {r,s}=pending;
+        const sec=secret(r,s);
+        const completed=r.request.status==='completed';
+        const linkAvailable=completed&&sec.filesTokenExpiresAt!>now();
+        const url=linkAvailable&&matches(sec.filesTokenHash,filesToken(r,s))?pageUrl(baseUrl,'files',r.request.id,filesToken(r,s)):undefined;
+        if(linkAvailable&&!url)throw new EsignError('unavailable');
+        const body=completed?text+' '+(linkAvailable?'Download your signed files using the link below by '+sec.filesTokenExpiresAt+'.':'The 90-day download link has expired. Please contact the sender for a copy.')+
+          `\nSealed PDF SHA-256: ${r.request.hashes.sealed}\nCertificate SHA-256: ${r.request.hashes.certificate}`:text;
+        await mail(s,messageId,'Signature request update',body,url,'Download your signed files',signal);
+        await store.forAccount(j.accountId,async tx=>{
+          const current=await tx.lockRequest(j.requestId);
+          const signer=current?.request.signers.find(person=>person.id===j.signerId);
+          if(!current||!signer||outcomeId(current,signer)!==messageId||secret(current,signer).outcomeMessageId===messageId)return;
+          secret(current,signer).outcomeMessageId=messageId;
+          await tx.updateRequest(current);
+        });
+      }
+    }),
+    runFinalise: (j,signal)=>worker(j,async()=>{
+      signal?.throwIfAborted();
+      const snapshot=await store.forAccount(j.accountId,async tx=>{
+        const r=await tx.getRequest(j.requestId);
+        if(!r||r.request.status!=='completing')return null;
+        return {r,events:await tx.listEvidence(r.request.id),key:await documentKey(tx,r),account:await tx.getAccount()};
+      });
+      if(!snapshot)return;
+      signal?.throwIfAborted();
+      const {r,events,key,account}=snapshot;
+      const allSignedAt=r.request.signers.map(s=>s.signedAt!).sort().at(-1)!;
+      const signers:SealSigner[]=await Promise.all(r.request.signers.map(async s=>{
+        const sig=required(secret(r,s).signature);
+        return {signerId:s.id,name:s.name,email:s.email,signedAt:s.signedAt!,ip:events.find(e=>e.type==='signed'&&e.signerId===s.id)?.ip??null,
+          signature:sig.method==='typed'?{method:'typed',typedName:sig.typedName!}:{method:'drawn',imagePng:await readBlob(r.accountId,sig.imageBlobKey!,LIMITS.signatureImageChars)}};
+      }));
+      const bytes=await readVerifiedBlob(r.accountId,key,r.request.hashes.presented,true);
+      signal?.throwIfAborted();
+      const files=await pdf.seal({requestId:r.request.id,title:r.request.title,senderName:r.request.senderName,
+        confirmedBy:required(events.find(e=>e.type==='created')?.statement).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
+        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:account.name}});
+      signal?.throwIfAborted();
+      if(hash(files.sealed)!==files.sealedSha256||hash(files.certificate)!==files.certificateSha256)throw new EsignError('internal_error');
+      const sealedKey=r.request.id+'.'+hash(files.sealed)+'.sealed', certificateKey=r.request.id+'.'+hash(files.certificate)+'.certificate';
+      const alreadyFinished=new Error('Already finished');
+      try{await store.forAccount(j.accountId,async tx=>{
+        const current=await tx.lockRequest(j.requestId);
+        if(!current||current.request.status!=='completing')throw alreadyFinished;
+        signal?.throwIfAborted();
+        if(!isDeepStrictEqual(r.request,current.request)||
+          !isDeepStrictEqual(r.signerSecrets.map(s=>[s.signerId,s.signature]),current.signerSecrets.map(s=>[s.signerId,s.signature]))||
+          !isDeepStrictEqual(events,await tx.listEvidence(r.request.id))||
+          key!==await documentKey(tx,current)) throw new EsignError('unavailable');
+        signal?.throwIfAborted();
+        await putRecordBlob(tx,sealedKey,files.sealed);
+        signal?.throwIfAborted();
+        await putRecordBlob(tx,certificateKey,files.certificate);
+        signal?.throwIfAborted();
+        current.sealedBlobKey=sealedKey;current.certificateBlobKey=certificateKey;
+        current.request.hashes.sealed=files.sealedSha256;current.request.hashes.certificate=files.certificateSha256;
+        const completionTime=now();
+        const completedAt=await recordedTime(tx,current,completionTime);
+        const filesExpiresAt=new Date(Date.parse(completionTime)+LIMITS.filesLinkDays*86400000).toISOString();
+        const payload=Buffer.from(JSON.stringify(ProofPayloadSchema.parse({version:1,requestId:r.request.id,accountId:r.accountId,originalSha256:r.request.hashes.original,presentedSha256:r.request.hashes.presented,sealedSha256:files.sealedSha256,certificateSha256:files.certificateSha256,completedAt})));
+        const active=required(proofSigner.keys().find(k=>k.status==='active'),'not_ready');
+        current.proof=JSON.stringify(ProofSchema.parse({algorithm:'Ed25519',keyId:active.keyId,payload:payload.toString('base64url'),signature:proofSigner.sign(payload)}));
+        current.request.hashes.proof=hash(current.proof);
+        current.request.status='completed';current.request.completedAt=completedAt;current.request.problem=null;
+        for(const s of current.request.signers){const sec=secret(current,s);sec.filesTokenHash=hash(filesToken(current,s));sec.filesTokenExpiresAt=filesExpiresAt;}
+        const occurredAt=await evidence(tx,current,'completed',{occurredAt:completedAt,files:{sealedSha256:files.sealedSha256,certificateSha256:files.certificateSha256}});
+        await event(tx,current,'request.completed',occurredAt);
+        await notify(tx,current);
+        await tx.updateRequest(current);
+        signal?.throwIfAborted();
+      });}catch(error){if(error!==alreadyFinished)throw error;}
+    }),
+    async recordCompletionFailed(j){
+      await store.forAccount(j.accountId,async tx=>{
+        const r=await tx.lockRequest(j.requestId);
+        if(!r||r.request.status!=='completing'||r.request.problem==='completion_failed')return;
+        r.request.problem='completion_failed';
+        const occurredAt=await evidence(tx,r,'completion_failed',{reason:'Finalisation retries exhausted'});
+        await event(tx,r,'request.completion_failed',occurredAt);
+        await tx.updateRequest(r);
+      });
+    },
+    async expireDue(limit){
+      let count=0;
+      const failed=new Set<string>();
+      while(count<limit){
+        const due=await store.system.listExpired(now(),limit-count+failed.size);
+        const pending=due.filter(r=>!failed.has(r.requestId));
+        if(!pending.length)break;
+        for(const {accountId,requestId} of pending){
+          try {
+            count+=await store.forAccount(accountId,async tx=>{
+              const r=await tx.lockRequest(requestId);
+              if(!r||r.request.status!=='in_progress'||r.request.expiresAt!>now())return 0;
+              await terminate(tx,r,'expired');return 1;
+            });
+          } catch(error) {
+            failed.add(requestId);
+            logFailure(requestId,'expire_due',error);
+          }
+        }
+      }
+      return count;
+    },
+  };
+}
