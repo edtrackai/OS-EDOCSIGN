@@ -1,0 +1,482 @@
+import express, { type Request, type Response, type Router, type NextFunction } from 'express';
+import { createHash, randomUUID } from 'node:crypto';
+import { isIP } from 'node:net';
+import { z } from 'zod';
+import * as c from '../contract/index.js';
+import { registerHttpDrain } from '../server.js';
+import { pageAssets } from './page-assets.js';
+import { openapi } from './openapi.js';
+import { download, defaultDownloadTimeouts, type DownloadTimeouts } from './downloads.js';
+
+interface Dependencies {
+  signing: c.SigningService;
+  keys: c.ApiKeyService;
+  webhooks: c.WebhookService;
+  store: c.Store;
+  clock: c.Clock;
+  logger: c.Logger;
+  pages: Router;
+  proofSigner: c.ProofSigner;
+  downloadTimeouts?: DownloadTimeouts;
+  linkBodyLimits?: LinkBodyLimits;
+  trustProxy?: boolean | number | string | string[] | ((ip: string, hop: number) => boolean);
+}
+
+export interface LinkBodyLimits { readonly total: number; readonly perAddress: number; readonly ms: number }
+
+const descriptionJson = JSON.stringify(openapi());
+const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+const json = express.json({ limit: '2mb', inflate: false });
+const filenameSchema = z.object({ filename: z.string().max(1024).default('document.pdf') }).strict();
+const empty = z.object({}).strict();
+
+let activeUploads = 0;
+const accountUploads = new Map<string, number>();
+
+/** Drain a refused upload without retaining bytes. Bound both its idle and total time. */
+async function discardRefusedUpload(req: Request): Promise<void> {
+  if(req.readableEnded||req.destroyed)return;
+  await new Promise<void>(resolve=>{
+    let size=0;
+    let idle:ReturnType<typeof setTimeout>;
+    const total=setTimeout(finish,30_000);
+    function finish(){
+      clearTimeout(idle);clearTimeout(total);
+      req.off('data',data);req.off('end',finish);req.off('error',finish);req.off('close',finish);
+      req.pause();resolve();
+    }
+    function data(chunk:Buffer){
+      size+=chunk.length;
+      if(size>c.LIMITS.documentBytes){finish();return;}
+      clearTimeout(idle);idle=setTimeout(finish,1000);
+    }
+    idle=setTimeout(finish,1000);
+    req.on('data',data);req.once('end',finish);req.once('error',finish);req.once('close',finish);
+    req.resume();
+  });
+}
+
+async function withUploadSlot(req: Request, res: Response, accountId: string, work: () => Promise<void>) {
+  if (res.destroyed) return;
+  const count = accountUploads.get(accountId) ?? 0;
+  if (activeUploads >= 8 || count >= 3) {
+    res.set('Connection','close');
+    await discardRefusedUpload(req);
+    throw new c.EsignError('unavailable');
+  }
+  activeUploads++;
+  accountUploads.set(accountId, count + 1);
+  let workEnded = false;
+  let responseEnded = false;
+  function release() {
+    if (!workEnded || !responseEnded) return;
+    res.off('finish', endResponse);
+    res.off('close', endResponse);
+    activeUploads--;
+    const remaining = accountUploads.get(accountId)! - 1;
+    if (remaining) accountUploads.set(accountId, remaining);
+    else accountUploads.delete(accountId);
+  }
+  function endResponse() {
+    responseEnded = true;
+    release();
+  }
+  res.once('finish', endResponse);
+  res.once('close', endResponse);
+  try {
+    await work();
+  } finally {
+    // A disconnected client can still have a PDF being processed.
+    workEnded = true;
+    if (res.destroyed || res.writableFinished) responseEnded = true;
+    release();
+  }
+}
+
+function parse<T>(schema: z.ZodType<T>, value: unknown): T {
+  let result:z.ZodSafeParseResult<T>;
+  try { result=schema.safeParse(value); }
+  catch(error) {
+    // Some Zod length/coercion checks inspect an invalid object's properties before rejecting its type.
+    if(error instanceof TypeError||error instanceof RangeError)throw new c.EsignError('invalid_request');
+    throw error;
+  }
+  if (!result.success) throw new c.EsignError('invalid_request', {
+    issues: result.error.issues.flatMap(issue => issue.code === 'unrecognized_keys'
+      ? issue.keys.map(key => ({ path: [...issue.path, key].join('.'), message: 'Unknown field' }))
+      : [{ path: issue.path.join('.'), message: issue.message }]),
+  });
+  return result.data;
+}
+
+function readBody(req: Request, res: Response): Promise<void> {
+  return new Promise((resolve, reject) => json(req, res, error => {
+    if (!error) return resolve();
+    const type = (error as { type?: string }).type;
+    reject(new c.EsignError(type === 'entity.parse.failed' ? 'invalid_json' : 'invalid_request'));
+  }));
+}
+
+// Anyone can send to the public link routes before their link is checked. Bound
+// the number and duration of unfinished bodies, so that slow senders leave
+// connections for everyone else.
+export const LINK_BODY_LIMITS = { total: 128, perAddress: 16, ms: 120_000 } as const;
+function linkBodyReader(limits: LinkBodyLimits) {
+  let total = 0;
+  const byAddress = new Map<string, number>();
+  return async (req: Request, res: Response, address: string): Promise<void> => {
+    const count = byAddress.get(address) ?? 0;
+    if (total >= limits.total || count >= limits.perAddress) throw new c.EsignError('unavailable');
+    total++; byAddress.set(address, count + 1);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([readBody(req, res), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new c.EsignError('invalid_request')), limits.ms);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      total--;
+      const left = byAddress.get(address)! - 1;
+      if (left) byAddress.set(address, left); else byAddress.delete(address);
+    }
+  };
+}
+
+function readPdf(req: Request, res: Response): Promise<Buffer> {
+  if (req.get('content-encoding') && req.get('content-encoding') !== 'identity') {
+    throw new c.EsignError('unsupported_media_type');
+  }
+  if (req.destroyed && !req.complete) throw new c.EsignError('invalid_request');
+  if (req.readableEnded) return Promise.resolve(Buffer.alloc(0));
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    function cleanup() {
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('close', onError);
+    }
+    function onError() {
+      cleanup();
+      reject(new c.EsignError('invalid_request'));
+    }
+    function onEnd() {
+      cleanup();
+      resolve(Buffer.concat(chunks, size));
+    }
+    function onData(chunk: Buffer) {
+      size += chunk.length;
+      if (size > c.LIMITS.documentBytes) {
+        req.pause();
+        cleanup();
+        res.set('Connection', 'close');
+        reject(new c.EsignError('document_too_large'));
+        return;
+      }
+      chunks.push(chunk);
+    }
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+    req.once('close', onError);
+  });
+}
+
+function idempotencyKey(req: Request): string {
+  const key = req.get(c.IDEMPOTENCY_HEADER);
+  if (!key) throw new c.EsignError('idempotency_key_required');
+  if (key.length > 200 || !/^[!-~]+$/.test(key)) throw new c.EsignError('invalid_request');
+  return 'http:' + key;
+}
+
+function cleanFilename(value: string): string {
+  return value.split(/[\\/]/).pop()?.replace(/[^a-zA-Z0-9._ -]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'document.pdf';
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value !== null && typeof value === 'object') {
+    return '{' + Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item)).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+function bearer(req: Request): string {
+  return /^Bearer ([^\s,]+)$/i.exec(req.get('authorization') ?? '')?.[1] ?? '';
+}
+
+function origin(req: Request): c.RequestOrigin {
+  const ip = req.ip ?? req.socket.remoteAddress ?? '';
+  return { ip: isIP(ip) ? ip : null, userAgent: req.get('user-agent')?.slice(0, 1024) ?? null };
+}
+
+export function rateAddress(ip:string|null):string {
+  if(!ip)return 'unknown';
+  if(isIP(ip)!==6)return ip;
+  const host=new URL('http://['+ip.split('%')[0]+']/').hostname.slice(1,-1);
+  const [left,right]=host.split('::');
+  const first=left?left.split(':'):[];
+  const last=right?right.split(':'):[];
+  const parts=[...first,...Array(Math.max(0,8-first.length-last.length)).fill('0'),...last].map(x=>parseInt(x,16));
+  if(parts.slice(0,5).every(n=>n===0)&&parts[5]===0xffff)
+    return [parts[6]!>>>8,parts[6]!&255,parts[7]!>>>8,parts[7]!&255].join('.');
+  return parts.slice(0,4).map(n=>n.toString(16).padStart(4,'0')).join(':')+'::/64';
+}
+
+function validatePath(req: Request, link = false) {
+  for (const [name, kind] of Object.entries(c.PATH_ID_KINDS)) {
+    if (!(name in req.params)) continue;
+    if (link && !c.idSchema(kind).safeParse(req.params[name]).success) throw new c.EsignError('link_invalid');
+    parse(z.object({ [name]: c.idSchema(kind) }), { [name]: req.params[name] });
+  }
+}
+
+const downloadNames: Record<c.RequestFile, string> = {
+  original: 'original.pdf', presented: 'presented.pdf', sealed: 'signed.pdf', certificate: 'certificate.pdf', proof: 'proof.json',
+};
+
+function hasBody(req: Request): boolean {
+  return Boolean(req.get('transfer-encoding') || (req.get('content-length') && req.get('content-length') !== '0'));
+}
+
+function rejectBody(req: Request) {
+  if (hasBody(req)) throw new c.EsignError('invalid_request');
+}
+
+function send(res: Response, status: number, body: unknown) {
+  if (status === 204) return res.status(status).end();
+  return res.status(status).json(body);
+}
+
+export function createHttpApp({ signing, keys, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS }: Dependencies): express.Express {
+  const app = express();
+  const readLinkBody = linkBodyReader(linkBodyLimits);
+  const active=new Map<Promise<unknown>,Record<string,unknown>>();
+  let draining=false;
+  function trackTask<T>(work:Promise<T>,operation:Record<string,unknown>={kind:'download_cleanup'}):Promise<T>{
+    active.set(work,operation);
+    void work.then(()=>active.delete(work),()=>active.delete(work));
+    return work;
+  }
+  function tracked(handler:(req:Request,res:Response)=>Promise<void>){
+    return async(req:Request,res:Response)=>{
+      if(draining)throw new c.EsignError('unavailable');
+      await trackTask(handler(req,res),{kind:'http_request',method:req.method,route:typeof req.route?.path==='string'?req.route.path:undefined});
+    };
+  }
+  registerHttpDrain(app,async()=>{draining=true;while(active.size)await Promise.allSettled(active.keys());},()=>[...active.values()]);
+  const keyDocument=JSON.stringify({keys:proofSigner.keys()});
+  const description=descriptionJson;
+  let ready:Promise<c.EsignError|null>|undefined;
+  let readyUntil=0;
+  app.disable('x-powered-by');
+  app.disable('etag');
+  app.set('trust proxy', trustProxy);
+  app.use((_req, res, next) => {
+    res.set({
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+      [c.REQUEST_ID_HEADER]: randomUUID(),
+    });
+    next();
+  });
+
+  async function limit(key: string, count: number) {
+    if (!await store.system.hitRateLimit(key, count, 60, clock.now().toISOString())) throw new c.EsignError('rate_limited');
+  }
+
+  async function begin(account: c.AccountTx, key: string, fingerprint: string, owner?:string) {
+    const previous = await account.beginIdempotent(key, fingerprint, clock.now().toISOString(),owner);
+    if (!previous) return null;
+    if (previous.fingerprint !== fingerprint) throw new c.EsignError('idempotency_conflict');
+    if (!previous.response) throw new c.EsignError('idempotency_in_progress');
+    return previous.response;
+  }
+
+  async function createIdempotent(caller: c.Caller, key: string, fingerprint: string, status: number,
+    input: c.CreateSignatureRequestInput, network: c.RequestOrigin) {
+    return store.forAccount(caller.accountId, async account => {
+      const previous = await begin(account, key, fingerprint);
+      if (previous) return previous;
+      const body = await signing.createRequest(caller, input, network, account);
+      const response = { status, body };
+      await account.finishIdempotent(key, response);
+      return response;
+    });
+  }
+
+  async function uploadIdempotent(caller: c.Caller, key: string, fingerprint: string, status: number, input:{filename:string;bytes:Uint8Array}) {
+    const owner=randomUUID();
+    const tx = <T>(fn: (account: c.AccountTx) => Promise<T>) => store.forAccount(caller.accountId, fn);
+    const previous = await tx(account => begin(account, key, fingerprint,owner));
+    if (previous) return previous;
+    try {
+      const body=await signing.uploadDocument(caller,input,{key,fingerprint,status,owner});
+      return {status,body};
+    } catch (error) {
+      await tx(account => account.abandonIdempotent(key,owner));
+      throw error;
+    }
+  }
+
+  for (const [name, route] of Object.entries(c.API_ROUTES) as [c.ApiRouteName, typeof c.API_ROUTES[c.ApiRouteName]][]) {
+    app[route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](String(route.path), tracked(async (req, res) => {
+      const network = origin(req);
+      const ip = rateAddress(network.ip);
+      const token = bearer(req);
+      // Bound authentication work even for a stream of different invalid keys.
+      await limit('auth-ip:' + ip, 600);
+      if (/^esk_[A-Za-z0-9_-]{43}$/.test(token)) await limit('api-key:' + sha(token), 120);
+      const caller = await keys.authenticate(token);
+      if (!caller) {
+        await limit('failed-ip:' + ip, 30);
+        throw new c.EsignError('unauthorized');
+      }
+      if (!caller.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
+      validatePath(req);
+      const requestId = String(req.params.requestId);
+      const file = name === 'readFile'
+        ? parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file }).file
+        : undefined;
+      if (name !== 'uploadDocument' && name !== 'listRequests') parse(empty, req.query);
+      const endpointId = String(req.params.endpointId);
+      if (name === 'uploadDocument') {
+        if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
+        const filename = cleanFilename(parse(filenameSchema, req.query).filename);
+        await withUploadSlot(req, res, caller.accountId, async () => {
+          const bytes = await readPdf(req, res);
+          if (!bytes.length) throw new c.EsignError('document_unreadable');
+          const key = idempotencyKey(req);
+          const fingerprint = sha(canonical([route.method, route.path, { filename, hash: sha(bytes) }]));
+          const answer = await uploadIdempotent(caller, key, fingerprint, route.status,
+            { filename, bytes });
+          if (!res.destroyed) send(res, answer.status, answer.body);
+        });
+        return;
+      }
+      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+        if (req.is('application/json')) await readBody(req, res);
+        else if (hasBody(req)) throw new c.EsignError('invalid_request');
+      } else rejectBody(req);
+      if (name === 'readFile') {
+        await download(res, { kind: 'api', accountId: caller.accountId, filename: downloadNames[file!] },
+          downloadTimeouts, () => signing.readFile(caller, requestId, file!),trackTask);
+        return;
+      }
+      const body = req.body === undefined ? {} : req.body;
+      const work = async (): Promise<unknown> => {
+        switch (name) {
+          case 'getDocument': return signing.getDocument(caller, String(req.params.documentId));
+          case 'createRequest': throw new c.EsignError('internal_error');
+          case 'listRequests': return signing.listRequests(caller, parse(c.ListRequestsQuerySchema, req.query));
+          case 'getRequest': return signing.getRequest(caller, requestId);
+          case 'replacePlacement': return signing.replacePlacement(caller, requestId, parse(c.ReplacePlacementSchema, body).placement);
+          case 'createPlacementSession': return signing.createPlacementSession(caller, requestId);
+          case 'sendRequest': return signing.sendRequest(caller, requestId, network);
+          case 'resendRequest': return signing.resendRequest(caller, requestId, network);
+          case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
+          case 'listEvidence': return signing.listEvidence(caller, requestId);
+          case 'createWebhookEndpoint': return webhooks.createEndpoint(caller, parse(c.CreateWebhookEndpointSchema, body));
+          case 'listWebhookEndpoints': return webhooks.listEndpoints(caller);
+          case 'deleteWebhookEndpoint': return webhooks.deleteEndpoint(caller, endpointId);
+          case 'rotateWebhookSecret': return webhooks.rotateSecret(caller, endpointId, parse(c.RotateWebhookSecretSchema,body));
+        }
+      };
+      if (name === 'createRequest') {
+        const input = parse(c.CreateSignatureRequestSchema, body);
+        const key = idempotencyKey(req);
+        const fingerprint = sha(canonical([route.method, route.path, body]));
+        const answer = await createIdempotent(caller, key, fingerprint, route.status, input, network);
+        send(res, answer.status, answer.body);
+      } else send(res, route.status, await work());
+    }));
+  }
+
+  for(const route of Object.values(c.LINK_ROUTES))app.head(route.path,()=>{throw new c.EsignError('not_found');});
+  for (const [name, route] of Object.entries(c.LINK_ROUTES) as [c.LinkRouteName, typeof c.LINK_ROUTES[c.LinkRouteName]][]) {
+    app[route.method.toLowerCase() as 'get' | 'post' | 'put'](String(route.path), tracked(async (req, res) => {
+      const network = origin(req);
+      await limit('link-ip:' + rateAddress(network.ip), 120);
+      validatePath(req, true);
+      const requestId = String(req.params.requestId);
+      await limit('link-pair:' + rateAddress(network.ip) + ':' + requestId, 60);
+      const token = bearer(req);
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new c.EsignError('link_invalid');
+      parse(empty, req.query);
+      if (route.method !== 'GET'&&name!=='keepPlacement') {
+        if (!req.is('application/json')) throw new c.EsignError('invalid_request');
+        await readLinkBody(req, res, rateAddress(network.ip));
+      } else rejectBody(req);
+      if (name === 'readSigningDocument' || name === 'readPlacementDocument' || name === 'readSignedFile') {
+        const file=name==='readSignedFile'?parse(c.SignedFileSchema,req.params.file):undefined;
+        const read = name === 'readSigningDocument'
+          ? () => signing.readSigningDocument(requestId, token,network)
+          : name==='readPlacementDocument'?() => signing.readPlacementDocument(requestId, token)
+          : ()=>signing.readSignedFile(requestId,token,file!);
+        const accountId = await store.system.findAccountForRequest(requestId);
+        if (!accountId) throw new c.EsignError('link_invalid');
+        await download(res, { kind: 'link', accountId, linkId: requestId + ':' + sha(token), ...(file?{filename:downloadNames[file]}:{}) }, downloadTimeouts, read,trackTask);
+        return;
+      }
+      const work = async () => {
+        switch (name) {
+          case 'signingOutcome': return signing.signingOutcome(requestId,token);
+          case 'openSigning': return signing.openSigning(requestId, token, network);
+          case 'submitSignature': return signing.submitSignature(requestId, token, parse(c.SubmitSignatureSchema, req.body), network);
+          case 'decline': return signing.decline(requestId, token, parse(c.DeclineSchema, req.body), network);
+          case 'openPlacement': return signing.openPlacement(requestId, token);
+          case 'keepPlacement':return signing.keepPlacement(requestId,token);
+          case 'openFiles':return signing.openFiles(requestId,token);
+          case 'savePlacement': return signing.savePlacement(requestId, token, parse(c.SavePlacementSchema, req.body));
+        }
+      };
+      send(res, route.status, await work());
+    }));
+  }
+
+  function validateSystemRequest(req: Request, _res: Response, next: NextFunction) {
+    parse(empty, req.query);
+    rejectBody(req);
+    next();
+  }
+  app.get(c.SYSTEM_ROUTES.health, validateSystemRequest, (_req, res) => res.json({ status: 'ok' }));
+  app.get(c.SYSTEM_ROUTES.ready, validateSystemRequest, tracked(async (_req, res) => {
+    if(!ready||Date.now()>=readyUntil){
+      readyUntil=Infinity;
+      ready=store.ping().then(()=>null,error=>error instanceof c.EsignError&&error.code==='unavailable' ? error : new c.EsignError('unavailable',{cause:error})).finally(()=>{readyUntil=Date.now()+1000;});
+    }
+    const failure=await ready;
+    if(failure)throw failure;
+    res.json({ status: 'ok' });
+  }));
+  app.get(c.SYSTEM_ROUTES.openapi, validateSystemRequest, (_req, res) => res.type('application/json').send(description));
+  app.get(c.SYSTEM_ROUTES.proofKeys,validateSystemRequest,(_req,res)=>res.type('application/json').send(keyDocument));
+  app.use(pageAssets());
+  app.use(pages);
+  app.use((_req, _res, next) => next(new c.EsignError('not_found')));
+  app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+    const requestId = String(res.get(c.REQUEST_ID_HEADER));
+    const problem = error instanceof c.EsignError ? error
+      : error instanceof URIError && 'status' in error && error.status === 400 ? new c.EsignError('invalid_request') : new c.EsignError('internal_error');
+    if (problem.code === 'internal_error') logger.error('unexpected_http_error', {
+      error, httpRequestId: requestId, route: typeof req.route?.path === 'string' ? req.route.path : undefined, method: req.method,
+    });
+    if (problem.code === 'unavailable' && problem.cause instanceof Error) {
+      const fields = { error: problem.cause, httpRequestId: requestId, route: typeof req.route?.path === 'string' ? req.route.path : undefined, method: req.method };
+      const code = (problem.cause as NodeJS.ErrnoException).code;
+      if (code === '53100' || code === '53200' || code === '53400') logger.error('database_unavailable', fields);
+      else logger.warn('database_unavailable', fields);
+    }
+    if (res.destroyed) return;
+    if (res.headersSent) return next(new c.EsignError('internal_error'));
+    if(problem.code==='unavailable'||problem.code==='email_limit')res.set('Retry-After',problem.code==='email_limit'?'60':'5');
+    res.status(problem.status).json(problem.toBody(requestId));
+  });
+  return app;
+}

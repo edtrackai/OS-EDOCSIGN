@@ -1,0 +1,37 @@
+import { createHash, randomBytes } from 'node:crypto';
+import { expect, test } from 'vitest';
+import type { AccountTx, Store, StoredApiKey } from '../../contract/index.js';
+import { createApiKeyService } from '../index.js';
+
+test('keys contain random bytes, store only hashes and reject invalid or inactive keys', async () => {
+  const records: StoredApiKey[] = [];
+  let now = new Date('2026-01-01T00:00:00Z');
+  const store = {
+    system: { insertAccount: async () => {}, findApiKeyByHash: async (hash: string) => records.find(r => r.keyHash === hash) ?? null },
+    forAccount: async <T>(account: string, work: (tx: AccountTx) => Promise<T>) => work({
+      async insertApiKey(key: StoredApiKey) { expect(key.accountId).toBe(account); records.push(key); },
+      async revokeApiKey(id: string, instant: string) {
+        const record = records.find(r => r.accountId === account && r.id === id);
+        if (!record) return false;
+        record.revokedAt = instant;
+        return true;
+      },
+    } as unknown as AccountTx),
+  } as unknown as Store;
+  const keys = createApiKeyService({ store, clock: { now: () => now }, ids: { next: kind => kind + randomBytes(16).toString('hex') } });
+  const account = await keys.createAccount('Example');
+  const input = { accountId: account.id, label: 'Key', scopes: ['documents:read'] as const, expiresAt: '2026-01-02T00:00:00Z' };
+  const first = await keys.createKey({ ...input, scopes: [...input.scopes] });
+  const second = await keys.createKey({ ...input, scopes: [...input.scopes] });
+  expect(first.plaintext).toMatch(/^esk_[A-Za-z0-9_-]{43}$/);
+  expect(first.plaintext).not.toBe(second.plaintext);
+  expect(records[0]?.keyHash).toBe(createHash('sha256').update(first.plaintext).digest('hex'));
+  expect(JSON.stringify(records)).not.toContain(first.plaintext);
+  expect(await keys.authenticate(first.plaintext)).toEqual({ accountId: account.id, apiKeyId: first.apiKeyId, scopes: input.scopes });
+  expect(await keys.authenticate('')).toBeNull();
+  expect(await keys.authenticate('esk_' + randomBytes(32).toString('base64url'))).toBeNull();
+  await keys.revokeKey(account.id, first.apiKeyId);
+  expect(await keys.authenticate(first.plaintext)).toBeNull();
+  now = new Date(input.expiresAt);
+  expect(await keys.authenticate(second.plaintext)).toBeNull();
+});

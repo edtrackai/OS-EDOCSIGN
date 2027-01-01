@@ -1,0 +1,159 @@
+import { z } from 'zod';
+import * as c from '../contract/index.js';
+import { defaultDownloadTimeouts, downloadLimits } from './downloads.js';
+
+const schemas = {
+  uploadDocument: c.DocumentSchema,
+  getDocument: c.DocumentSchema,
+  createRequest: c.SignatureRequestSchema,
+  listRequests: z.object({ data: z.array(c.SignatureRequestSchema), nextCursor: z.string().nullable() }),
+  getRequest: c.SignatureRequestSchema,
+  replacePlacement: c.SignatureRequestSchema,
+  createPlacementSession: c.PlacementSessionSchema,
+  sendRequest: c.SignatureRequestSchema,
+  resendRequest: c.SignatureRequestSchema,
+  voidRequest: c.SignatureRequestSchema,
+  listEvidence: z.array(c.EvidenceEventSchema),
+  createWebhookEndpoint: c.WebhookEndpointSchema.extend({ secret: z.string() }),
+  listWebhookEndpoints: z.array(c.WebhookEndpointSchema),
+  rotateWebhookSecret: z.object({ secret: z.string() }),
+  openSigning: c.SigningViewSchema,
+  signingOutcome:c.SigningOutcomeSchema,
+  openPlacement: c.PlacementViewSchema,
+  savePlacement: c.PlacementViewSchema,
+  keepPlacement:c.PlacementViewSchema,
+  openFiles:c.FilesViewSchema,
+} satisfies Partial<Record<c.ApiRouteName | c.LinkRouteName, z.ZodType>>;
+
+const inputs = {
+  createRequest: c.CreateSignatureRequestSchema,
+  replacePlacement: c.ReplacePlacementSchema,
+  voidRequest: c.VoidRequestSchema,
+  createWebhookEndpoint: c.CreateWebhookEndpointSchema,
+  submitSignature: c.SubmitSignatureSchema,
+  decline: c.DeclineSchema,
+  savePlacement: c.SavePlacementSchema,
+  rotateWebhookSecret:c.RotateWebhookSecretSchema,
+} satisfies Partial<Record<c.ApiRouteName | c.LinkRouteName, z.ZodType>>;
+
+function schema(value: z.ZodType, io: 'input' | 'output' = 'output') {
+  const { $schema: _, ...result } = z.toJSONSchema(value, { target: 'draft-2020-12', io });
+  return result;
+}
+
+function errorResponse(status:number,codes:readonly c.ErrorCode[]) {
+  const definitions=codes.filter(code=>c.ERROR_DEFINITIONS[code].status===status)
+    .map(code=>[code,c.ERROR_DEFINITIONS[code]] as const);
+  return {
+    description: definitions.map(([code,error])=>code+': '+error.message).join(' '),
+    content:{'application/json':{schema:schema(z.object({error:z.object({
+      code:z.enum(definitions.map(([code])=>code) as [string,...string[]]),
+      message:z.string(),requestId:z.string().optional(),
+      issues:z.array(z.object({path:z.string(),message:z.string()})).optional(),
+    })}))}},
+  };
+}
+
+const additionalErrors:Partial<Record<c.ApiRouteName|c.LinkRouteName,c.ErrorCode[]>> = {
+  uploadDocument:['document_too_large','unsupported_media_type','document_unreadable','document_encrypted',
+    'document_already_signed','document_too_many_pages','document_page_too_large','document_active_content','document_hidden_content','document_incomplete_appearance','storage_limit'],
+  createRequest:['field_out_of_bounds','storage_limit','email_limit'],
+  replacePlacement:['invalid_state','field_out_of_bounds'],
+  createPlacementSession:['invalid_state'],sendRequest:['invalid_state','storage_limit','email_limit'],resendRequest:['invalid_state','email_limit'],voidRequest:['invalid_state'],
+  readFile:['not_ready','document_too_large'],
+  createWebhookEndpoint:['webhook_endpoint_limit','webhook_url_not_allowed'],rotateWebhookSecret:['invalid_state'],
+  readSigningDocument:['not_ready','document_too_large','not_found'],readPlacementDocument:['not_ready','document_too_large','not_found'],
+  openSigning:['not_found'],openPlacement:['not_found'],
+  savePlacement:['invalid_state','field_out_of_bounds','not_found','placement_changed'],
+  keepPlacement:['not_found'],readSignedFile:['not_ready','not_found'],openFiles:['not_found'],submitSignature:['document_not_opened','typed_name_differs','email_limit','date_changed'],
+};
+
+export function openapi() {
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const [name, route] of Object.entries({ ...c.API_ROUTES, ...c.LINK_ROUTES })) {
+    const parameters: unknown[] = [];
+    const path = route.path.replace(/:(\w+)/g, (_match, param: string) => {
+      const kind = c.PATH_ID_KINDS[param as keyof typeof c.PATH_ID_KINDS];
+      parameters.push({ in: 'path', name: param, required: true, schema: schema(kind ? c.idSchema(kind) : name==='readSignedFile'?c.SignedFileSchema:c.RequestFileSchema) });
+      return '{' + param + '}';
+    });
+    if ('idempotent' in route) parameters.push({ in: 'header', name: 'Idempotency-Key', required: true, description: 'Account-scoped retry key; reuse the same key and body when retrying. A different body or an in-progress request can return 409.', schema: { type: 'string', minLength:1, maxLength: 200, pattern:'^[!-~]+$' } });
+    if (name === 'uploadDocument') parameters.push({ in: 'query', name: 'filename', description:'Original display filename, cleaned to at most 200 characters.', schema: { type: 'string', maxLength:1024, default:'document.pdf' } });
+    if (name === 'listRequests') {
+      for (const [key, value] of Object.entries(c.ListRequestsQuerySchema.shape)) {
+        parameters.push({ in: 'query', name: key, ...(key==='cursor'?{description:'Pass the previous page’s nextCursor unchanged for the same account and status filter. It continues from the last creation time and ID, even if that record has been deleted.'}:{}), schema: schema(value, 'output') });
+      }
+    }
+    const input = inputs[name as keyof typeof inputs];
+    const output = schemas[name as keyof typeof schemas];
+    const binary = { type: 'string', format: 'binary' };
+    const content = output ? { 'application/json': { schema: schema(output) } } : {
+      'application/pdf': { schema: binary },
+      ...(['readFile','readSignedFile'].includes(name)?{'application/json':{schema:{...schema(c.ProofSchema),description:'The Ed25519 proof shows that the holder of the service proof key signed the fingerprints of the exact original document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.'}}}:{}),
+    };
+    const requestBody = name === 'uploadDocument'
+      ? { required: true, content: { 'application/pdf': { schema: binary } } }
+      : input ? { required: name!=='rotateWebhookSecret', ...(name==='createRequest'?{description:'Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION.statement+' Version: '+c.SENDER_CONFIRMATION.version+'. Signer keys must be unique within a request. Field signer values refer to those keys; a sent fields placement requires a signature box for every signer. Boxes cannot overlap. Metadata has at most '+c.LIMITS.metadataKeys+' entries.'}:name==='submitSignature'?{description:'Submit the current consent version and the SHA-256 of the presented PDF after the signer declares that they have read it and given consent. Include the displayed printedDate; the service checks it when recording the signature. For a different typed name, show and obtain acceptance of nameDifferenceStatement. The service requires a recorded document release. This record does not establish receipt or reading.'}:name==='createWebhookEndpoint'?{description:'Use a public HTTPS receiver. The service validates the destination when registering and delivering events.'}:name==='rotateWebhookSecret'?{description:'Omit the body or use revokePrevious: false for a 24-hour overlap with the readable previous secret. Use revokePrevious: true to revoke earlier secrets immediately.'}:{}), content: { 'application/json': { schema: schema(input, 'input') } } } : undefined;
+    const responses: Record<string, unknown> = {
+      [route.status]: { description: 'Success', ...(route.status === 204 ? {} : { content }) },
+    };
+    const errors:c.ErrorCode[]=['invalid_request','rate_limited','internal_error','unavailable',
+      ...('scope' in route?['unauthorized','insufficient_scope','not_found'] as const:['link_invalid'] as const),
+      ...(input?['invalid_json'] as const:[]),
+      ...('idempotent' in route?['idempotency_key_required','idempotency_conflict','idempotency_in_progress'] as const:[]),
+      ...(additionalErrors[name as keyof typeof additionalErrors]??[]),
+    ];
+    for(const status of new Set(errors.map(code=>c.ERROR_DEFINITIONS[code].status)))
+      responses[status]=errorResponse(status,errors);
+    for(const status of [503,...(errors.includes('email_limit')?[429]:[])]) {
+      responses[status]={...errorResponse(status,errors),headers:{'Retry-After':{description:'Seconds before retrying a busy service or email limit response',schema:{type:'integer',minimum:1}}}};
+    }
+    if(['readFile','readSigningDocument','readPlacementDocument','readSignedFile'].includes(name)){
+      responses[route.status]={description:'File contents',content,headers:{'Content-Length':{schema:{type:'integer'}}}};
+    }
+    (paths[path] ??= {})[route.method.toLowerCase()] = {
+      operationId: name, parameters, responses,
+      ...(['uploadDocument','createRequest','sendRequest'].includes(name) ? { description:
+        'May be refused with storage_limit (507) if stored files and reservations would exceed the account storage allowance. Each sent, unfinished request reserves its presented document size plus 1 MiB and 1.5 MiB per signer for signature images. Draft creation checks capacity, and sending checks again. Already sent requests may finish above the allowance.' } : {}),
+      ...(['readFile', 'readSigningDocument', 'readPlacementDocument','readSignedFile'].includes(name)
+        ? { description: 'Downloads allow ' + downloadLimits.api.perPool + ' concurrent API transfers per process, ' +
+          downloadLimits.api.perAccount + ' per account, ' + downloadLimits.link.perPool + ' concurrent link transfers per process, ' +
+          downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
+          defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
+      ...(name==='signingOutcome'?{description:'The newest signing link retrieves only its recorded outcome, including after signing or request termination. completionFailed is true only when the request is completing with problem completion_failed, or when the operator ended it after failed completion. It is false for every other outcome, including a successful retry and ordinary cancellation. Replaced links and deleted requests are invalid.'}:{}),
+      ...(name==='listEvidence'?{description:'Evidence records service events, submitted statements and file hashes. document_delivered records release of the complete verified document for download immediately before yielding the last piece. It does not establish receipt or reading.'}:{}),
+      security: [{ ['scope' in route ? 'apiKey' : 'linkToken']: [] }],
+      ...('scope' in route ? { 'x-required-scope': route.scope } : {}),
+      ...(requestBody ? { requestBody } : {}),
+    };
+  }
+  for (const [name, path] of Object.entries(c.SYSTEM_ROUTES)) {
+    paths[path] = { get: { operationId: name, security: [], responses: {
+      200: { description:'Success',content:{'application/json':{schema:name==='proofKeys'?schema(c.ProofKeysSchema):name==='openapi'
+        ? {type:'object',description:'OpenAPI 3.1 description of this service.'}
+        : schema(z.object({status:z.literal('ok')}))}}},
+      400:errorResponse(400,['invalid_request']),500:errorResponse(500,['internal_error']),
+      ...(name==='ready'?{503:{...errorResponse(503,['unavailable']),headers:{'Retry-After':{schema:{type:'integer',minimum:1}}}}}:{}),
+    } } };
+  }
+  return {
+    openapi: '3.1.0', info: { title: 'OSDOCUSIGN', version: '1.0.0',
+      description:'Machine API and link API. Hosted signing, placement and completed files pages are at /sign/{requestId}, /place/{requestId} and /files/{requestId}; their static assets under /assets/ are browser implementation details.' },
+    servers:[{url:'/'}], paths,
+    webhooks:{signatureRequestEvent:{post:{
+      operationId:'receiveSignatureRequestEvent',
+      description:'Register a public HTTPS receiver using createWebhookEndpoint. Verify HMAC-SHA256 over webhook-id + "." + webhook-timestamp + "." + the exact raw request bytes, using the base64-decoded whsec_ secret. Check timestamp freshness, accept a matching v1 signature during rotation, and deduplicate by event.id. Webhook receivers have the remainder of the 10-second delivery budget to return any final HTTP 2xx status, which counts as success, and the same event may arrive more than once with the same webhook-id. Delivery order is not guaranteed. request.viewed records release of the complete verified document for download by the signer immediately before yielding its last piece. It does not establish receipt or reading.',
+      parameters:[
+        {in:'header',name:'webhook-id',required:true,schema:schema(c.idSchema('delivery')),description:'Stable delivery ID across retries'},
+        {in:'header',name:'webhook-timestamp',required:true,schema:{type:'string',pattern:'^[0-9]+$'},description:'Unix seconds at delivery'},
+        {in:'header',name:'webhook-signature',required:true,schema:{type:'string'},description:'Space-separated v1,<base64 HMAC-SHA256> values'},
+      ],
+      requestBody:{required:true,content:{'application/json':{schema:schema(c.WebhookEventSchema)}}},
+      responses:{'2XX':{description:'Any final 2xx status within the remaining delivery budget counts as success'},default:{description:'Delivery unsuccessful; may be retried'}},
+    }}},
+    components: { securitySchemes: {
+      apiKey: { type: 'http', scheme: 'bearer', bearerFormat:'esk_ API key',description:'Create keys with the operator CLI; the plaintext is shown once. Required scopes are listed on each operation.' },
+      linkToken: { type: 'http', scheme: 'bearer', description:'Read the t value from the invitation or placement URL fragment and send it as a Bearer token. Keep the complete link private.' },
+    } },
+  };
+}
