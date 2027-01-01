@@ -30,24 +30,38 @@ export const ERROR_DEFINITIONS = {
     message: 'A request with this Idempotency-Key is still being processed.',
   },
   not_ready: { status: 409, message: 'This file is not ready yet.' },
+  placement_changed: { status: 409, message: 'The boxes were changed in another window. Compare them before you save again.' },
+  date_changed: { status: 409, message: 'The printed date has changed. Check the new date and sign again.' },
+  document_not_opened: { status: 409, message: 'Open the whole document before signing.' },
 
   // 413 / 415 / 422: the uploaded document cannot be used
-  document_too_large: { status: 413, message: 'The document is larger than the allowed size.' },
-  unsupported_media_type: { status: 415, message: 'Only application/pdf is accepted.' },
-  document_unreadable: { status: 422, message: 'The document is not a readable PDF.' },
-  document_encrypted: { status: 422, message: 'Password-protected PDFs cannot be signed.' },
+  document_too_large: { status: 413, message: 'The uploaded or presented PDF is too large. Reduce its size or split it into smaller documents.' },
+  unsupported_media_type: { status: 415, message: 'Only PDF files are accepted. Send a PDF with Content-Type application/pdf.' },
+  document_unreadable: { status: 422, message: 'The document is not a readable PDF. Open it in a PDF reader and export or print it to a new PDF.' },
+  document_encrypted: { status: 422, message: 'Password-protected PDFs cannot be signed. Remove the password protection with permission and upload the unlocked PDF.' },
   document_already_signed: {
     status: 422,
-    message: 'This PDF already contains a digital signature, which stamping would break.',
+    message: 'This PDF already contains a digital signature, which stamping would break. Upload an unsigned original.',
   },
-  document_too_many_pages: { status: 422, message: 'The document has too many pages.' },
+  document_page_too_large: { status: 422, message: 'A page is too large. Resize it to at most 5000 points on each side and upload the document again.' },
+  typed_name_differs: { status: 422, message: 'The typed name differs from the signer’s name. Confirm the difference or enter your name again.' },
+  document_too_many_pages: { status: 422, message: 'The document has too many pages. Split it into PDFs of at most 200 pages.' },
+  document_active_content: { status: 422, message: 'PDFs containing active content cannot be signed. Print the document to a new PDF and upload that.' },
+  document_hidden_content: {
+    status: 422,
+    message: 'This PDF has layers that are hidden, or that look different on screen and in print. Print it to a new PDF and upload that.',
+  },
+  document_incomplete_appearance: { status: 422, message: 'A form value or annotation has no usable stored appearance. Print the document to a new PDF and upload that.' },
   field_out_of_bounds: { status: 422, message: 'A field does not fit on its page.' },
+  webhook_endpoint_limit: { status: 409, message: 'This account already has the largest allowed number of webhook endpoints.' },
   webhook_url_not_allowed: { status: 422, message: 'This webhook address is not allowed.' },
 
   // 429 / 500 / 503
+  email_limit: { status: 429, message: 'The email limit has been reached. Try again later.' },
   rate_limited: { status: 429, message: 'Too many requests. Try again later.' },
   internal_error: { status: 500, message: 'Something went wrong.' },
   unavailable: { status: 503, message: 'The service is temporarily unavailable.' },
+  storage_limit: { status: 507, message: 'This account has reached its storage limit. Ask the operator to increase the storage allowance before uploading or creating or sending a request.' },
 } as const satisfies Record<string, { status: number; message: string }>;
 
 export type ErrorCode = keyof typeof ERROR_DEFINITIONS;

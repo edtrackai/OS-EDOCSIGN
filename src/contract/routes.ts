@@ -29,12 +29,13 @@ export const API_ROUTES = {
   resendRequest: { method: 'POST', path: '/v1/signature-requests/:requestId/resend', scope: 'requests:write', status: 200 },
   voidRequest: { method: 'POST', path: '/v1/signature-requests/:requestId/void', scope: 'requests:write', status: 200 },
   listEvidence: { method: 'GET', path: '/v1/signature-requests/:requestId/evidence', scope: 'requests:read', status: 200 },
-  /** `file` is `original`, `sealed` or `certificate`. */
+  /** `file` is `original`, `presented`, `sealed`, `certificate` or `proof`. */
   readFile: { method: 'GET', path: '/v1/signature-requests/:requestId/files/:file', scope: 'requests:read', status: 200 },
 
   createWebhookEndpoint: { method: 'POST', path: '/v1/webhook-endpoints', scope: 'webhooks:manage', status: 201 },
   listWebhookEndpoints: { method: 'GET', path: '/v1/webhook-endpoints', scope: 'webhooks:manage', status: 200 },
   deleteWebhookEndpoint: { method: 'DELETE', path: '/v1/webhook-endpoints/:endpointId', scope: 'webhooks:manage', status: 204 },
+  /** Optional RotateWebhookSecretSchema body. Omitting it keeps the normal overlap. */
   rotateWebhookSecret: { method: 'POST', path: '/v1/webhook-endpoints/:endpointId/rotate-secret', scope: 'webhooks:manage', status: 200 },
 } as const satisfies Record<string, ApiRoute>;
 export type ApiRouteName = keyof typeof API_ROUTES;
@@ -44,19 +45,27 @@ export type ApiRouteName = keyof typeof API_ROUTES;
  * and no cross-origin access.
  */
 export const LINK_ROUTES = {
+  signingOutcome: { method: 'GET', path: '/link/sign/:requestId/outcome', status: 200 },
   openSigning: { method: 'GET', path: '/link/sign/:requestId', status: 200 },
   readSigningDocument: { method: 'GET', path: '/link/sign/:requestId/document', status: 200 },
   submitSignature: { method: 'POST', path: '/link/sign/:requestId', status: 204 },
   decline: { method: 'POST', path: '/link/sign/:requestId/decline', status: 204 },
   openPlacement: { method: 'GET', path: '/link/place/:requestId', status: 200 },
   readPlacementDocument: { method: 'GET', path: '/link/place/:requestId/document', status: 200 },
+  /** The body is SavePlacementSchema, including the current revision. */
   savePlacement: { method: 'PUT', path: '/link/place/:requestId', status: 200 },
+  /** Empty body. Refreshes the active placement session and returns PlacementView. */
+  keepPlacement: { method: 'POST', path: '/link/place/:requestId/keep', status: 200 },
+  openFiles: { method: 'GET', path: '/link/files/:requestId', status: 200 },
+  /** Only sealed, certificate or proof. */
+  readSignedFile: { method: 'GET', path: '/link/files/:requestId/:file', status: 200 },
 } as const;
 export type LinkRouteName = keyof typeof LINK_ROUTES;
 
 export const PAGE_ROUTES = {
   sign: '/sign/:requestId',
   place: '/place/:requestId',
+  files: '/files/:requestId',
   assets: '/assets',
 } as const;
 
@@ -66,6 +75,7 @@ export const SYSTEM_ROUTES = {
   /** The database answers too. */
   ready: '/readyz',
   openapi: '/openapi.json',
+  proofKeys: '/.well-known/esign-proof-keys.json',
 } as const;
 
 /** Lists return `Page<T>`. A single record is returned as itself, and errors as `ErrorBody`. */
@@ -76,7 +86,7 @@ export const IDEMPOTENCY_HEADER = 'idempotency-key';
  * The link put in an email. The token goes after `#`, which browsers never send to
  * a server, so it stays out of access logs and referrers.
  */
-export function pageUrl(baseUrl: string, page: 'sign' | 'place', requestId: string, token: string): string {
+export function pageUrl(baseUrl: string, page: 'sign' | 'place' | 'files', requestId: string, token: string): string {
   const url = new URL(PAGE_ROUTES[page].replace(':requestId', encodeURIComponent(requestId)), baseUrl);
   url.hash = new URLSearchParams({ t: token }).toString();
   return url.toString();

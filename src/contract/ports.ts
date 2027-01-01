@@ -16,10 +16,17 @@ import type {
   Placement,
   PlacementInput,
   PlacementSession,
+  PlacementView,
+  FilesView,
+  SignedFile,
+  ProofKey,
+  RotateWebhookSecretInput,
   RequestFile,
   SignatureMethod,
   SignatureRequest,
   SigningView,
+  SigningOutcome,
+  SavePlacementInput,
   SubmitSignatureInput,
   WebhookEndpoint,
   WebhookEvent,
@@ -42,14 +49,20 @@ export interface Logger {
   error(message: string, fields?: Record<string, unknown>): void;
 }
 
+/** The reserved idempotency key and answer status committed with a document upload. */
 /**
- * File bytes, kept apart per account. `put` is create-only: storing different bytes
+ * Immutable file bytes, kept apart per account. `put` is create-only: storing different bytes
  * under a used key must throw, and storing the same bytes again must succeed.
  */
 export interface BlobStore {
   put(accountId: string, key: string, bytes: Uint8Array): Promise<void>;
   /** Null when this account has nothing under the key. */
-  get(accountId: string, key: string): Promise<Uint8Array | null>;
+  get(accountId: string, key: string, maxBytes?: number): Promise<Uint8Array | null>;
+  size(accountId: string, key: string): Promise<number | null>;
+  /** Zero-based range of at most 512 KiB. Each read releases its connection before returning. */
+  readRange(accountId: string, key: string, offset: number, length: number): Promise<Uint8Array | null>;
+  /** Atomically check stored and reserved bytes and save the two files, document record and reserved answer together. Zero disables the limit. */
+  putDocumentUpload(document: StoredDocument, files: readonly { key: string; bytes: Uint8Array }[], limitBytes: number, answer?: UploadAnswer): Promise<Document | void>;
 }
 
 export interface EmailMessage {
@@ -63,7 +76,7 @@ export interface EmailMessage {
 
 export interface Mailer {
   /** Resolves when the message is accepted. Rejects when it should be retried. */
-  send(message: EmailMessage): Promise<void>;
+  send(message: EmailMessage, signal?: AbortSignal): Promise<void>;
 }
 
 // --- who is calling ----------------------------------------------------------
@@ -103,7 +116,10 @@ export interface StoredApiKey {
 
 export interface StoredDocument extends Document {
   accountId: string;
+  /** Exact original upload, retained for independent verification. */
   blobKey: string;
+  /** Clean, immutable PDF used for every reading, placement and sealing operation. */
+  presentedBlobKey: string;
 }
 
 export interface StoredSignature {
@@ -124,17 +140,31 @@ export interface StoredSignerSecret {
   linkGeneration: number;
   /** SHA-256 of the live link token, or null when no link is live. */
   tokenHash: string | null;
+  /** Hash of the newest signing link, for outcome access only, even after the link stops being live. */
+  outcomeTokenHash: string | null;
+  /** The last generation whose email was accepted. 0 means this person was never contacted. */
+  sentGeneration: number;
   signature: StoredSignature | null;
+  /** SHA-256 of the base64url HMAC-SHA256 token of {requestId}.{signerId}.files under the link key. */
+  filesTokenHash: string | null;
+  /** 90 days from completion, or null before completion. */
+  filesTokenExpiresAt: string | null;
 }
 
 export interface StoredRequest {
   accountId: string;
   request: SignatureRequest;
   signerSecrets: StoredSignerSecret[];
+  placementRevision: number;
   placementTokenHash: string | null;
+  /** Idle deadline, capped at 12 hours after creation. */
   placementTokenExpiresAt: string | null;
+  /** Creation time of this placement session, used to enforce its absolute lifetime. */
+  placementTokenCreatedAt: string | null;
   sealedBlobKey: string | null;
   certificateBlobKey: string | null;
+  /** Exact JSON text of the detached proof, hashed as UTF-8 bytes. Null until completion. */
+  proof: string | null;
 }
 
 export interface StoredWebhookEndpoint extends WebhookEndpoint {
@@ -153,19 +183,48 @@ export interface StoredWebhookEndpoint extends WebhookEndpoint {
 export type Job =
   /** The worker works out the link when it sends, so no plaintext token is ever stored. A stale generation is skipped. */
   | { kind: 'invite_signer'; accountId: string; requestId: string; signerId: string; linkGeneration: number }
-  | { kind: 'notify_outcome'; accountId: string; requestId: string }
+  /** One job for each person, so a retry never emails the others again. Only for people who were contacted. */
+  | { kind: 'notify_outcome'; accountId: string; requestId: string; signerId: string }
   | { kind: 'finalise_request'; accountId: string; requestId: string }
   | { kind: 'fan_out_event'; accountId: string; event: WebhookEvent }
   | { kind: 'deliver_event'; accountId: string; deliveryId: string; endpointId: string; event: WebhookEvent };
 
+export const JOB_ATTEMPT_LIMITS = { ordinary: 8, delivery: 10 } as const;
+
+/** Total elapsed handler time, including queueing for external work. */
+export const JOB_MAX_RUNTIME_SECONDS = {
+  // One recipient, SMTP setup and multiple command/response phases.
+  invite_signer: 180,
+  notify_outcome: 180,
+  // A 25 MiB presented PDF, up to twenty signature images, PDF queue and sealing,
+  // file writes and the completion transaction on a busy machine.
+  finalise_request: 900,
+  // Up to twenty endpoints, each with several transactional statements.
+  fan_out_event: 180,
+  // Ten-second network budget plus the endpoint reads and signing preparation.
+  deliver_event: 60,
+} as const satisfies Record<Job['kind'], number>;
+
 export interface ClaimedJob {
   id: string;
   job: Job;
-  /** 1 on the first try. */
+  /** Strictly increasing lease identity, including after an operator requeues a failure. */
   attempt: number;
+  /** Number of actual execution attempts since the last operator requeue. */
+  tries: number;
+  /** The last execution attempt already ended without a result. Only terminal failure remains. */
+  exhausted: boolean;
+}
+
+export interface UploadAnswer {
+  key: string;
+  fingerprint: string;
+  status: number;
+  owner: string;
 }
 
 export interface IdempotencyRecord {
+  owner?: string;
   /** SHA-256 of the method, path and body, to catch a key reused for something else. */
   fingerprint: string;
   /** Null while the first request is still running. */
@@ -184,12 +243,15 @@ export interface IdempotencyRecord {
  * query still cannot cross accounts.
  */
 export interface AccountTx {
+  getAccount(): Promise<StoredAccount>;
   insertApiKey(key: StoredApiKey): Promise<void>;
   revokeApiKey(apiKeyId: string, revokedAt: string): Promise<boolean>;
 
   insertDocument(document: StoredDocument): Promise<void>;
   getDocument(documentId: string): Promise<StoredDocument | null>;
 
+  /** Checks stored bytes and reservations for sent, unfinished requests, plus this presented file and 1 MiB. Holds the account's admission lock until commit. Zero disables the limit. */
+  assertRequestCapacity(presentedBlobKey: string, limitBytes: number): Promise<void>;
   insertRequest(record: StoredRequest): Promise<void>;
   getRequest(requestId: string): Promise<StoredRequest | null>;
   /** Locks the row until the transaction ends. Every state change starts here. */
@@ -205,17 +267,24 @@ export interface AccountTx {
 
   insertWebhookEndpoint(endpoint: StoredWebhookEndpoint): Promise<void>;
   getWebhookEndpoint(endpointId: string): Promise<StoredWebhookEndpoint | null>;
+  /** Locks the row until the transaction ends. Rotation starts here. */
+  lockWebhookEndpoint(endpointId: string): Promise<StoredWebhookEndpoint | null>;
   listWebhookEndpoints(): Promise<StoredWebhookEndpoint[]>;
   updateWebhookEndpoint(endpoint: StoredWebhookEndpoint): Promise<void>;
   deleteWebhookEndpoint(endpointId: string): Promise<boolean>;
 
   enqueue(job: Job, runAt?: string): Promise<void>;
 
-  /** Records the key if it is new and returns null. Otherwise returns what is stored. */
-  beginIdempotent(key: string, fingerprint: string, now: string): Promise<IdempotencyRecord | null>;
-  finishIdempotent(key: string, response: { status: number; body: unknown }): Promise<void>;
-  /** Frees the key after a failure, so the caller can try again. */
-  abandonIdempotent(key: string): Promise<void>;
+  /**
+   * Records the key if it is new and returns null. Otherwise returns what is stored. A record
+   * that still has no response after 10 minutes belongs to a crashed request: take it over and
+   * return null, unless its fingerprint is different. Supply a unique owner when the reservation
+   * spans transactions; completion and abandonment must use that same owner.
+   */
+  beginIdempotent(key: string, fingerprint: string, now: string, owner?: string): Promise<IdempotencyRecord | null>;
+  finishIdempotent(key: string, response: { status: number; body: unknown }, owner?: string): Promise<void>;
+  /** Frees only an unanswered reservation belonging to this owner. */
+  abandonIdempotent(key: string, owner?: string): Promise<void>;
 }
 
 /**
@@ -230,11 +299,19 @@ export interface SystemStore {
   /** `in_progress` requests past their expiry, oldest first. */
   listExpired(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
 
-  /** Leases due jobs so two workers never run the same one. An expired lease is due again. */
-  claimJobs(now: string, limit: number, leaseSeconds: number): Promise<ClaimedJob[]>;
-  completeJob(jobId: string): Promise<void>;
-  /** `retryAt` null marks the job as permanently failed and keeps it for inspection. */
-  failJob(jobId: string, error: string, retryAt: string | null): Promise<void>;
+  /** Leases due jobs using database time. Expired leases may be reclaimed; only the current claim may record a result. `kinds` limits it to those kinds, so slow webhooks cannot hold up emails. Accounts with the fewest live leases of those kinds come first, then the oldest job, so one busy account cannot hold up the others. */
+  claimJobs(limit: number, leaseSeconds: number, kinds?: readonly Job['kind'][]): Promise<ClaimedJob[]>;
+  /** Only the unexpired current claim may renew its lease or record its result. */
+  extendClaim(jobId: string, attempt: number, leaseSeconds: number): Promise<boolean>;
+  completeClaim(jobId: string, attempt: number): Promise<boolean>;
+  /** Return an unexpired owned claim immediately; refund only an actual execution try. */
+  releaseClaim(jobId: string, attempt: number, countedTry: boolean): Promise<boolean>;
+  /** Null delay permanently fails the job and records any finalisation failure in the same transaction. */
+  failClaim(jobId: string, attempt: number, error: string, retryDelaySeconds: number | null): Promise<boolean>;
+  /** Makes every permanently failed job due again, for an operator who has fixed the cause. Returns how many. */
+  retryFailedJobs(): Promise<number>;
+  /** Deletes rate-limit windows older than a day and idempotency records older than 30 days. */
+  cleanUp(now: string): Promise<void>;
 
   /** Counts one hit in a fixed window and says whether it is still within the limit. */
   hitRateLimit(key: string, limit: number, windowSeconds: number, now: string): Promise<boolean>;
@@ -262,15 +339,21 @@ export interface SealInput {
   requestId: string;
   title: string;
   senderName: string;
+  /** The account that issued the request, alongside the sender’s stated name. */
+  account: {id:string;name:string};
   /** The person who made the sender's confirmation, for the certificate. */
   confirmedBy: string;
-  original: Uint8Array;
-  /** Sealing must stop if `original` does not match this. */
+  /** The canonical PDF shown to signers. */
+  presented: Uint8Array;
+  /** Sealing must stop if the presented PDF does not match this hash. */
+  presentedSha256: string;
+  /** Hash of the uploaded bytes, retained for the certificate. */
   originalSha256: string;
   placement: Placement;
   signers: SealSigner[];
   evidence: EvidenceEvent[];
-  completedAt: string;
+  /** The last signing time. The actual completion time is recorded separately when files finish. */
+  allSignedAt: string;
 }
 
 export interface SealedFiles {
@@ -281,21 +364,47 @@ export interface SealedFiles {
 }
 
 export interface PdfEngine {
-  /** Throws `document_unreadable`, `document_encrypted`, `document_already_signed` or `document_too_many_pages`. */
-  inspect(bytes: Uint8Array): Promise<{ sha256: string; pages: PageInfo[] }>;
+  /** Inspect the upload and return a single canonical presented copy and both hashes.
+   * Throws `document_unreadable`, `document_encrypted`, `document_already_signed`, `document_active_content`, `document_hidden_content`, `document_incomplete_appearance`, `document_too_large` or `document_too_many_pages` or `document_page_too_large`. */
+  inspect(bytes: Uint8Array): Promise<{ sha256: string; pages: PageInfo[]; presented: Uint8Array; presentedSha256: string }>;
   /** Throws `field_out_of_bounds` when a box does not fit its page. */
-  assertPlacement(pages: PageInfo[], placement: PlacementInput): void;
+  assertPlacement(pages: PageInfo[], placement: PlacementInput, signers: readonly {key:string;name:string}[]): void;
+  /** Throws `invalid_request` unless `seal` can draw this image and it is not blank. Called before a drawn signature is accepted. */
+  assertSignatureImage(png: Uint8Array): Promise<void>;
+  /** Throws invalid_request if the typed signature cannot be rendered without code points. */
+  assertTypedSignature(name: string, boxes: readonly {width:number;height:number}[]): void;
+  /** Exact string printed in a name box, including substitutions for unsupported glyphs. */
+  formatName(name: string): string;
+  /** Whether the exact name can be printed without character codes. */
+  canPrintName(name: string): boolean;
+  /** Exact UTC date label printed in a date box. */
+  formatDate(instant: string): string;
   /** The same input must give identical bytes, so a retry after a crash is safe. */
   seal(input: SealInput): Promise<SealedFiles>;
 }
 
 // --- signing lifecycle ----------------------------------------------------------------
 
+export interface FileDownload {
+  size: number;
+  /** Single-use sequence; the final piece is yielded only after hash verification. */
+  pieces: AsyncIterable<Uint8Array>;
+}
+
+/** Signs the exact UTF-8 payload bytes with the active Ed25519 key. The proof binds file fingerprints and the completion time recorded by the service to the key holder; it establishes neither transmission nor receipt. */
+export interface ProofSigner {
+  /** Returns the raw signature as unpadded base64url. */
+  sign(payload: Uint8Array): string;
+  /** Public key entries only, including retired keys. The HTTP route wraps these in { keys }. */
+  keys(): ProofKey[];
+}
+
 export interface SigningService {
-  uploadDocument(caller: Caller, input: { filename: string; bytes: Uint8Array }): Promise<Document>;
+  uploadDocument(caller: Caller, input: { filename: string; bytes: Uint8Array }, answer?: UploadAnswer): Promise<Document>;
   getDocument(caller: Caller, documentId: string): Promise<Document>;
 
-  createRequest(caller: Caller, input: CreateSignatureRequestInput, origin: RequestOrigin): Promise<SignatureRequest>;
+  /** With `tx`, the caller's own transaction is used, so the request and the idempotency record are saved together or not at all. */
+  createRequest(caller: Caller, input: CreateSignatureRequestInput, origin: RequestOrigin, tx?: AccountTx): Promise<SignatureRequest>;
   getRequest(caller: Caller, requestId: string): Promise<SignatureRequest>;
   listRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
   replacePlacement(caller: Caller, requestId: string, placement: PlacementInput): Promise<SignatureRequest>;
@@ -304,22 +413,27 @@ export interface SigningService {
   resendRequest(caller: Caller, requestId: string, origin: RequestOrigin): Promise<SignatureRequest>;
   voidRequest(caller: Caller, requestId: string, reason: string, origin: RequestOrigin): Promise<SignatureRequest>;
   listEvidence(caller: Caller, requestId: string): Promise<EvidenceEvent[]>;
-  readFile(caller: Caller, requestId: string, file: RequestFile): Promise<Uint8Array>;
+  readFile(caller: Caller, requestId: string, file: RequestFile): Promise<FileDownload>;
   createPlacementSession(caller: Caller, requestId: string): Promise<PlacementSession>;
 
   /** Link holders. Every failure to match a link is the same `link_invalid` error. */
+  signingOutcome(requestId: string, token: string): Promise<SigningOutcome>;
   openSigning(requestId: string, token: string, origin: RequestOrigin): Promise<SigningView>;
-  readSigningDocument(requestId: string, token: string): Promise<Uint8Array>;
+  /** Hold the last piece while checking the complete document hash. Record release of the complete document for download immediately before yielding that piece, so a fast client can sign after receiving the last byte. This record does not establish receipt or reading. The HTTP caller waits for each write before advancing the iterator and closes it on disconnect. */
+  readSigningDocument(requestId: string, token: string, origin: RequestOrigin): Promise<FileDownload>;
   submitSignature(requestId: string, token: string, input: SubmitSignatureInput, origin: RequestOrigin): Promise<void>;
   decline(requestId: string, token: string, input: DeclineInput, origin: RequestOrigin): Promise<void>;
-  openPlacement(requestId: string, token: string): Promise<{ request: SignatureRequest; pages: PageInfo[] }>;
-  readPlacementDocument(requestId: string, token: string): Promise<Uint8Array>;
-  savePlacement(requestId: string, token: string, placement: PlacementInput): Promise<SignatureRequest>;
+  openPlacement(requestId: string, token: string): Promise<PlacementView>;
+  readPlacementDocument(requestId: string, token: string): Promise<FileDownload>;
+  savePlacement(requestId: string, token: string, input: SavePlacementInput): Promise<PlacementView>;
+  keepPlacement(requestId: string, token: string): Promise<PlacementView>;
+  openFiles(requestId: string, token: string): Promise<FilesView>;
+  readSignedFile(requestId: string, token: string, file: SignedFile): Promise<FileDownload>;
 
   /** Worker entry points. Each is safe to run again after a crash. */
-  runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>): Promise<void>;
-  runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>): Promise<void>;
-  runFinalise(job: Extract<Job, { kind: 'finalise_request' }>): Promise<void>;
+  runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>, signal?: AbortSignal): Promise<void>;
+  runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal): Promise<void>;
+  runFinalise(job: Extract<Job, { kind: 'finalise_request' }>, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
 }
 
@@ -344,7 +458,7 @@ export interface WebhookService {
   createEndpoint(caller: Caller, input: CreateWebhookEndpointInput): Promise<WebhookEndpoint & { secret: string }>;
   listEndpoints(caller: Caller): Promise<WebhookEndpoint[]>;
   deleteEndpoint(caller: Caller, endpointId: string): Promise<void>;
-  rotateSecret(caller: Caller, endpointId: string): Promise<{ secret: string }>;
+  rotateSecret(caller: Caller, endpointId: string, input: RotateWebhookSecretInput): Promise<{ secret: string }>;
 
   runFanOut(job: Extract<Job, { kind: 'fan_out_event' }>): Promise<void>;
   /** Rejects when the delivery should be retried. */

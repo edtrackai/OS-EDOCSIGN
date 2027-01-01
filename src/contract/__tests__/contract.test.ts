@@ -85,6 +85,7 @@ describe('signing', () => {
   const base = {
     consent: { version: '2026-12-31.v1', accepted: true },
     documentSha256: 'a'.repeat(64),
+    printedDate:'2026-12-31 UTC',
   };
 
   it('accepts a drawn or a typed signature, and only a PNG', () => {

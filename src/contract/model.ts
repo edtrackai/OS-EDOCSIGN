@@ -8,6 +8,8 @@ import { z } from 'zod';
 
 export const LIMITS = {
   documentBytes: 20 * 1024 * 1024,
+  presentedBytes: 25 * 1024 * 1024,
+  downloadPieceBytes: 512 * 1024,
   documentPages: 200,
   signers: 20,
   fields: 200,
@@ -16,7 +18,23 @@ export const LIMITS = {
   metadataKeys: 20,
   expiryDaysDefault: 14,
   expiryDaysMax: 90,
-  placementSessionMinutes: 60,
+  pageSidePt: 5000,
+  /** Minimum time between sending a request and resending it, or between resends. */
+  resendWaitSeconds: 60,
+  /** Per account and recipient, using a UTC calendar day and a case-folded email address. */
+  emailsPerRecipientPerDay: 20,
+  /** Measured from the last successful placement-link use. */
+  placementIdleMinutes: 60,
+  /** Absolute lifetime from placement-session creation. */
+  placementMaxHours: 12,
+  /** Measured from actual completion. */
+  filesLinkDays: 90,
+  /** Largest boxes, in points, so that one person's mark takes up only a small part of a page. `textBoxPt` is for names and dates. */
+  signatureBoxPt: { width: 300, height: 120 },
+  signatureBoxMinPt: { width: 60, height: 18 },
+  textBoxMinPt: { width: 40, height: 10 },
+  textBoxPt: { width: 300, height: 40 },
+  webhookEndpoints: 20,
 } as const;
 
 // --- ids -------------------------------------------------------------------
@@ -40,6 +58,13 @@ export function idSchema(kind: IdKind) {
 }
 
 const IsoInstantSchema = z.iso.datetime();
+
+/** Refuse control characters, broken Unicode and the listed invisible or direction-changing characters before trimming. Keep the joiners and direction marks that real names need. */
+const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069\u200b\u2060-\u2064\ufeff]*$/u;
+const PLAIN_TEXT = /^(?:[^\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069\u200b\u2060-\u2064\ufeff]|[\n\r\t])*$/u;
+const lineSchema = (max: number) => z.string().regex(ONE_LINE, 'Use plain text on one line').trim().max(max);
+const textSchema = (max: number) => z.string().regex(PLAIN_TEXT, 'Use plain text').trim().max(max);
+
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 
 // --- API keys --------------------------------------------------------------
@@ -57,15 +82,18 @@ export type ApiScope = z.infer<typeof ApiScopeSchema>;
 
 /** Page size as a reader sees it: after the crop box and page rotation are applied. */
 export const PageInfoSchema = z.object({
-  widthPt: z.number().positive(),
-  heightPt: z.number().positive(),
+  widthPt: z.number().positive().max(LIMITS.pageSidePt),
+  heightPt: z.number().positive().max(LIMITS.pageSidePt),
 });
 export type PageInfo = z.infer<typeof PageInfoSchema>;
 
 export const DocumentSchema = z.object({
   id: idSchema('document'),
   filename: z.string(),
+  /** Hash of the exact uploaded bytes, retained as the original. */
   sha256: Sha256Schema,
+  /** Hash of the clean PDF presented to every signer and used for sealing. */
+  presentedSha256: Sha256Schema,
   byteSize: z.number().int().positive(),
   pages: z.array(PageInfoSchema).min(1),
   createdAt: IsoInstantSchema,
@@ -91,19 +119,30 @@ const FieldBoxShape = {
   page: z.number().int().min(1),
   x: z.number().min(0),
   y: z.number().min(0),
-  width: z.number().min(8).max(2000),
-  height: z.number().min(8).max(2000),
+  width: z.number().min(8).max(LIMITS.signatureBoxPt.width),
+  height: z.number().min(8).max(LIMITS.signatureBoxPt.height),
 };
 
+function boxLimits(box: { type: FieldType; width: number; height: number }, ctx: z.RefinementCtx) {
+  const limit = box.type === 'signature' ? LIMITS.signatureBoxPt : LIMITS.textBoxPt;
+  const minimum = box.type === 'signature' ? LIMITS.signatureBoxMinPt : LIMITS.textBoxMinPt;
+  for (const dimension of ['width', 'height'] as const) {
+    if (box[dimension] < minimum[dimension])
+      ctx.addIssue({ code: 'custom', path: [dimension], message: `Box ${dimension} must be at least ${minimum[dimension]} points` });
+    if (box[dimension] > limit[dimension])
+      ctx.addIssue({ code: 'custom', path: [dimension], message: `Box ${dimension} must be at most ${limit[dimension]} points` });
+  }
+}
+
 /** `signer` is the caller's own `key` for a signer in the same request. */
-export const FieldInputSchema = z.object({ signer: z.string().min(1).max(64), ...FieldBoxShape }).strict();
+export const FieldInputSchema = z.object({ signer: z.string().min(1).max(64), ...FieldBoxShape }).strict().superRefine(boxLimits);
 export type FieldInput = z.infer<typeof FieldInputSchema>;
 
 export const FieldSchema = z.object({
   id: idSchema('field'),
   signerId: idSchema('signer'),
   ...FieldBoxShape,
-});
+}).superRefine(boxLimits);
 export type Field = z.infer<typeof FieldSchema>;
 
 /**
@@ -114,8 +153,21 @@ export type Field = z.infer<typeof FieldSchema>;
 export const PlacementInputSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('signature_page') }).strict(),
   z.object({ mode: z.literal('fields'), fields: z.array(FieldInputSchema).max(LIMITS.fields) }).strict(),
-]);
+]).superRefine((placement, ctx) => {
+  if (placement.mode !== 'fields') return;
+  for (const [index, box] of placement.fields.entries()) {
+    for (let previous = 0; previous < index; previous++) {
+      const other = placement.fields[previous]!;
+      if (box.page === other.page && box.x < other.x + other.width && other.x < box.x + box.width &&
+          box.y < other.y + other.height && other.y < box.y + box.height)
+        ctx.addIssue({ code: 'custom', path: ['fields', index], message: `Box ${index + 1} overlaps box ${previous + 1}` });
+    }
+  }
+});
 export type PlacementInput = z.infer<typeof PlacementInputSchema>;
+
+export const SavePlacementSchema = z.object({revision:z.number().int().min(0),placement:PlacementInputSchema}).strict();
+export type SavePlacementInput = z.infer<typeof SavePlacementSchema>;
 
 export const PlacementSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('signature_page') }),
@@ -143,12 +195,16 @@ export function signerConsentStatement(signerName: string): string {
   return `I confirm that I am ${signerName.trim()}, that I have read and agree to this document, and that I intend my electronic signature to be my legal signature, in the same way as signing on paper.`;
 }
 
+export function nameDifferenceStatement(signerName:string):string {
+  return `I confirm that the typed signature differs from the name on this invitation (${signerName.trim()}), and I intend to use it as my signature.`;
+}
+
 // --- signature requests -----------------------------------------------------
 
 /**
  * draft -> in_progress -> completing -> completed
  * in_progress -> declined | voided | expired. A draft can also be voided.
- * `completing` means everyone has signed and the final files are being produced.
+ * `completing` means all required signatures have been recorded and the final files are being produced.
  */
 export const RequestStatusSchema = z.enum([
   'draft',
@@ -161,7 +217,7 @@ export const RequestStatusSchema = z.enum([
 ]);
 export type RequestStatus = z.infer<typeof RequestStatusSchema>;
 
-/** `waiting`: not their turn yet. `invited`: their link is live. */
+/** `waiting`: not their turn yet. `invited`: their link is live. `viewed`: the service recorded release of the complete verified presented document for download by this signer, immediately before yielding its last piece. This does not establish receipt or reading. `signed` means a signature submission was recorded; `declined` means a decline was recorded. */
 export const SignerStatusSchema = z.enum(['waiting', 'invited', 'viewed', 'signed', 'declined']);
 export type SignerStatus = z.infer<typeof SignerStatusSchema>;
 
@@ -172,7 +228,7 @@ export const SignerInputSchema = z
   .object({
     /** The caller's own label, unique in the request, for example `buyer`. */
     key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
-    name: z.string().trim().min(1).max(200),
+    name: lineSchema(200).min(1),
     email: z.email().max(254),
     /** Lower signs first. Signers with the same number can sign at the same time. */
     order: z.number().int().min(1).max(LIMITS.signers).default(1),
@@ -187,17 +243,25 @@ export const SignerSchema = z.object({
   email: z.string(),
   order: z.number().int(),
   status: SignerStatusSchema,
+  /** The first recorded release of the complete verified document for download for the current link generation, or null before release. */
   viewedAt: IsoInstantSchema.nullable(),
   signedAt: IsoInstantSchema.nullable(),
   declinedAt: IsoInstantSchema.nullable(),
 });
 export type Signer = z.infer<typeof SignerSchema>;
 
-export const MetadataSchema = z
-  .record(z.string().min(1).max(64), z.string().max(500))
+const metadataRecord = z
+  .record(z.string().min(1).max(64).regex(ONE_LINE, 'Use plain text on one line'), z.string().max(500).regex(PLAIN_TEXT, 'Use plain text'))
   .refine((value) => Object.keys(value).length <= LIMITS.metadataKeys, {
     message: `At most ${LIMITS.metadataKeys} metadata entries are allowed`,
   });
+
+/** Check the original keys before the record parser can discard a reserved property. */
+export const MetadataSchema = z.preprocess((value,ctx)=>{
+  if(value&&typeof value==='object'&&!Array.isArray(value))for(const key of Object.keys(value))
+    if(['__proto__','constructor','prototype'].includes(key))ctx.addIssue({code:'custom',path:[key],message:'Metadata key '+key+' is reserved. Choose another key.'});
+  return value;
+},metadataRecord);
 
 function duplicateIndexes(values: string[]): number[] {
   const seen = new Set<string>();
@@ -211,11 +275,11 @@ function duplicateIndexes(values: string[]): number[] {
 export const CreateSignatureRequestSchema = z
   .object({
     documentId: idSchema('document'),
-    title: z.string().trim().min(1).max(200),
+    title: lineSchema(200).min(1),
     /** Shown to signers in the invitation email, as plain text. */
-    message: z.string().trim().max(2000).optional(),
+    message: textSchema(2000).optional(),
     /** Who the signers see as the sender. */
-    senderName: z.string().trim().min(1).max(200),
+    senderName: lineSchema(200).min(1),
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     placement: PlacementInputSchema.default({ mode: 'signature_page' }),
     expiresInDays: z.number().int().min(1).max(LIMITS.expiryDaysMax).default(LIMITS.expiryDaysDefault),
@@ -227,7 +291,7 @@ export const CreateSignatureRequestSchema = z
       .object({
         version: z.literal(SENDER_CONFIRMATION.version),
         accepted: z.literal(true),
-        confirmedBy: z.string().trim().min(1).max(200),
+        confirmedBy: lineSchema(200).min(1),
       })
       .strict(),
   })
@@ -256,7 +320,7 @@ export const CreateSignatureRequestSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['signers', index],
-          message: 'Each signer needs at least one signature field before sending',
+          message: 'Each signer needs at least one signature field before sending: '+signer.name,
         });
       }
     }
@@ -264,7 +328,7 @@ export const CreateSignatureRequestSchema = z
 export type CreateSignatureRequestInput = z.infer<typeof CreateSignatureRequestSchema>;
 
 export const ReplacePlacementSchema = z.object({ placement: PlacementInputSchema }).strict();
-export const VoidRequestSchema = z.object({ reason: z.string().trim().min(1).max(500) }).strict();
+export const VoidRequestSchema = z.object({ reason: textSchema(500).min(1) }).strict();
 
 export const SignatureRequestSchema = z.object({
   id: idSchema('request'),
@@ -279,12 +343,19 @@ export const SignatureRequestSchema = z.object({
   expiresAt: IsoInstantSchema.nullable(),
   createdAt: IsoInstantSchema,
   sentAt: IsoInstantSchema.nullable(),
+  /** The real finishing time, after all final files are produced. */
   completedAt: IsoInstantSchema.nullable(),
+  /** A request with a failed finalisation stays completing and may be retried. */
+  problem: z.literal('completion_failed').nullable(),
+  /** Names that will be printed using character codes where the font lacks glyphs. */
+  warnings: z.array(z.object({code:z.literal('name_printed_as_codes'),signerId:idSchema('signer'),printed:z.string()})),
   /** SHA-256 of each file, so a caller can check what it downloads. */
   hashes: z.object({
     original: Sha256Schema,
+    presented: Sha256Schema,
     sealed: Sha256Schema.nullable(),
     certificate: Sha256Schema.nullable(),
+    proof: Sha256Schema.nullable(),
   }),
 });
 export type SignatureRequest = z.infer<typeof SignatureRequestSchema>;
@@ -293,7 +364,7 @@ export const ListRequestsQuerySchema = z
   .object({
     status: RequestStatusSchema.optional(),
     limit: z.coerce.number().int().min(1).max(100).default(25),
-    cursor: z.string().min(1).max(200).optional(),
+    cursor: lineSchema(200).min(1).optional(),
   })
   .strict();
 export type ListRequestsQuery = z.infer<typeof ListRequestsQuerySchema>;
@@ -303,11 +374,73 @@ export interface Page<T> {
   nextCursor: string | null;
 }
 
-export const RequestFileSchema = z.enum(['original', 'sealed', 'certificate']);
+/** Original upload, clean presented PDF, sealed PDF, certificate and detached JSON proof. */
+export const RequestFileSchema = z.enum(['original', 'presented', 'sealed', 'certificate', 'proof']);
 export type RequestFile = z.infer<typeof RequestFileSchema>;
 
 export const PlacementSessionSchema = z.object({ url: z.url(), expiresAt: IsoInstantSchema });
 export type PlacementSession = z.infer<typeof PlacementSessionSchema>;
+
+/** The placement link exposes only the details needed to place boxes. It expires after 60 minutes of inactivity or 12 hours in total, whichever comes first. */
+export const PlacementViewSchema = z.object({
+  revision: z.number().int().min(0),
+  title: z.string(),
+  signers: z.array(SignerSchema.pick({id:true,key:true,name:true,order:true})),
+  placement: PlacementSchema,
+  pages: z.array(PageInfoSchema),
+  expiresAt: IsoInstantSchema,
+});
+export type PlacementView = z.infer<typeof PlacementViewSchema>;
+
+// --- detached proof and signed files ---------------------------------------
+
+/** Unpadded base64url bytes. The decoded payload must separately pass ProofPayloadSchema. */
+const Base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+$/, 'Use base64url without padding').refine(value=>value.length%4!==1,'Use base64url without padding');
+const ProofKeyIdSchema = z.string().regex(/^[0-9a-f]{16}$/, 'Use a 16-character lower-case hexadecimal key ID');
+export const ProofPayloadSchema = z.object({
+  version: z.literal(1), requestId: idSchema('request'), accountId: idSchema('account'),
+  originalSha256: Sha256Schema, presentedSha256: Sha256Schema, sealedSha256: Sha256Schema,
+  certificateSha256: Sha256Schema, completedAt: IsoInstantSchema,
+}).strict();
+export type ProofPayload = z.infer<typeof ProofPayloadSchema>;
+
+/** The signature covers the decoded payload bytes exactly. It establishes that the proof key holder signed the four file fingerprints and the completion time recorded by the service. It establishes neither transmission nor receipt of any file. */
+export const ProofSchema = z.object({
+  algorithm: z.literal('Ed25519'),
+  /** First 16 lower-case hex characters of SHA-256 of the raw 32-byte public key. */
+  keyId: ProofKeyIdSchema,
+  /** UTF-8 JSON of ProofPayloadSchema, encoded as unpadded base64url. */
+  payload: Base64UrlSchema,
+  /** Raw 64-byte Ed25519 signature encoded as unpadded base64url. */
+  signature: z.string().regex(/^[A-Za-z0-9_-]{85}[AQgw]$/, 'Use a 64-byte signature in base64url'),
+}).strict();
+export type Proof = z.infer<typeof ProofSchema>;
+
+const ProofKeyFields = {
+  keyId: ProofKeyIdSchema, algorithm: z.literal('Ed25519'),
+  /** Raw 32-byte public key, encoded as unpadded base64url. */
+  publicKey: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/, 'Use a 32-byte public key in base64url'),
+};
+export const ProofKeySchema = z.discriminatedUnion('status', [
+  z.object({
+    ...ProofKeyFields,
+    /** Retired keys verify existing proofs but never sign new ones. */
+    status: z.enum(['active','retired']),
+  }).strict(),
+  z.object({ ...ProofKeyFields, status: z.literal('compromised'), compromisedAt: IsoInstantSchema }).strict(),
+]);
+export type ProofKey = z.infer<typeof ProofKeySchema>;
+export const ProofKeysSchema = z.object({keys:z.array(ProofKeySchema)}).strict();
+export type ProofKeys = z.infer<typeof ProofKeysSchema>;
+
+export const SignedFileSchema = z.enum(['sealed','certificate','proof']);
+export type SignedFile = z.infer<typeof SignedFileSchema>;
+/** A completed request's files are available to the named signer for 90 days after completion. */
+export const FilesViewSchema = z.object({
+  title:z.string(), senderName:z.string(), signerName:z.string(), completedAt:IsoInstantSchema, expiresAt:IsoInstantSchema,
+  files:z.array(z.object({file:SignedFileSchema,size:z.number().int().positive(),sha256:Sha256Schema})),
+});
+export type FilesView = z.infer<typeof FilesViewSchema>;
 
 // --- evidence ----------------------------------------------------------------
 
@@ -316,45 +449,87 @@ export const EvidenceTypeSchema = z.enum([
   'sent',
   'invited',
   'invite_failed',
-  'viewed',
+  'link_opened',
+  'document_delivered',
+  'placement_changed',
   'signed',
   'declined',
   'resent',
   'voided',
   'expired',
   'completed',
+  'completion_failed',
 ]);
 export type EvidenceType = z.infer<typeof EvidenceTypeSchema>;
 
-/** Append-only. `documentSha256` is the original document's hash at that moment. */
+/** Append-only. `documentSha256` is the presented document's hash at that moment. */
 export const EvidenceEventSchema = z.object({
   id: idSchema('evidence'),
   type: EvidenceTypeSchema,
+  /** The time recorded by the service in evidence order. For completed, the recorded finishing time. */
   occurredAt: IsoInstantSchema,
   documentSha256: Sha256Schema,
   signerId: idSchema('signer').nullable(),
   /** The API key that acted, when a caller did it. */
   apiKeyId: idSchema('apiKey').nullable(),
+  /** IP address recorded for the request, not a verified identity. */
   ip: z.string().max(64).nullable(),
+  /** User-agent text reported by the client. */
   userAgent: z.string().max(1024).nullable(),
-  /** The exact words agreed to, for `created` (sender) and `signed` (signer). */
+  /** The exact words recorded with acceptance and the supplied name, for `created` (sender) and `signed` (signer). */
   statement: z.object({ version: z.string(), text: z.string(), agreedBy: z.string() }).nullable(),
-  method: SignatureMethodSchema.nullable(),
+  /** Present only for signed evidence. Drawn marks record the hash of the PNG rather than its bytes. */
+  signature: z.object({method:SignatureMethodSchema,typedName:z.string().nullable(),imageSha256:Sha256Schema.nullable(),nameDifferenceStatement:z.string().nullable()}).nullable(),
+  /** Present only for completed evidence. */
+  files: z.object({sealedSha256:Sha256Schema,certificateSha256:Sha256Schema}).nullable(),
   reason: z.string().nullable(),
+}).superRefine((event,ctx)=>{
+  if((event.type==='signed')!==(event.signature!==null))ctx.addIssue({code:'custom',path:['signature'],message:'Only a signed event records a signature'});
+  if((event.type==='completed')!==(event.files!==null))ctx.addIssue({code:'custom',path:['files'],message:'Only a completed event records the finished file hashes'});
+  const signature=event.signature;
+  if(signature&&(signature.method==='typed'?(signature.typedName===null||signature.imageSha256!==null):(signature.typedName!==null||signature.imageSha256===null)))
+    ctx.addIssue({code:'custom',path:['signature'],message:'Record the typed name or the drawing hash, according to the signature method'});
 });
 export type EvidenceEvent = z.infer<typeof EvidenceEventSchema>;
 
 // --- what a signer sees and sends --------------------------------------------
+
+/** Only the newest signing link can read this result, including after it is used or the request ends. */
+export const SigningOutcomeSchema = z.object({
+  title:z.string(),senderName:z.string(),signerName:z.string(),signerStatus:SignerStatusSchema,
+  signedAt:IsoInstantSchema.nullable(),declinedAt:IsoInstantSchema.nullable(),
+  requestStatus:RequestStatusSchema,endedAt:IsoInstantSchema.nullable(),
+  completionFailed:z.boolean().describe('True only for a completing request with problem completion_failed or one ended by the operator after failed completion. False otherwise.'),
+}).strict();
+export type SigningOutcome = z.infer<typeof SigningOutcomeSchema>;
 
 export const SigningViewSchema = z.object({
   title: z.string(),
   senderName: z.string(),
   message: z.string().nullable(),
   signerName: z.string(),
+  /** Hash of the presented PDF made available to the signer and used for sealing. */
   documentSha256: Sha256Schema,
   pages: z.array(PageInfoSchema),
-  /** This signer's own boxes only. Empty when a signature page is used. */
-  fields: z.array(FieldSchema),
+  /** Whether a new signature page will be appended to the presented PDF. */
+  addsSignaturePage: z.boolean(),
+  /** The date a signature made now would print, including the UTC label. */
+  printedDate: z.string().endsWith(' UTC', 'The printed date must end in UTC'),
+  nameDifferenceStatement: z.string(),
+  /** Every signer, without email addresses or drawn image bytes. */
+  signers: z.array(z.object({name:z.string(),order:z.number().int(),status:SignerStatusSchema,signedAt:IsoInstantSchema.nullable(),
+    signature:z.object({method:SignatureMethodSchema,typedName:z.string().nullable()}).nullable()})),
+  /** This signer's own boxes, with the exact printed text for name and date fields. Empty when a signature page is used. */
+  fields: z.array(FieldSchema.safeExtend({ text: z.string().optional() }).superRefine((field,ctx)=>{
+    if((field.type==='name'||field.type==='date')&&field.text===undefined)
+      ctx.addIssue({code:'custom',path:['text'],message:'A name or date box requires its printed text'});
+  })),
+  /** Other signers' boxes and the exact printed name for name fields. */
+  otherFields: z.array(z.object({ ...FieldBoxShape, signerName: z.string(), text: z.string().optional() })
+    .superRefine((field, ctx) => {
+      if (field.type === 'name' && field.text === undefined)
+        ctx.addIssue({ code: 'custom', path: ['text'], message: 'A name box requires its printed text' });
+    })),
   consent: z.object({ version: z.string(), text: z.string() }),
   expiresAt: IsoInstantSchema,
 });
@@ -369,25 +544,30 @@ export const SubmitSignatureSchema = z
   .object({
     signature: z.discriminatedUnion('method', [
       z.object({ method: z.literal('drawn'), imagePng: PngDataUrlSchema }).strict(),
-      z.object({ method: z.literal('typed'), typedName: z.string().trim().min(1).max(200) }).strict(),
+      z.object({ method: z.literal('typed'), typedName: lineSchema(200).min(1),
+        /** Required when typedName differs from the signer's name after NFKC normalisation, lowercasing, trimming and replacing runs of whitespace with one space. */
+        nameDifferenceAccepted: z.literal(true).optional() }).strict(),
     ]),
     consent: z.object({ version: z.literal(SIGNER_CONSENT_VERSION), accepted: z.literal(true) }).strict(),
-    /** The hash the page showed, so nobody signs a document other than the one they read. */
+    /** The presented PDF hash the page showed, so acceptance binds to the document read. */
     documentSha256: Sha256Schema,
+    printedDate: z.string().endsWith(' UTC', 'The printed date must end in UTC'),
   })
   .strict();
 export type SubmitSignatureInput = z.infer<typeof SubmitSignatureSchema>;
 
-export const DeclineSchema = z.object({ reason: z.string().trim().max(500).optional() }).strict();
+export const DeclineSchema = z.object({ reason: textSchema(500).optional() }).strict();
 export type DeclineInput = z.infer<typeof DeclineSchema>;
 
 // --- webhooks -----------------------------------------------------------------
 
 export const WebhookEventTypeSchema = z.enum([
   'request.sent',
+  /** The service recorded release of the complete verified presented document for download by this signer, immediately before yielding its last piece. This does not establish receipt or reading. */
   'request.viewed',
   'request.signer_signed',
   'request.completed',
+  'request.completion_failed',
   'request.declined',
   'request.voided',
   'request.expired',
@@ -401,6 +581,10 @@ export const CreateWebhookEndpointSchema = z
   })
   .strict();
 export type CreateWebhookEndpointInput = z.infer<typeof CreateWebhookEndpointSchema>;
+
+/** False retains the previous readable secret for the normal overlap; true revokes it at once. */
+export const RotateWebhookSecretSchema = z.object({revokePrevious:z.boolean().default(false)}).strict();
+export type RotateWebhookSecretInput = z.infer<typeof RotateWebhookSecretSchema>;
 
 export const WebhookEndpointSchema = z.object({
   id: idSchema('webhookEndpoint'),
