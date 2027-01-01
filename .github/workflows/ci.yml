@@ -5,7 +5,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -21,16 +20,24 @@ jobs:
     timeout-minutes: 5
     outputs:
       files: ${{ steps.list.outputs.files }}
+      files2: ${{ steps.list.outputs.files2 }}
+      browsers: ${{ steps.list.outputs.browsers }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: list
         run: |
-          files=$(find src -name '*.test.ts' | sort | jq -R . | jq -cs .)
+          files=$(find src -name '*.test.ts' ! -path 'src/__tests__/server-proxy.test.ts' | sort | jq -R . | jq -cs .)
           count=$(jq length <<<"$files")
           echo "$count test files"
           # GitHub allows 256 jobs in one matrix. No tests at all is a mistake, not a pass.
-          [ "$count" -ge 1 ] && [ "$count" -le 256 ]
-          echo "files=$files" >> "$GITHUB_OUTPUT"
+          browsers=$(jq -c . .github/ci/browsers.json)
+          # GitHub's 256-job limit applies to each matrix independently.
+          [ "$count" -ge 2 ] && [ "$count" -le 512 ]
+          [ "$(jq length <<<"$browsers")" -le 256 ]
+          echo "browsers=$browsers" >> "$GITHUB_OUTPUT"
+          split=$(((count + 1) / 2))
+          echo "files=$(jq -c --argjson split "$split" '.[:$split]' <<<"$files")" >> "$GITHUB_OUTPUT"
+          echo "files2=$(jq -c --argjson split "$split" '.[$split:]' <<<"$files")" >> "$GITHUB_OUTPUT"
 
   static:
     name: ${{ matrix.task }}
@@ -49,6 +56,16 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run ${{ matrix.task }}
+      - if: matrix.task == 'typecheck'
+        run: pnpm exec tsc --ignoreConfig --allowJs --checkJs --noEmit --strict --skipLibCheck --types node --target ES2023 --module NodeNext examples/outside-client/compose-demo.mjs
+      - if: matrix.task == 'build'
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - if: matrix.task == 'build'
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: pnpm check:dist
 
   test:
     name: test ${{ matrix.file }}
@@ -77,11 +94,331 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run "$TEST_FILE"
 
+  test-extra:
+    name: test ${{ matrix.file }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        file: ${{ fromJSON(needs.plan.outputs.files2) }}
+    env:
+      # A throwaway database that exists only while this job runs.
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      TEST_FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Start the PostgreSQL that is already on the runner
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vitest run "$TEST_FILE"
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Run README local trial
+        run: bash scripts/compose-demo.sh
+      - if: always()
+        run: docker compose down
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: bash scripts/compose-demo.sh
+      - name: Run joined browser journey
+        run: |
+          account=$(docker compose exec -T app node dist/index.js create-account "Browser trial")
+          key=$(docker compose exec -T app node dist/index.js create-key "$account" "Browser trial" documents:write,documents:read,requests:write,requests:read)
+          API_KEY=$(jq -er .plaintext <<< "$key") BASE_URL=http://localhost:3000 CHROME_EXECUTABLE=$(command -v google-chrome) node examples/outside-client/browser-joined.mjs
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-failure-screenshots
+          path: dist/browser-failures/
+          if-no-files-found: ignore
+      - if: always()
+        run: docker compose down
+
+  browser-detail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: bash scripts/compose-demo.sh
+      - name: Run detailed browser journey
+        run: |
+          account=$(docker compose exec -T app node dist/index.js create-account "Browser trial")
+          key=$(docker compose exec -T app node dist/index.js create-key "$account" "Browser trial" documents:write,documents:read,requests:write,requests:read)
+          API_KEY=$(jq -er .plaintext <<< "$key") BASE_URL=http://localhost:3000 CHROME_EXECUTABLE=$(command -v google-chrome) node examples/outside-client/browser-test.mjs
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-detail-failure-screenshots
+          path: dist/browser-failures/
+          if-no-files-found: ignore
+      - if: always()
+        run: docker compose down
+
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: bash scripts/compose-demo.sh
+      - name: Run pinned WebKit journey
+        run: bash .github/ci/webkit.sh
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: webkit-failure-screenshots
+          path: dist/browser-failures/
+          if-no-files-found: ignore
+      - if: always()
+        run: docker compose down
+
+  generated:
+    name: generated ${{ matrix.kind }} seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [api, link]
+        seed: [2, 17, 31, 43, 59, 71, 89, 103, 127, 149]
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      HOSTILE_SEED: ${{ matrix.seed }}
+      HOSTILE_COUNT: 3000
+      CI_LOG_SERVICE_ERRORS: "1"
+      TEST_FILE: src/__tests__/hostile-${{ matrix.kind }}.test.ts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start local PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm exec vitest run --disableConsoleIntercept "$TEST_FILE"
+
+  histories:
+    name: signing histories seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [11062028, 11062029, 11062030, 11062031, 11062032]
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      SIGNING_HISTORY_SEED: ${{ matrix.seed }}
+      SIGNING_HISTORY_SECONDS: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start local PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm exec vitest run src/lifecycle/__tests__/histories.test.ts
+
+  load:
+    name: 1 GiB container load trial
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      LOAD_ALLOW_RSS_WATCHDOG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start local PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm build
+      - run: docker pull postgres:16
+      # The runner starts the service with --memory=1g --memory-swap=1g,
+      # requires the kernel cgroup limit, and checks results and peak memory.
+      - run: node scripts/load-run.mjs
+
+  crash:
+    name: crash recovery seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    # One minute of disruption; production leases can take ten minutes to expire.
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [12509, 12510, 12511]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: docker pull postgres:16
+      - name: Run crash recovery trial
+        env:
+          CRASH_SEED: ${{ matrix.seed }}
+        run: node scripts/crash-run.mjs "$CRASH_SEED" 60 900
+
+  load-proxy:
+    name: 1 GiB container load trial through production proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      LOAD_ALLOW_RSS_WATCHDOG: "0"
+      LOAD_VIA_PROXY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Start local PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm build
+      - run: docker pull postgres:16
+      - run: docker pull caddy:2
+      # The runner starts the service with --memory=1g --memory-swap=1g,
+      # requires the kernel cgroup limit, and checks results and peak memory.
+      - run: node scripts/load-run.mjs
+
+  old-browser:
+    name: ${{ matrix.browser.name }} signing, placement and files
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: ${{ fromJSON(needs.plan.outputs.browsers) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install pinned browser and driver
+        env:
+          BROWSER_NAME: ${{ matrix.browser.name }}
+        run: bash .github/ci/install-browser.sh "$BROWSER_NAME"
+      - run: bash scripts/compose-demo.sh
+      - run: node .github/ci/old-browser.mjs
+      - if: always()
+        run: docker compose down --volumes
+
+  production:
+    name: Production example through HTTPS proxy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: bash .github/ci/production.sh
+
+  server-proxy:
+    name: Caddy connection handling regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: docker pull caddy:2
+      - run: pnpm test src/__tests__/server-proxy.test.ts
+        env:
+          TEST_CADDY: "1"
+
+  pdf-campaign:
+    name: PDF campaign seed ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+      - name: Run generated PDF checks
+        env:
+          PDF_SEED: ${{ matrix.seed }}
+        run: bash .github/ci/pdf-campaign.sh "$PDF_SEED"
+
   # One result to look at. It fails if anything above failed, was cancelled or was skipped.
   ci:
     name: CI result
     if: always()
-    needs: [plan, static, test]
+    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, generated, histories, crash, load, load-proxy, old-browser, production, server-proxy, pdf-campaign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -89,4 +426,5 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
+          test -n "$RESULTS"
           for result in $RESULTS; do [ "$result" = success ]; done

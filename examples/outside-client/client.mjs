@@ -27,6 +27,9 @@ export function createClient({ baseUrl, apiKey }) {
       throw Object.assign(new Error(`${method} ${path} answered ${response.status} ${code}`), {
         status: response.status,
         code,
+        retryAfter: response.headers.get('retry-after'),
+        issues: problem.error?.issues,
+        requestId: response.headers.get('x-request-id'),
       });
     }
     if (raw) return new Uint8Array(await response.arrayBuffer());
@@ -41,18 +44,36 @@ export function createClient({ baseUrl, apiKey }) {
         body: bytes,
         headers: { 'content-type': 'application/pdf', ...once(key) },
       }),
+    getDocument: (id) => call('GET', `/v1/documents/${id}`),
     createRequest: (input, key) => call('POST', '/v1/signature-requests', { json: input, headers: once(key) }),
     getRequest: (id) => call('GET', `/v1/signature-requests/${id}`),
     listRequests: (query = '') => call('GET', `/v1/signature-requests${query}`),
+    replacePlacement: (id, placement) => call('PUT', `/v1/signature-requests/${id}/placement`, { json: { placement } }),
+    createPlacementSession: (id) => call('POST', `/v1/signature-requests/${id}/placement-session`),
+    sendRequest: (id) => call('POST', `/v1/signature-requests/${id}/send`),
+    resendRequest: (id) => call('POST', `/v1/signature-requests/${id}/resend`),
     voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
     evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
     download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),
     addWebhook: (url, events) => call('POST', '/v1/webhook-endpoints', { json: { url, events } }),
+    listWebhooks: () => call('GET', '/v1/webhook-endpoints'),
+    deleteWebhook: (id) => call('DELETE', `/v1/webhook-endpoints/${id}`),
+    rotateWebhookSecret: (id, options) => call('POST', `/v1/webhook-endpoints/${id}/rotate-secret`, options === undefined ? {} : { json: options }),
   };
 }
 
-/** Does what the signing page does for a person who opens their emailed link and types their name. */
-export async function signFromLink(link) {
+/** Recover the recorded outcome without re-submitting a signature. */
+export async function signingOutcomeFromLink(link) {
+  const url=new URL(link);
+  const token=new URLSearchParams(url.hash.slice(1)).get('t');
+  const requestId=url.pathname.split('/').pop();
+  const response=await fetch(new URL(`/link/sign/${requestId}/outcome`,url.origin),{headers:{authorization:`Bearer ${token}`}});
+  if(!response.ok)throw Object.assign(new Error('The signing outcome link was refused'),{status:response.status});
+  return response.json();
+}
+
+/** Automates a disposable test invitation. A real integration must display the document and collect the signer’s deliberate consent and signature. */
+export async function signFromLink(link, signature) {
   const url = new URL(link);
   const token = new URLSearchParams(url.hash.slice(1)).get('t');
   const requestId = url.pathname.split('/').pop();
@@ -61,25 +82,45 @@ export async function signFromLink(link) {
 
   const opened = await fetch(endpoint, { headers });
   if (!opened.ok) throw Object.assign(new Error('The signing link was refused'), { status: opened.status });
-  const view = await opened.json();
+  let view = await opened.json();
 
   const shown = await fetch(new URL(`${endpoint.pathname}/document`, url.origin), { headers });
   if (!shown.ok) throw Object.assign(new Error('The document was refused'), { status: shown.status });
   if (sha256(new Uint8Array(await shown.arrayBuffer())) !== view.documentSha256) {
-    throw new Error('The document shown is not the one being signed');
+    throw new Error('The downloaded PDF does not match the presented document hash');
   }
 
-  const signed = await fetch(endpoint, {
-    method: 'POST',
-    headers: { ...headers, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      signature: { method: 'typed', typedName: view.signerName },
-      consent: { version: view.consent.version, accepted: true },
-      documentSha256: view.documentSha256,
-    }),
-  });
-  if (!signed.ok) throw Object.assign(new Error('The signature was refused'), { status: signed.status });
-  return view;
+  // The example automates test consent. A real signer must inspect a changed printed date.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let signed;
+    try {
+      signed = await fetch(endpoint, {
+        method: 'POST',
+        headers: { ...headers, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          signature: signature ?? { method: 'typed', typedName: view.signerName },
+          consent: { version: view.consent.version, accepted: true },
+          documentSha256: view.documentSha256, printedDate: view.printedDate,
+        }),
+      });
+    } catch {
+      const outcome = await signingOutcomeFromLink(link);
+      if (outcome.signerStatus === 'signed') return view;
+      throw Object.assign(new Error('Signature answer was lost; check the recorded outcome'), { outcome });
+    }
+    if (signed.ok) return view;
+    const outcome = await signingOutcomeFromLink(link);
+    if (outcome.signerStatus === 'signed') return view;
+    const failure = await signed.json().catch(() => null);
+    if (failure?.error?.code !== 'date_changed' || outcome.requestStatus !== 'in_progress')
+      throw Object.assign(new Error('The signature was refused'), { status: signed.status, outcome });
+    const refreshed = await fetch(endpoint, { headers });
+    if (!refreshed.ok) throw Object.assign(new Error('The signing link was refused'), { status: refreshed.status });
+    const next = await refreshed.json();
+    if (next.documentSha256 !== view.documentSha256) throw new Error('The presented document changed');
+    view = next;
+  }
+  throw new Error('Signing date did not settle');
 }
 
 /**
@@ -89,11 +130,13 @@ export async function signFromLink(link) {
 export function verifyWebhook({ secret, headers, rawBody, now = Date.now() }) {
   const id = headers['webhook-id'];
   const timestamp = headers['webhook-timestamp'];
-  if (!id || !timestamp || Math.abs(now / 1000 - Number(timestamp)) > 300) {
+  if (!id || !timestamp || !/^\d+$/.test(timestamp) || !Number.isSafeInteger(Number(timestamp)) || Math.abs(now / 1000 - Number(timestamp)) > 300) {
     throw new Error('The webhook is missing its headers or is too old');
   }
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
-  const expected = createHmac('sha256', key).update(`${id}.${timestamp}.${rawBody}`).digest();
+  if (!secret.startsWith('whsec_') || key.length !== 32) throw new Error('Invalid webhook secret');
+  const body = Buffer.from(rawBody);
+  const expected = createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest();
   // During a secret rotation the header carries more than one signature.
   const matches = String(headers['webhook-signature'] ?? '')
     .split(' ')
@@ -101,5 +144,5 @@ export function verifyWebhook({ secret, headers, rawBody, now = Date.now() }) {
     .map((part) => Buffer.from(part.slice(3), 'base64'))
     .some((given) => given.length === expected.length && timingSafeEqual(given, expected));
   if (!matches) throw new Error('The webhook signature does not match');
-  return JSON.parse(rawBody);
+  return JSON.parse(body.toString('utf8'));
 }

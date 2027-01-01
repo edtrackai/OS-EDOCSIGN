@@ -1,0 +1,17 @@
+# The load service already has a dedicated host-networked, memory-limited container.
+# Keep the production transport limits and resolve the upstream locally.
+# The trial only uses HTTPS on 8443, so no HTTP redirect listener is needed.
+services:
+  proxy:
+    network_mode: host
+    ports: !reset []
+    command:
+      - sh
+      - -ec
+      - |
+        sed '1a\
+        \  default_bind 127.0.0.1\
+        \  auto_https disable_redirects' /etc/caddy/production.Caddyfile > /tmp/load.Caddyfile
+        exec caddy run --config /tmp/load.Caddyfile --adapter caddyfile
+    extra_hosts:
+      - "app:127.0.0.1"

@@ -1,0 +1,125 @@
+import { createInterface } from 'node:readline/promises';
+import pg from 'pg';
+import { pathToFileURL } from 'node:url';
+import { z } from 'zod';
+import { databaseConnection } from '../config/index.js';
+import { ApiScopeSchema, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
+
+export const usage = 'Usage: osdocusign [serve | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
+export class CommandError extends Error {}
+
+export function validateCommand(args: string[]) {
+  const [command = 'serve', ...values] = args;
+  const counts: Record<string, number> = { serve: 0, migrate: 0, 'retry-failed': 0, '--help': 0, '-h': 0, 'create-account': 1, 'create-key': 3, 'revoke-key': 2 };
+  if (!Object.hasOwn(counts, command) || (values.length !== counts[command] && !(command === 'create-key' && values.length === 4))) throw new CommandError(usage);
+  const label = z.string().trim().min(1).max(200);
+  if (command === 'create-account' && !label.safeParse(values[0]).success) throw new CommandError('Account name must contain 1 to 200 characters');
+  if (command === 'create-key' || command === 'revoke-key') {
+    if (!idSchema('account').safeParse(values[0]).success) throw new CommandError('Invalid account ID');
+  }
+  if (command === 'create-key') {
+    if (!label.safeParse(values[1]).success) throw new CommandError('Key label must contain 1 to 200 characters');
+    if (values[3] !== undefined && !z.iso.date().safeParse(values[3]).success) throw new CommandError('Expiry date must be YYYY-MM-DD');
+    if (!z.array(ApiScopeSchema).min(1).safeParse(values[2]?.split(',')).success)
+      throw new CommandError(`Unknown API scope. Allowed scopes: ${ApiScopeSchema.options.join(', ')}`);
+  }
+  if (command === 'revoke-key' && !idSchema('apiKey').safeParse(values[1]).success) throw new CommandError('Invalid API key ID');
+  return command;
+}
+
+export async function runKeyCommand(args: string[], keys: ApiKeyService, write: (line: string) => void) {
+  const command = validateCommand(args);
+  const [, first, second, third, expiry] = args;
+  switch (command) {
+    case 'create-account': {
+      const account = await keys.createAccount(first!.trim());
+      write(account.id);
+      return;
+    }
+    case 'create-key': {
+      const scopes = z.array(ApiScopeSchema).parse(third!.split(','));
+      const result = await keys.createKey({ accountId: first!, label: second!.trim(), scopes: [...new Set(scopes)], expiresAt: expiry ? expiry + 'T00:00:00.000Z' : null });
+      write(JSON.stringify(result));
+      return;
+    }
+    case 'revoke-key': {
+      if (!await keys.revokeKey(first!, second!)) throw new CommandError('Key not found');
+      write('Key revoked');
+      return;
+    }
+    default: throw new CommandError(usage);
+  }
+}
+
+
+export async function retryFailed(system: Pick<SystemStore, 'retryFailedJobs'>, write: (line: string) => void) {
+  const count = await system.retryFailedJobs();
+  write(`Made ${count} failed jobs due again.`);
+}
+
+// This operator command has its own executable entry point, so it can run without the HTTP service.
+export async function endFailedCommand(args:string[],store:Pick<import('../store/index.js').OperatorStore,'endFailedRequest'>,
+  clock:Clock,ids:import('../contract/index.js').IdGenerator,write:(line:string)=>void) {
+  const [command,accountId,requestId,reason]=args;
+  if(command!=='end-failed'||args.length!==4||!idSchema('account').safeParse(accountId).success||
+    !idSchema('request').safeParse(requestId).success||!reason||reason.trim().length>480||!VoidRequestSchema.safeParse({reason}).success)
+    throw new CommandError('Usage: node dist/cli/index.js end-failed ACCOUNT_ID REQUEST_ID REASON');
+  await store.endFailedRequest(accountId!,requestId!,reason.trim(),clock.now().toISOString(),ids);
+  write('Failed sealing request ended.');
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+  const main=async()=>{
+    const args=process.argv.slice(2);
+    if(args[0]==='verify'){
+      if(args.length!==5)throw new CommandError('Usage: node dist/cli/index.js verify SEALED_PDF CERTIFICATE_PDF PROOF_JSON CURRENT_KEYS_JSON');
+      const {verifyFiles,verificationMessage}=await import('./verify.js');
+      const result=await verifyFiles(args[1]!,args[2]!,args[3]!,args[4]!);
+      console.log(verificationMessage(result));
+      if(result.status!=='verified')process.exitCode=result.status==='compromised'?2:1;
+      return;
+    }
+    const {createPostgresStore,deleteRecord,pendingOutcomeNotices,PendingNoticesError}=await import('../store/index.js');
+    const {realClock,realIds}=await import('../lifecycle/index.js');
+    if(args[0]==='delete-request'||args[0]==='delete-document'){
+      const [command,account,id,reason,option]=args;
+      const kind=command==='delete-request'?'request':'document';
+      if((args.length!==4&&!(args.length===5&&option==='--without-notices'))||!idSchema('account').safeParse(account).success||!idSchema(kind).safeParse(id).success||!VoidRequestSchema.safeParse({reason}).success)
+        throw new CommandError('Usage: node dist/cli/index.js delete-request|delete-document ACCOUNT_ID ID REASON [--without-notices]');
+      let connectionString:string;
+      try{connectionString=databaseConnection('ADMIN_DATABASE_URL');}
+      catch(error){throw new CommandError((error as Error).message);}
+      const admin=new pg.Client({connectionString,connectionTimeoutMillis:10_000});
+      await admin.connect();
+      try{
+        const notices=await pendingOutcomeNotices(admin,account!,kind,id!);
+        const count=notices.waiting+notices.failed;
+        const override=option==='--without-notices';
+        if(count&&!override)throw new PendingNoticesError(notices.waiting,notices.failed);
+        if(override)console.log(`Up to ${count} ${count===1?'person':'people'} may not receive an outcome notice (${notices.waiting} waiting, ${notices.failed} failed).`);
+        const prompt=createInterface({input:process.stdin,output:process.stdout});
+        let confirmation:string;
+        try{confirmation=await prompt.question('Type the record ID to confirm permanent deletion: ');}
+        finally{prompt.close();}
+        if(confirmation!==id)throw new CommandError('Deletion cancelled');
+        await deleteRecord(admin,account!,kind,id!,reason!,confirmation,realClock.now().toISOString(),override,count);
+      }catch(error){if(error instanceof PendingNoticesError)throw new CommandError(error.message);throw error;}
+      finally{await admin.end();}
+      console.log('Record deleted.');return;
+    }
+    let connectionString:string;
+    try{connectionString=databaseConnection('DATABASE_URL');}
+    catch(error){throw new CommandError((error as Error).message);}
+    const store=await createPostgresStore(connectionString);
+    try{
+      if(args[0]==='reissue-links'){
+        if(args.length!==1)throw new CommandError('Usage: node dist/cli/index.js reissue-links');
+        const encoded=process.env.LINK_KEY??'';
+        const key=Buffer.from(encoded,'base64');
+        if(key.length!==32||key.toString('base64')!==encoded||new Set(key).size<16)throw new CommandError('LINK_KEY must be the new base64-encoded 32-byte key');
+        console.log(`Replaced or revoked ${await store.reissueLinks(key,realClock.now().toISOString(),realIds)} links.`);
+      }else await endFailedCommand(args,store,realClock,realIds,console.log);
+    }finally{await store.close();}
+  };
+  main().catch(error=>{console.error(error instanceof CommandError?error.message:'Command failed');process.exitCode=1;});
+}

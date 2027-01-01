@@ -1,0 +1,69 @@
+# Production deployment example; provision and migrate the external PostgreSQL database first.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the restricted TLS database URL}
+      DATABASE_ALLOW_INSECURE: ${DATABASE_ALLOW_INSECURE:-false}
+      BASE_URL: ${BASE_URL:?Set the public HTTPS origin}
+      TRUST_PROXY: "1"
+      LISTEN_HOST: 0.0.0.0
+      LINK_KEY: ${LINK_KEY:?Set LINK_KEY}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?Set WEBHOOK_ENCRYPTION_KEY}
+      PROOF_SIGNING_KEY: ${PROOF_SIGNING_KEY:?Set PROOF_SIGNING_KEY}
+      PROOF_RETIRED_PUBLIC_KEYS: ${PROOF_RETIRED_PUBLIC_KEYS:-}
+      PROOF_COMPROMISED_PUBLIC_KEYS: ${PROOF_COMPROMISED_PUBLIC_KEYS:-[]}
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:?Set SMTP_FROM}
+      SMTP_USER: ${SMTP_USER:?Set SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?Set SMTP_PASSWORD}
+      ACCOUNT_STORAGE_MB: ${ACCOUNT_STORAGE_MB:-5120}
+      ACCOUNT_EMAILS_PER_DAY: ${ACCOUNT_EMAILS_PER_DAY:-1000}
+    expose: ["3000"]
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/production.Caddyfile"]
+    configs:
+      - source: production_proxy
+        target: /etc/caddy/production.Caddyfile
+    ports: ["80:80", "443:443"]
+    volumes:
+      - certificates:/data
+      - proxy-config:/config
+  backup:
+    image: postgres:16
+    profiles: ["backup"]
+    environment:
+      BACKUP_DATABASE_URL: ${BACKUP_DATABASE_URL:-}
+    volumes:
+      - backups:/backups
+    entrypoint: ["/bin/sh", "-ec", "test -n \"$$BACKUP_DATABASE_URL\"; umask 077; pg_dump --format=custom --file=/backups/esign-$$(date -u +%Y%m%dT%H%M%SZ).dump \"$$BACKUP_DATABASE_URL\""]
+configs:
+  production_proxy:
+    content: |
+      {
+        servers {
+          timeouts {
+            read_header 10s
+            read_body 20m
+            idle 1m
+          }
+          max_header_size 16KB
+        }
+      }
+      ${BASE_URL:?Set BASE_URL} {
+        reverse_proxy app:3000 {
+          transport http {
+            max_conns_per_host 384
+            keepalive 10s
+          }
+        }
+      }
+volumes:
+  certificates:
+  proxy-config:
+  backups:

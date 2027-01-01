@@ -1,0 +1,11 @@
+type Point = [number, number];
+type Bounds = [number, number, number, number];
+type Box = { x: number; y: number; width: number; height: number };
+type ImageMark = { corners: Point[]; bounds: Bounds };
+type TextMark = { text: string; baseline: Point; baselineEnd: Point; bounds: Bounds };
+type PageMeasurement = { width: number; height: number; rotation: number; view: number[]; operatorCodes: number[]; images: ImageMark[]; texts: TextMark[] };
+export function measurePdf(bytes: Uint8Array): Promise<PageMeasurement[]>;
+export function assertImagePosition(image: ImageMark, box: Box, expectedBounds: Bounds): void;
+export function assertTextPosition(text: TextMark, box: Box, expectedBaseline: Point): void;
+export function assertUnchangedPage(original: PageMeasurement, sealed: PageMeasurement): void;
+export function assertPageGeometry(original: PageMeasurement, sealed: PageMeasurement): void;

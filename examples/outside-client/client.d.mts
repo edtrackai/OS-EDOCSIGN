@@ -1,0 +1,23 @@
+import type { CreateSignatureRequestInput, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput } from '../../src/contract/index.js';
+export function sha256(bytes: Uint8Array): string;
+export function createClient(options: { baseUrl: string; apiKey: string }): {
+  uploadPdf(bytes: Uint8Array, filename: string, key?: string): Promise<Document>;
+  getDocument(id: string): Promise<Document>;
+  createRequest(input: Partial<CreateSignatureRequestInput> & Pick<CreateSignatureRequestInput, 'documentId' | 'title' | 'senderName' | 'signers' | 'senderConfirmation'>, key?: string): Promise<SignatureRequest>;
+  getRequest(id: string): Promise<SignatureRequest>;
+  listRequests(query?: string): Promise<Page<SignatureRequest>>;
+  download(id: string, file: RequestFile): Promise<Uint8Array>;
+  replacePlacement(id: string, placement: PlacementInput): Promise<SignatureRequest>;
+  createPlacementSession(id: string): Promise<PlacementSession>;
+  sendRequest(id: string): Promise<SignatureRequest>;
+  resendRequest(id: string): Promise<SignatureRequest>;
+  voidRequest(id: string, reason: string): Promise<SignatureRequest>;
+  evidence(id: string): Promise<EvidenceEvent[]>;
+  addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
+  listWebhooks(): Promise<WebhookEndpoint[]>;
+  deleteWebhook(id: string): Promise<null>;
+  rotateWebhookSecret(id: string, options?: Partial<RotateWebhookSecretInput>): Promise<{ secret: string }>;
+};
+export function signingOutcomeFromLink(link:string):Promise<SigningOutcome>;
+export function signFromLink(link: string, signature?: SubmitSignatureInput['signature']): Promise<SigningView>;
+export function verifyWebhook(input: { secret: string; headers: Record<string, string>; rawBody: string | Uint8Array; now?: number }): WebhookEvent;

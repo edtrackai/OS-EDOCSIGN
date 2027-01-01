@@ -1,0 +1,22 @@
+[
+  {
+    "name": "Chromium 138.0.7204.94",
+    "browser": "chrome",
+    "archive": "https://storage.googleapis.com/chrome-for-testing-public/138.0.7204.94/linux64/chrome-linux64.zip",
+    "sha256": "7766500a69967e997814d694d32a11d60b65462473210d606118461b254607b5",
+    "binary": "chrome-linux64/chrome",
+    "driverArchive": "https://storage.googleapis.com/chrome-for-testing-public/138.0.7204.94/linux64/chromedriver-linux64.zip",
+    "driverSha256": "59db6a59947f6f623cd66c56ce6532df96b14f3e8350144a3a246f9b51ffc28c",
+    "driver": "chromedriver-linux64/chromedriver"
+  },
+  {
+    "name": "Firefox 140.0.4",
+    "browser": "firefox",
+    "archive": "https://archive.mozilla.org/pub/firefox/releases/140.0.4/linux-x86_64/en-US/firefox-140.0.4.tar.xz",
+    "sha256": "63e0033e6f4dd0576074de3cf1f70feec43359f923ed9055e554cf84b13856f6",
+    "binary": "firefox/firefox",
+    "driverArchive": "https://github.com/mozilla/geckodriver/releases/download/v0.36.0/geckodriver-v0.36.0-linux64.tar.gz",
+    "driverSha256": "0bde38707eb0a686a20c6bd50f4adcc7d60d4f73c60eb83ee9e0db8f65823e04",
+    "driver": "geckodriver"
+  }
+]

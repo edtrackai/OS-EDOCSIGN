@@ -1,0 +1,46 @@
+# Demo only: local database and mail catcher.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  app:
+    build: .
+    restart: unless-stopped
+    stop_grace_period: 40s
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL}
+      DATABASE_ALLOW_INSECURE: "true"
+      LISTEN_HOST: 0.0.0.0
+      PROOF_SIGNING_KEY: ${PROOF_SIGNING_KEY:?Set PROOF_SIGNING_KEY}
+      PROOF_RETIRED_PUBLIC_KEYS: ${PROOF_RETIRED_PUBLIC_KEYS:-}
+      PROOF_COMPROMISED_PUBLIC_KEYS: ${PROOF_COMPROMISED_PUBLIC_KEYS:-[]}
+      BASE_URL: ${BASE_URL:?Set BASE_URL}
+      LINK_KEY: ${LINK_KEY:?Set LINK_KEY}
+      WEBHOOK_ENCRYPTION_KEY: ${WEBHOOK_ENCRYPTION_KEY:?Set WEBHOOK_ENCRYPTION_KEY}
+      SMTP_FROM: ${SMTP_FROM:?Set SMTP_FROM}
+      SMTP_HOST: localhost
+      SMTP_PORT: 1025
+      ACCOUNT_STORAGE_MB: ${ACCOUNT_STORAGE_MB:-5120}
+      ACCOUNT_EMAILS_PER_DAY: ${ACCOUNT_EMAILS_PER_DAY:-1000}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:8025:8025"
+    depends_on:
+      db:
+        condition: service_healthy
+  mail:
+    image: axllent/mailpit:v1.27.8
+    network_mode: "service:app"
+    depends_on:
+      - app
+volumes:
+  database:
