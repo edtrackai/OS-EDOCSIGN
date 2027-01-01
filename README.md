@@ -501,11 +501,13 @@ connection limits are ceilings, and do not establish how many signers a host
 can serve simultaneously. Bounded Caddy tests exercise concurrent page requests, upstream idle pauses and a 200-signer load trial. Very heavy load and production network capacity remain untested.
 
 Protect the three independent service keys and keep backups of them separately
-from the database. Set `BACKUP_DATABASE_URL` in the private `.env.production` to a TLS URL for a separate authorised backup role with access to all account data. Schedule a database backup:
+from the database. Set `BACKUP_DATABASE_URL` in the private `.env.production` to a `postgres://` URL for a separate authorised backup role with access to all account data. Unless `DATABASE_ALLOW_INSECURE=true`, the job always encrypts the connection and checks the certificate and name of the server against the public certificate authorities. Write special characters in the password in their encoded form (`%3F` for a question mark) and do not end the URL with `?` or `&`. Schedule a database backup:
 
 ```sh
 docker compose --env-file .env.production -f compose.production.example.yaml run --rm backup
 ```
+
+If a private authority signed the certificate of your database, add `sslrootcert=/database-ca.crt` to the query of that URL and give the job the file: `run --rm -v "$PWD/database-ca.crt:/database-ca.crt:ro" backup`.
 
 Copy the backup volume to encrypted off-site storage, restrict access, and regularly test restoration into a separate database using the [backup and restore procedure](docs/operators.md#backup-and-restore). Retain the Ed25519 public keys when rotating the private proof seed.
 

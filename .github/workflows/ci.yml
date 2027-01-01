@@ -379,6 +379,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: bash .github/ci/production.sh
 
+  backup:
+    name: Production example database backup over TLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bash .github/ci/backup.sh
+
   server-proxy:
     name: Caddy connection handling regression
     runs-on: ubuntu-latest
@@ -418,7 +426,7 @@ jobs:
   ci:
     name: CI result
     if: always()
-    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, generated, histories, crash, load, load-proxy, old-browser, production, server-proxy, pdf-campaign]
+    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, generated, histories, crash, load, load-proxy, old-browser, production, backup, server-proxy, pdf-campaign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

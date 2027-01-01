@@ -35,13 +35,31 @@ services:
       - certificates:/data
       - proxy-config:/config
   backup:
-    image: postgres:16
+    # Use the major version of your database. The alpine images include the public
+    # certificate authorities, which the other PostgreSQL images do not.
+    image: postgres:16-alpine
     profiles: ["backup"]
     environment:
       BACKUP_DATABASE_URL: ${BACKUP_DATABASE_URL:-}
+      DATABASE_ALLOW_INSECURE: ${DATABASE_ALLOW_INSECURE:-false}
     volumes:
       - backups:/backups
-    entrypoint: ["/bin/sh", "-ec", "test -n \"$$BACKUP_DATABASE_URL\"; umask 077; pg_dump --format=custom --file=/backups/esign-$$(date -u +%Y%m%dT%H%M%SZ).dump \"$$BACKUP_DATABASE_URL\""]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        case "$$BACKUP_DATABASE_URL" in
+          postgres://*|postgresql://*) ;;
+          *) echo 'Set BACKUP_DATABASE_URL to a postgres:// address' >&2; exit 1 ;;
+        esac
+        if [ "$$DATABASE_ALLOW_INSECURE" != true ]; then
+          # The last setting in the address wins, so no other one can turn this check off.
+          export PGSSLMODE=verify-full PGSSLROOTCERT=system
+          case "$$BACKUP_DATABASE_URL" in *\?*) separator='&' ;; *) separator='?' ;; esac
+          BACKUP_DATABASE_URL="$$BACKUP_DATABASE_URL$${separator}sslmode=verify-full"
+        fi
+        umask 077
+        pg_dump --format=custom --file=/backups/esign-$$(date -u +%Y%m%dT%H%M%SZ).dump "$$BACKUP_DATABASE_URL"
 configs:
   production_proxy:
     content: |
