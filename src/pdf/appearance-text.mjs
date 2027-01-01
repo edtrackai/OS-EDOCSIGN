@@ -161,14 +161,20 @@ function glyphBounds(objects,fontRef,glyph,width,size) {
   return [0,0,width,(/[\p{Lu}\p{N}bdfhklt]/u.test(glyph.unicode)?.65:.45)*size];
 }
 
+// Tails that can lose more than the rest of a character without turning it into
+// another one. Without its tail a Q reads as an O, a comma as a decimal point
+// and a closing square bracket as a digit, so these are not in the list. Some
+// italic fonts give an f, its ligatures and a sharp s a tail.
+const trimmableTail=/^(?:[fgjpqy\u00DF\u0440\u0443\u0444][\u0300-\u0314]*|f[fijlt]{1,2}|[\uFB00-\uFB05]|[()@])$/u;
+
 // The part of a character that must be visible. Losing a minus sign, a decimal
 // point or the edge of a digit changes a value, so the allowance is a small
 // share of the character itself, whatever the scale. A letter may lose slightly
-// more at its sides, where some reach over their own width, and in its tail.
-function readablePart([x,y,X,Y],size,letter) {
+// more at its sides, where some reach over their own width.
+function readablePart([x,y,X,Y],size,letter,trimmable) {
   const em=Math.abs(size),[low,high]=[Math.min(y,Y),Math.max(y,Y)],[left,right]=[Math.min(x,X),Math.max(x,X)];
   const dx=letter?Math.min(.06*em,.25*(right-left)):Math.min(.02*em,.1*(right-left)),dy=Math.min(.055*em,.2*(high-low));
-  const tail=letter&&size>0&&low<0?Math.min(low+.12*em,0):low;
+  const tail=trimmable&&size>0&&low<0?low+Math.min(.12*em,-.6*low):low;
   return [left+dx,Math.min(Math.max(low+dy,tail),high-dy),right-dx,high-dy];
 }
 
@@ -231,7 +237,7 @@ function drawnText(operators, OPS, objects) {
     const matrix=font?.fontMatrix??[.001,0,0,.001,0,0];
     const transform=product(ctm,tm);
     const measurable=clip&&transform.every(Number.isFinite)&&Number.isFinite(fontSize)&&font&&!font.isInvalidPDFjsFont&&!font.isType3Font&&!font.vertical;
-    let run='',hasText=false,hasUnknown=false,intersects=false,runCut=false,start,end;
+    let run='',hasText=false,hasUnknown=false,intersects=false,runCut=false,runTrimmed=false,start,end;
     const outside=box=>box[0]<clip[0]-.01||box[1]<clip[1]-.01||box[2]>clip[2]+.01||box[3]>clip[3]+.01;
     let area;
     for(const glyph of glyphs) {
@@ -243,14 +249,17 @@ function drawnText(operators, OPS, objects) {
         start??=state.x;end=state.x+(Number.isFinite(width)?width*hScale:0);
         if(!measurable||!Number.isFinite(width)) {cut=runCut=true;intersects=true;}
         else {
-          const [x,y,X,Y]=readablePart(glyphBounds(objects,fontRef,glyph,width,fontSize),fontSize,/\p{L}/u.test(glyph.unicode));
+          const trimmable=trimmableTail.test(String(glyph.unicode).normalize('NFD'));
+          const [x,y,X,Y]=readablePart(glyphBounds(objects,fontRef,glyph,width,fontSize),fontSize,/\p{L}/u.test(glyph.unicode),trimmable);
           const around=(low,high)=>bounds(boxCorners([state.x+x*hScale,state.y+rise+low,state.x+X*hScale,state.y+rise+high]).map(([a,b])=>place(transform,a,b)));
           const box=around(y,Y);
           area=area?bounds([...boxCorners(area),...boxCorners(box)]):box;
           cut||=outside(box);
           // List boxes commonly trim the tails of their last visible line.
-          // The rest of its letters must still be complete.
-          runCut||=outside(y<0&&Y>0?around(0,Y):box);
+          // Everything else of that line must still be complete.
+          const tail=trimmable&&fontSize>0&&y<0&&Y>0;
+          runCut||=outside(tail?around(0,Y):box);
+          runTrimmed||=tail&&outside(box);
           if(box[2]>=reach[0]&&box[0]<=reach[2]&&box[3]>=reach[1]&&box[1]<=reach[3])intersects=true;
         }
       }
@@ -278,8 +287,8 @@ function drawnText(operators, OPS, objects) {
     const s=[on(along,from),on(along,to)],height=on(up,middle),baseline=on(up,from);
     const last=lines.at(-1);
     if(last&&Math.abs(last.baseline-baseline)<.5&&on(last.along,along)>.999) {
-      last.text+=run;last.cut||=runCut;if(area)last.area=last.area?bounds([...boxCorners(last.area),...boxCorners(area)]):area;last.range=[Math.min(last.range[0],...s),Math.max(last.range[1],...s)];
-    } else lines.push({text:run,cut:runCut,area,along,up,baseline,height,range:[Math.min(...s),Math.max(...s)],fills:fills.length});
+      last.text+=run;last.cut||=runCut;last.trimmed||=runTrimmed;if(area)last.area=last.area?bounds([...boxCorners(last.area),...boxCorners(area)]):area;last.range=[Math.min(last.range[0],...s),Math.max(last.range[1],...s)];
+    } else lines.push({text:run,cut:runCut,trimmed:runTrimmed,area,along,up,baseline,height,range:[Math.min(...s),Math.max(...s)],fills:fills.length});
   }
   for(let i=0;i<operators.fnArray.length;i++) {
     const op=operators.fnArray[i],args=operators.argsArray[i];
@@ -364,15 +373,22 @@ function checkPlace(shapes,{transform,page,unit}) {
   }
 }
 
+// Give labels that can look the same when the tails of their letters are cut
+// off the same key.
+const withoutTails=label=>label.normalize('NFD').replace(/[agopq\u0430\u043E\u0440]/g,'o').replace(/[uvy\u0443]/g,'v').replace(/[j\u0456]/g,'i');
+
 // A list shows all its options. The stored selection appears only through the
 // colour behind a line, so compare these lines with the selected labels.
 function checkList(result,{labels,selected}) {
   const known=new Set(labels.map(folded)),wanted=new Set(selected.map(folded)),marked=new Set();
+  const alike=new Map();
+  for(const label of known){const key=withoutTails(label);alike.set(key,(alike.get(key)??0)+1);}
   if(result.unknown)incomplete();
   const highlights=result.highlights();
   for(const [i,line] of result.lines.entries()) {
     const label=folded(line.text);
     if(!known.has(label)||highlights[i]===undefined||highlights[i]&&line.cut)incomplete();
+    if(highlights[i]&&line.trimmed&&alike.get(withoutTails(label))>1)incomplete();
     if(highlights[i])marked.add(label);
   }
   if(marked.size!==wanted.size||[...wanted].some(label=>!marked.has(label)))incomplete();
