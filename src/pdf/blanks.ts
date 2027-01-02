@@ -1,4 +1,4 @@
-import { answerLength, EsignError, LIMITS, longestAnswer, ValueTextSchema, type AnswerLine, type Blank, type ErrorIssue, type InputFieldInput, type PageInfo, type PreviewAnswersInput, type PrintedLine, type Values } from '../contract/index.js';
+import { answerLength, asksSigners, EsignError, LIMITS, longestAnswer, ValueTextSchema, type AnswerLine, type Blank, type ErrorIssue, type InputFieldInput, type PageInfo, type PreviewAnswersInput, type PrintedLine, type SealInput, type Values } from '../contract/index.js';
 import { fixedLines, fontCharacters, layoutText, lineAscent, lineDescent, lineHeight, printable, textWidth } from './font-text.mjs';
 import { boxFits } from './placement-check.mjs';
 
@@ -122,11 +122,12 @@ export function layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[]
   for (const { key, label, kind, required } of inputs) {
     const answer = Object.hasOwn(typed, key) ? typed[key]! : undefined;
     answers.set(key, kind === 'checkbox' ? answer === true : '');
-    if (answer !== undefined && (typeof answer === 'boolean') !== (kind === 'checkbox')) issues.push({ path: path + key, message: `${label}: ${kind === 'checkbox' ? 'Send true or false' : 'Send a text'}` });
-    else if (kind === 'checkbox' && required && missing && !answer) issues.push({ path: path + key, message: label + ' has to be ticked' });
+    const quoted = `“${label}”`;
+    if (answer !== undefined && (typeof answer === 'boolean') !== (kind === 'checkbox')) issues.push({ path: path + key, message: `${quoted}: ${kind === 'checkbox' ? 'Send true or false' : 'Send a text'}` });
+    else if (kind === 'checkbox' && required && missing && !answer) issues.push({ path: path + key, message: quoted + ' has to be ticked' });
   }
   const texts = inputs.flatMap(({ kind, required, maxLength, ...rest }) => kind === 'checkbox' ? []
-    : [{ ...rest, kind, required: required && missing, maxLength: longestAnswer({ kind, maxLength }) }]);
+    : [{ ...rest, label: `“${rest.label}”`, kind, required: required && missing, maxLength: longestAnswer({ kind, maxLength }) }]);
   const laid = layout(texts, Object.fromEntries(Object.entries(typed).filter((entry): entry is [string, string] => typeof entry[1] === 'string')), path);
   issues.push(...laid.issues.filter((issue) => !issues.some((other) => other.path === issue.path)));
   for (const [key, value] of laid.values) answers.set(key, value);
@@ -145,4 +146,36 @@ export function layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[]
     }
   }
   return { answers: Object.fromEntries(answers), ...(initials === undefined ? {} : { initials }), lines, issues };
+}
+
+/** What the worker prints for the signers, and what the certificate says about it. */
+export interface FilledIn {
+  lines: PrintedLine[];
+  crosses: InitialsBox[];
+  /** Sentences for the certificate, for each signer. What somebody typed always stands in quotation marks. */
+  sentences: Record<string, string[]>;
+}
+/** Lays out the recorded answers in the same way as on the signer's page. Undefined when nobody was asked for anything. */
+export function filledIn({ placement, signers, evidence }: SealInput): FilledIn | undefined {
+  if (placement.mode !== 'fields' || !asksSigners(placement)) return undefined;
+  const all: FilledIn = { lines: [], crosses: [], sentences: {} };
+  for (const { signerId } of signers) {
+    const inputs = (placement.inputs ?? []).filter((input) => input.signerId === signerId), signature = evidence.find((event) => event.type === 'signed' && event.signerId === signerId)?.signature;
+    const initialsBoxes = placement.fields.filter((field) => field.type === 'initials' && field.signerId === signerId);
+    const { answers, initials, lines, issues } = layoutAnswers(inputs, initialsBoxes, { answers: signature?.answers, initials: signature?.initials }, true);
+    // It was all checked when this person signed. If it is different now, no file is better than a wrong one.
+    if (issues.length) throw new EsignError('internal_error');
+    for (const { page, x, y, size, text } of lines) all.lines.push({ page, x, y, size, text });
+    const sentences = initials === undefined ? [] : [`Initials typed: “${initials}”`];
+    for (const input of inputs) {
+      const answer = answers[input.key]!, asked = `“${input.label}”`;
+      if (answer === true) all.crosses.push(...input.boxes);
+      if (typeof answer === 'boolean' || !answer) { sentences.push(`Filled in for ${asked}: ${answer === true ? 'ticked' : answer === false ? 'not ticked' : 'left empty'}`); continue; }
+      const printed = input.kind === 'date' ? dateText(answer) : input.kind === 'money' ? moneyText(answer, input.symbol) : undefined;
+      const typed = answer.split('\n');
+      typed.forEach((line, index) => sentences.push(`Filled in for ${asked}${typed.length > 1 ? `, line ${index + 1}` : ''}: “${line}”${printed ? `, printed as “${printed}”` : ''}`));
+    }
+    all.sentences[signerId] = sentences;
+  }
+  return all;
 }

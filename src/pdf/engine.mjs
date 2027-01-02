@@ -615,11 +615,21 @@ function textMark(page, g, box, font, value) {
   for(const [index,line] of lines.entries()) page.drawText(line,{...point(g,box.x,box.y+first+index*size*1.2),font,size:size/g.unit,rotate:degrees(g.rotation)});
 }
 
+/** A cross in a box that was ticked, at the same place as on the signer's page. */
+function cross(pdf, geometries, box) {
+  const g = geometries[box.page - 1];
+  if (!boxFits(g, box)) refuse('internal_error');
+  const at = (x, y) => point(g, box.x + box.width * x, box.y + box.height * y);
+  for (const [start, end] of [[at(0.2, 0.2), at(0.8, 0.8)], [at(0.8, 0.2), at(0.2, 0.8)]]) pdf.getPage(box.page - 1).drawLine({ start, end, thickness: 1.2 / g.unit });
+}
+
 /** Prints the lines that the service laid out for the blanks of a template. Nothing else on the pages changes. */
 async function fill(pdf, geometries) {
   // Sealing adds the same font with other letters to this file, so the two need different names.
-  const font = await fontFor(pdf, 'BLANKS+DejaVuSans');
-  for (const { page, x, y, size, text } of input.lines) {
+  printLines(pdf, geometries, await fontFor(pdf, 'BLANKS+DejaVuSans'), input.lines);
+}
+function printLines(pdf, geometries, font, lines) {
+  for (const { page, x, y, size, text } of lines) {
     const g = geometries[page - 1];
     pdf.getPage(page - 1).drawText(text, { ...point(g, x, y), font, size: size / g.unit, rotate: degrees(g.rotation) });
   }
@@ -910,15 +920,22 @@ async function seal(pdf, geometries) {
     for (const [index, box] of input.placement.fields.entries()) {
       const g = geometries[box.page - 1], signer = signers.get(box.signerId);
       if (!boxFits(g,box)) refuse('field_out_of_bounds',[boxIssue(box,index,signer?.name ?? box.signerId)]);
-      const minimum = box.type === 'signature' ? limits.signatureBoxMinPt : limits.textBoxMinPt;
+      const minimum = box.type === 'signature' ? limits.signatureBoxMinPt : box.type === 'initials' ? limits.initialsBoxMinPt : limits.textBoxMinPt;
       if (box.width<minimum.width || box.height<minimum.height) refuse('invalid_request',[{path:`fields.${index}`,message:`Box ${index+1} must be at least ${minimum.width} by ${minimum.height} points. Enlarge the box.`}]);
       if (!signer) unreadable();
       const page = pdf.getPage(box.page - 1);
       if (box.type === 'signature') await signatureMark(pdf, page, g, box, font, signer, images);
       else if (box.type === 'name') textMark(page, g, box, font, printedName(signer.name));
       else if (box.type === 'date') textMark(page, g, box, font, formatDate(signer.signedAt));
+      // Printed below, with everything else that signers filled in.
+      else if (box.type === 'initials') { if (!input.filledIn) refuse('internal_error'); }
       // A finished document must never say something that nobody meant.
       else refuse('internal_error');
+    }
+    if (input.placement.inputs?.length && !input.filledIn) refuse('internal_error');
+    if (input.filledIn) {
+      printLines(pdf, geometries, font, input.filledIn.lines);
+      for (const box of input.filledIn.crosses) cross(pdf, geometries, box);
     }
   } else {
     for (let i = 0; i < input.signers.length; i += 4) {
@@ -962,6 +979,7 @@ async function certify(sealedSha256) {
   }
   write(`Sender name supplied with the request: ${certificateName(input.senderName)}`); write(`Statement accepted with the supplied name ${certificateName(statement.agreedBy)}`);
   write(statement.version); write(statement.text);
+  if (input.filledIn) write('Signers filled in some boxes themselves. It is listed with each signer, in quotation marks and as it was typed. The service does not check whether it is true. Everybody was shown what people with an earlier place in the signing order had filled in. People with the same place in the order did not see what the others filled in.');
   for (const signer of input.signers) {
     write(`Signer name and email supplied with the request: ${certificateName(signer.name)} (${signer.email})`); write(`Signer ID: ${signer.signerId}`);
     const delivered = input.evidence.find(event => event.type === 'document_delivered' && event.signerId === signer.signerId && event.documentSha256 === input.presentedSha256 && Date.parse(event.occurredAt) <= Date.parse(signer.signedAt));
@@ -970,6 +988,7 @@ async function certify(sealedSha256) {
     write(`Signature recorded: ${signer.signedAt} UTC; Method: ${signer.signature.method}; IP address recorded for the submission: ${signer.ip ?? 'Unavailable'}`);
     if (signer.signature.method === 'typed') writeTyped(signer.signature.typedName);
     else { write('Drawing SHA-256'); write(hash(signer.signature.imagePng)); }
+    for (const sentence of input.filledIn?.sentences[signer.signerId] ?? []) write(sentence);
   }
   function writeTyped(text) {
     write(`Typed text: ${text}`, true);
@@ -991,6 +1010,7 @@ async function certify(sealedSha256) {
       if (event.signature.method === 'typed') writeTyped(event.signature.typedName);
       else { write('Drawing SHA-256'); write(event.signature.imageSha256); }
       if (event.signature.nameDifferenceStatement) write(event.signature.nameDifferenceStatement);
+      if (event.signature.earlierAnswersSha256) { write('SHA-256 of what earlier signers had filled in, as it was shown to this signer'); write(event.signature.earlierAnswersSha256); }
     }
     if (event.files) { write('Sealed SHA-256'); write(event.files.sealedSha256); write('Certificate SHA-256'); write(event.files.certificateSha256); }
     if (event.template) write(`Made from template: ${event.template.id}, version ${event.template.version}`);

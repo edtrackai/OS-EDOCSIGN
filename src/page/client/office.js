@@ -607,7 +607,7 @@ async function check(requestId, message = '') {
   element('h2', 'Confirm and send', last);
   const label = element('label', undefined, last);
   const agree = element('input', undefined, label); agree.type = 'checkbox';
-  label.append(confirmation.statement);
+  element('span', confirmation.statement, label);
   element('p', 'Your name, ' + me.person.name + ', is recorded with this statement.', last);
   const doing = action(last);
   const sending = element('div', undefined, last); sending.className = 'actions';

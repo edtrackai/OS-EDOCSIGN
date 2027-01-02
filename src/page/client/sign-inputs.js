@@ -15,7 +15,7 @@ const crosses = boxes => boxes.map(box => ({ ...box, cross: true }));
 export function inputForm(view, call, draft, changed) {
   const inputs = view.inputs ?? [], others = view.otherInputs ?? [], ownInitials = view.fields.filter(field => field.type === 'initials');
   const boxes = [...inputs.flatMap(input => input.boxes.map(box => ({ ...box, type: quoted(input.label) })))];
-  const otherBoxes = others.flatMap(input => input.boxes.map(box => ({ ...box, type: quoted(input.label), signerName: input.signerName,
+  const otherBoxes = others.flatMap(input => input.boxes.map(box => ({ ...box, type: quoted(input.label), signerName: input.signerName, filledIn: true,
     ...(input.answer === undefined ? {} : { text: describeAnswer(input.answer) }) })));
   const earlier = [...(view.earlierLines ?? []), ...others.filter(input => input.answer === true).flatMap(input => crosses(input.boxes))];
   const rows = [];
@@ -70,7 +70,7 @@ export function inputForm(view, call, draft, changed) {
 
   function edited(row) {
     mark(row, row.input && typeof row.value() === 'string' && row.input.maxLength && answerLength(row.value()) > row.input.maxLength
-      ? row.input.label + ' can have at most ' + row.input.maxLength + ' letters. This has ' + answerLength(row.value()) + '.' : '');
+      ? quoted(row.input.label) + ' can have at most ' + row.input.maxLength + ' letters. This has ' + answerLength(row.value()) + '.' : '');
     // A text that is being changed no longer stands on the page as it was.
     if (row.input?.kind !== 'checkbox') { lines = lines.filter(line => !row.boxes.some(box => inside(line, box))); row.printed.textContent = ''; state.textContent = ''; }
     changed(true);

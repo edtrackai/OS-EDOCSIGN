@@ -5,6 +5,9 @@ import { deleteRecord } from '../store/index.js';
 import { ANSWERS_CONSENT_VERSION, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type SigningView, type SubmitSignatureInput } from '../contract/index.js';
 import { signFromLink } from '../../examples/outside-client/client.mjs';
 import { integration, until } from './integration-fixture.js';
+import { words } from '../office/__tests__/fixture.js';
+import { identity, keyPem, pem } from '../pdf-signature/__tests__/certificates.js';
+import { opensslAccepts } from '../pdf-signature/__tests__/judge.js';
 
 const place = (x: number, y: number, width = 150, height = 20) => ({ page: 1, x, y, width, height });
 const senderConfirmation = { version: SENDER_CONFIRMATION.version, accepted: true as const, confirmedBy: 'Sender' };
@@ -18,8 +21,8 @@ const placement = {
     input('bea', 'note', 'text', place(300, 20)), input('bea', 'agreed', 'checkbox', place(300, 100, 10, 10)), input('col', 'from', 'date', place(20, 200))],
 };
 
-async function fixture() {
-  const f = await integration(), service = await f.start(), account = await f.account(service);
+async function fixture(env = {}) {
+  const f = await integration(env), service = await f.start(), account = await f.account(service);
   const admin = new pg.Client({ connectionString: f.db.adminUrl });
   await admin.connect();
   const document = await account.client.uploadPdf(f.bytes, 'test.pdf');
@@ -99,6 +102,30 @@ it.skipIf(!databaseUrl)('records what signers fill in, and shows it only to thos
     expect(await holding()).toEqual(['evidence']);
     await deleteRecord(t.admin, t.accountId, 'request', made.id, 'Asked for', made.id, new Date().toISOString(), true);
     expect(await holding()).toEqual([]);
+  } finally { await t.close(); }
+}, 60_000);
+
+it.skipIf(!databaseUrl).each([false, true])('prints everything into the finished files, and erases it with the request (with a signing certificate: %s)', async certified => {
+  const root = identity('Example root', { kind: 'authority' }), seal = identity('Example seal', { issuer: root });
+  const t = await fixture(certified ? { PDF_SIGNING_CERTIFICATE: pem(seal), PDF_SIGNING_KEY: keyPem(seal) } : {});
+  try {
+    const made = await t.create();
+    for (const [who, filledIn] of [['ann', { answers: { note: 'Findme one\nFindme two', news: true }, initials: 'AS' }], ['bea', { answers: { note: 'Three cats', agreed: true } }], ['col', { answers: { from: '2027-02-28' }, initials: 'CS' }], ['dan', {}]] as const)
+      await signFromLink((await t.link(who)).url, undefined, filledIn);
+    const done = await until(async () => { const r = await t.client.getRequest(made.id); return r.status === 'completed' ? r : undefined; });
+    const [sealed, certificate] = await Promise.all((['sealed', 'certificate'] as const).map(file => t.client.download(made.id, file)));
+    const printed = await words(sealed!), listed = await words(certificate!);
+    for (const text of ['Findme one', 'Findme two', 'Three cats', '28 February 2027', 'AS', 'CS']) expect(printed).toContain(text);
+    for (const text of ['Initials typed: “AS” Filled in for “ann note”, line 1: “Findme one”', 'Filled in for “ann news”: ticked', 'Filled in for “bea note”: “Three cats”', 'Filled in for “col from”: “2027-02-28”, printed as “28 February 2027”']) expect(listed).toContain(text);
+    expect(done.signers[0]!.answers).toEqual({ note: 'Findme one\nFindme two', news: true });
+    // What was read and signed never changes, and still has empty boxes.
+    expect(await words(await t.client.download(made.id, 'presented'))).not.toContain('Findme');
+    for (const pdf of certified ? [sealed!, certificate!] : []) expect(await opensslAccepts(pdf, root)).toBe(true);
+    for (const where of [t.f.mail, t.f.deliveries, t.f.logs]) expect(JSON.stringify(where)).not.toContain('Findme');
+    const left = async () => (await t.admin.query("SELECT 1 FROM esign.evidence each WHERE each::text LIKE '%Findme%' UNION ALL SELECT 1 FROM esign.blobs WHERE id LIKE $1", [made.id + '.%'])).rowCount;
+    expect(await left()).toBeGreaterThan(1);
+    await deleteRecord(t.admin, t.accountId, 'request', made.id, 'Asked for', made.id, new Date().toISOString(), true);
+    expect(await left()).toBe(0);
   } finally { await t.close(); }
 }, 60_000);
 

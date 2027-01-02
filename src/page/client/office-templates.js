@@ -157,7 +157,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
         const symbol = control(grid, 'Printed in front of the amount, for example £'); symbol.maxLength = 5; symbol.value = each.symbol ?? '';
         const size = control(grid, 'Text size (6 to 24)', 'input', 'number'); size.min = '6'; size.max = '24'; size.step = 'any'; size.value = String(each.size);
         const must = element('label', undefined, box), required = element('input', undefined, must);
-        required.type = 'checkbox'; required.checked = each.required; must.append('It has to be filled in');
+        required.type = 'checkbox'; required.checked = each.required; element('span', 'It has to be filled in', must);
         const fits = () => { symbol.parentElement.hidden = kind.value !== 'money'; };
         kind.addEventListener('change', fits); fits();
         blankInputs.push({ label, size, read: () => ({ label: label.value, kind: kind.value, symbol: symbol.value, size: size.valueAsNumber, required: required.checked }) });

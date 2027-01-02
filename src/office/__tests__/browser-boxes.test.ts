@@ -1,5 +1,6 @@
 import type { Frame, Page } from 'playwright-core';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { until } from '../../__tests__/integration-fixture.js';
@@ -129,7 +130,7 @@ check('a sender asks for answers, and a signer gives them on a phone', async () 
   await phone.getByText('can have at most 40 letters. This has 41.').waitFor();
   await pets.fill('W'.repeat(40)); await pets.press('Tab');
   // The service decides what fits, the message names the box, and nothing typed is lost.
-  await phone.getByText('The text for Which pets do you have? does not fit in its place on the document. Make it shorter').waitFor();
+  await phone.getByText('The text for “Which pets do you have?” does not fit in its place on the document. Make it shorter').waitFor();
   expect([await pets.inputValue(), await pets.getAttribute('aria-invalid'), await printed(phone)]).toEqual(['W'.repeat(40), 'true', ['AS']]);
   await b.shot(phone, 'boxes-3-phone-refused');
   await pets.fill('Two cats 王'); await pets.press('Tab');
@@ -156,6 +157,7 @@ check('a sender asks for answers, and a signer gives them on a phone', async () 
   expect(wrong).toBe(0);
   expect(await phone.locator('.printed path').count()).toBe(1);
   await noSidewaysScroll(phone);
+  const shown = await phone.locator('.printed text').evaluateAll(nodes => nodes.map(node => [node.textContent, ...['x', 'y'].map(name => Math.round(Number(node.getAttribute(name))))].join(' ')));
   if (process.env.OFFICE_SCREENSHOTS) await phone.locator('.page').screenshot({ path: process.env.OFFICE_SCREENSHOTS + '/boxes-4a-phone-page.png' });
   await phone.getByRole('button', { name: 'Show on the page: Your initials' }).click();
   await readAll(phone);
@@ -172,6 +174,11 @@ check('a sender asks for answers, and a signer gives them on a phone', async () 
   await phone.getByRole('heading', { name: 'Signature recorded' }).waitFor();
   const done = await b.client.getRequest(id);
   expect(done.signers[0]).toMatchObject({ status: 'signed', answers: { which_pets_do_you_have: 'Two cats', when_do_you_move_in: '2027-02-01', deposit_you_have_paid: '1250.5', i_have_read_the_house_rules: true } });
+  // The finished PDF has every text at the same place as the phone showed it.
+  await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
+  const finished = await getDocument({ data: await b.client.download(id, 'sealed') }).promise, first = await finished.getPage(1);
+  const onPage = (await first.getTextContent()).items.flatMap(item => 'str' in item ? [[item.str, Math.round(item.transform[4]), Math.round(842 - item.transform[5])].join(' ')] : []);
+  for (const text of shown) expect(onPage).toContain(text.replace(' [U+738B]', ''));
   // Nothing stays in the tab once it is signed.
   expect(await phone.evaluate('JSON.stringify({ ...sessionStorage })')).not.toContain('Two cats');
 }, [/status of 400/]);
@@ -190,6 +197,7 @@ check('a later signer sees what was filled in before, and nothing of people who 
   const first = await signer(await until(() => b.f.mailbox('boxes-first@example.com')), 1000);
   const pets = first.getByRole('textbox', { name: 'Pets' });
   await pets.fill('Signed by the bank.\nTwo cats'); await pets.press('Tab');
+  await first.getByText('All 7 boxes').click();
   await first.getByText(/“Keys handed over” of Ben Second$/).waitFor();
   await readAll(first);
   await field(first, 'Your name').fill('Ann First');
@@ -206,9 +214,13 @@ check('a later signer sees what was filled in before, and nothing of people who 
   const second = await signer(await until(() => b.f.mailbox('boxes-second@example.com')), 1000);
   expect(await printed(second)).toEqual(['Signed by the bank.', 'Two cats']);
   // In quotation marks with the name, so it never looks like a sentence of the service.
-  await second.getByText('“Pets” of Ann First: “Signed by the bank. Two cats”').waitFor();
-  await second.getByText('“House rules read” of Ann First: not ticked').waitFor();
+  await second.getByText('Ann First filled in “Pets” on page 1: “Signed by the bank. Two cats”').waitFor();
+  await second.getByText('Ann First filled in “House rules read” on page 1: not ticked').waitFor();
+  // The single boxes are there for everybody who opens them.
+  expect(await second.getByText(/“Your job” of Cat Second$/).isVisible()).toBe(false);
+  await second.getByText('All 7 boxes').click();
   await second.getByText(/“Your job” of Cat Second$/).waitFor();
+  await second.getByText('All 7 boxes').click();
   await second.getByText('Boxes of others that are still empty').waitFor();
   // What nobody has to fill in can stay empty.
   await readAll(second);
@@ -219,8 +231,8 @@ check('a later signer sees what was filled in before, and nothing of people who 
   await second.getByRole('heading', { name: 'Signature recorded' }).waitFor();
   expect((await b.client.getRequest(request.id)).signers.map(each => each.answers)).toEqual([{ pets: 'Signed by the bank.\nTwo cats', rules: false }, { keys: '' }, undefined]);
   const third = await signer(await until(() => b.f.mailbox('boxes-third@example.com')), 1000);
-  await third.getByText('“Pets” of Ann First').waitFor();
-  expect(await third.locator('main').textContent()).not.toMatch(/Keys handed over” of Ben Second: /);
+  await third.getByText('Ann First filled in “Pets”').waitFor();
+  expect(await third.locator('main').textContent()).not.toMatch(/Ben Second filled in|Keys handed over” of Ben Second: /);
 }, [/ERR_FAILED|aborted/i]);
 
 check('the private placing page asks the same way, and keeps unsaved questions in the tab', async () => {

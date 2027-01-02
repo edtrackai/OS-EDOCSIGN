@@ -36,7 +36,7 @@ it('counts the letters as they are printed, so the room that was settled is alwa
   // This one letter becomes three.
   expect('\uFB2C'.normalize('NFC')).toHaveLength(3);
   expect(layoutAnswers(asked, [], { answers: { name: '\uFB2C'.repeat(10) } }, true).issues).toEqual([]);
-  expect(layoutAnswers(asked, [], { answers: { name: '\uFB2C'.repeat(11) } }, true).issues[0]!.message).toBe('name can have at most 30 letters');
+  expect(layoutAnswers(asked, [], { answers: { name: '\uFB2C'.repeat(11) } }, true).issues[0]!.message).toBe('“name” can have at most 30 letters');
 });
 
 it('never prints more than 8 letters for each one that is counted, whatever it is', () => {
@@ -61,7 +61,7 @@ it('prints every answer that is as long as it may be, also with the letters that
     if (issues.length) expect(issues[0]!.message, letters).toMatch(/does not fit in its place/);
     else expect(printed).toBeLessThanOrEqual(LIMITS.printedChars);
     expect(2 * formatValue(text).length, letters).toBeLessThanOrEqual(LIMITS.printedChars);
-    expect(layoutAnswers(asked, [], { answers: { a: text + letters } }, true).issues[0]!.message).toBe('a can have at most 6250 letters');
+    expect(layoutAnswers(asked, [], { answers: { a: text + letters } }, true).issues[0]!.message).toBe('“a” can have at most 6250 letters');
   }
 });
 
@@ -80,7 +80,7 @@ it('proposes initials only when they can be printed', () => {
     .toEqual(['AS', 'JVDB', 'MJO', 'ЯК', null, 'ABCDE', null]);
 });
 
-it('checks the places before anything is sent, and finishes nothing that it cannot print yet', async () => {
+it('checks the places before anything is sent', () => {
   const pdf = createPdfEngine(), pages = [{ widthPt: 600, heightPt: 800 }];
   const place = (...inputs: InputFieldInput[]) => () => pdf.assertPlacement(pages, { mode: 'fields', fields: [], inputs }, []);
   expect(place(input('a', 'text'), input('b', 'checkbox', { boxes: [{ page: 1, x: 592, y: 0, width: 8, height: 8 }] }))).not.toThrow();
@@ -88,7 +88,6 @@ it('checks the places before anything is sent, and finishes nothing that it cann
   wrong('does not fit on its page', input('a', 'checkbox', { boxes: [{ page: 2, x: 0, y: 0, width: 8, height: 8 }] }));
   wrong('too small for a date', input('a', 'date', { boxes: [{ ...box, width: 40 }] }));
   wrong('currency sign', input('a', 'money', { symbol: '1' }));
-  await expect(pdf.seal({ placement: { mode: 'fields', fields: [], inputs: [{ ...input('a', 'text'), signerId: 'x' }] } } as never)).rejects.toMatchObject({ code: 'internal_error' });
 });
 
 it('lays out the most that one signer can send without keeping others waiting', () => {

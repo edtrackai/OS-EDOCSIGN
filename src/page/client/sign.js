@@ -92,11 +92,18 @@ export async function signing(call) {
   const additions=element('ul',undefined,preview);
   if(view.addsSignaturePage)element('li','A signature page will be added at the end.',additions);
   const signatureEntries=[],dateEntries=[];
+  let boxList=additions;
+  if(displayFields.length>3){
+    // Everybody can read the single boxes, and nobody has to scroll past them. What somebody filled in stays in sight.
+    const all=element('details',undefined,element('li',undefined,additions));element('summary','All '+displayFields.length+' boxes',all);
+    boxList=element('ul',undefined,all);
+    for(const field of otherFields)if((field.filledIn||field.type==='initials')&&field.text!==undefined)element('li',field.signerName+' filled in '+field.type+' on page '+field.page+': '+field.text,additions);
+  }
   for(const [i,field] of displayFields.entries()){
     const owner=field.other?' of '+field.signerName:' (yours)';
     const text=field.text===undefined?'':': '+field.text;
     const description='Box '+(i+1)+', page '+field.page+': '+field.type+owner+text;
-    const item=element('li',description,additions);
+    const item=element('li',description,boxList);
     if(!field.other&&field.type==='signature')signatureEntries.push({item,description});
     if(!field.other&&field.type==='date')dateEntries.push({item,index:i,description:'Box '+(i+1)+', page '+field.page+': date (yours)'});
   }
@@ -205,7 +212,7 @@ export async function signing(call) {
   button('Clear drawing',drawing,()=>{if(!busy){ctx.clearRect(0,0,canvas.width,canvas.height);drawn=false;pointer=null;drawingDirty=false;savedDrawing=null;drawingFeedback.textContent='';saveDraft();update();}});
   const consentLabel=element('label',undefined,form);
   const consent=element('input',undefined,consentLabel);consent.type='checkbox';consent.checked=false;
-  consentLabel.append(document.createTextNode(view.consent.text));
+  element('span',view.consent.text,consentLabel);
   const consentIssue=element('p','',form);consentIssue.id='consent-issue';consent.setAttribute('aria-describedby',consentIssue.id);
   const feedback=element('p','',form);feedback.className='transcript';feedback.setAttribute('role','alert');feedback.tabIndex=-1;
   const requirements=element('p','',form);requirements.id='sign-requirements';requirements.setAttribute('role','status');

@@ -185,12 +185,14 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   function overlay() {
     page.querySelectorAll('.box, .box-handle, .printed').forEach(node=>node.remove());
     if(!rendered)return;
+    const items=printed().filter(item=>item.page===current);
     for(const [index,box] of boxes().entries()) {
       if(box.page!==current)continue;
       const node=element('div',undefined,page);
       node.className='box'+(box.other?' other-box':'')+(box===selected?' selected':'')+(editable?' editable':'');
       node.dataset.box=String(index);node.setAttribute('aria-hidden','true');
-      element('span',String(index+1),node).className='box-label';
+      // The number would cover what somebody filled in.
+      if(!items.some(item=>item.x>=box.x&&item.x<=box.x+box.width&&item.y>=box.y&&item.y<=box.y+box.height))element('span',String(index+1),node).className='box-label';
       const rect=percentages(box,pages[current-1]);
       for(const [key,value] of Object.entries(rect))node.style[key]=value+'%';
       if(editable&&box===selected) {
@@ -202,7 +204,6 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
         resize.style.top=`clamp(0px, calc(${rect.top+rect.height}% - 12px), calc(100% - 24px))`;
       }
     }
-    const items=printed().filter(item=>item.page===current);
     if(items.length)printedLayer(page,pages[current-1],items);
   }
   function failure() {

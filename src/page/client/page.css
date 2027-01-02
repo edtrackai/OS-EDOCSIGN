@@ -10,6 +10,10 @@ label { display: block; margin-block: .5rem; }
 input, select, textarea, button { font: inherit; color: inherit; min-height: 44px; max-width: 100%; }
 input:not([type=checkbox]):not([type=radio]), select, textarea { display: block; width: 100%; padding: .45rem; background: var(--surface); border: 1px solid var(--edge); border-radius: .25rem; }
 input[type=checkbox], input[type=radio] { width: 24px; vertical-align: middle; margin-right: .5rem; }
+/* The tick on the left, and every line of its text beside it. */
+label { display: flow-root; }
+input[type=checkbox] { float: left; height: 24px; min-height: 0; margin: .6rem .6rem .6rem 0; }
+input[type=checkbox] + span { display: block; overflow: hidden; padding-block: .6rem; }
 button { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); padding: .45rem .8rem; border-radius: .3rem; cursor: pointer; }
 button.primary { background: var(--accent); color: var(--surface); }
 button:disabled { opacity: .65; cursor: default; }
@@ -60,9 +64,9 @@ fieldset { max-width: 100%; }
 .documents p { margin: 0; color: var(--muted); }
 #problem { margin: 0 0 .5rem; padding-left: .6rem; border-left: 4px solid #c5372c; font-weight: 600; }
 [aria-invalid=true] { border-color: #c5372c !important; }
-/* What somebody filled in, in the same colour as a signature. */
-.printed { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; font-family: "DejaVu Sans", Verdana, sans-serif; fill: #102c4b; stroke: none; }
-.printed path { stroke: #102c4b; stroke-width: 1.2; }
+/* What somebody filled in, as it will be printed. */
+.printed { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; pointer-events: none; font-family: "DejaVu Sans", Verdana, sans-serif; fill: #000; stroke: none; }
+.printed path { stroke: #000; stroke-width: 1.2; }
 .ask { margin-block: 1rem; padding-top: .75rem; border-top: 1px solid var(--edge); }
 .hint { margin-block: .25rem; font-size: .9rem; overflow-wrap: anywhere; }
 .issue { margin-block: .25rem; font-weight: 600; }

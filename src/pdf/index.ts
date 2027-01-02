@@ -3,9 +3,9 @@ import { boxFits, boxIssue } from './placement-check.mjs';
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
-import { assertBlanks, assertValueFormats, formatValue, layoutAnswers, layoutValues, proposeInitials } from './blanks.js';
+import { assertBlanks, assertValueFormats, filledIn, formatValue, layoutAnswers, layoutValues, proposeInitials, type FilledIn } from './blanks.js';
 import { createHash } from 'node:crypto';
-import { asksSigners, EsignError, FIELD_BOX_PT, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+import { EsignError, FIELD_BOX_PT, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
 const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
@@ -34,7 +34,7 @@ export function formatName(name: string): string {
 
 /** All that the worker learns about the digital signature. It reads files from strangers, so it never gets a key. */
 interface SigningPlace { reservedBytes: number; signedAt: string; certificate: SigningCertificate }
-type WorkerInput = SealInput & { signing?: SigningPlace; sealedSha256?: string } | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
+type WorkerInput = SealInput & { filledIn?: FilledIn; signing?: SigningPlace; sealedSha256?: string } | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
 function run<T>(operation: 'inspect' | 'seal' | 'certificate' | 'signature_image' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
   const image = operation === 'signature_image';
   const queue = image ? imageQueue : pdfQueue;
@@ -165,9 +165,8 @@ export function createPdfEngine(): PdfEngine {
       }) });
     },
     fill: (presented, presentedSha256, lines) => run<FilledPdf>('fill', presented, { presentedSha256, lines }),
-    async seal(input, signing) {
-      // Until the finished PDF can show what signers filled in, no file is better than one without it.
-      if (asksSigners(input.placement)) throw new EsignError('internal_error');
+    async seal(request, signing) {
+      const answers = filledIn(request), input = answers ? { ...request, filledIn: answers } : request;
       if (!signing) return run<SealedFiles>('seal', input.presented, input);
       const { signer, signedAt, signal } = signing;
       const withPlace = { ...input, signing: { reservedBytes: signer.reservedBytes, signedAt, certificate: signer.certificate } };
