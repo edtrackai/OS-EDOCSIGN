@@ -6,7 +6,7 @@ import { formIssues } from './form-issues.js';
 const quoted = text => '“' + text + '”';
 // Boxes may touch, so the right edge already belongs to the next one.
 const inside = (line, box) => line.page === box.page && line.x >= box.x && line.x < box.x + box.width && line.y >= box.y && line.y <= box.y + box.height;
-const pagesOf = boxes => { const pages = [...new Set(boxes.map(box => box.page))]; return (pages.length === 1 ? 'page ' : 'pages ') + pages.join(', '); };
+export const pagesOf = boxes => { const pages = [...new Set(boxes.map(box => box.page))]; return (pages.length === 1 ? 'page ' : 'pages ') + pages.join(', '); };
 const crosses = boxes => boxes.map(box => ({ ...box, cross: true }));
 
 /**

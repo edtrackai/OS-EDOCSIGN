@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { PDFDocument, PDFName, PDFNumber, degrees } from 'pdf-lib';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { layoutAnswers } from './blanks.js';
+import { layoutAnswers, layoutValues } from './blanks.js';
 import { engine, fixture, instant } from './fixtures.js';
-import { LIMITS, PlacementInputSchema, type EvidenceEvent, type InputField, type Placement, type SealInput, type Signer } from '../contract/index.js';
+import { LIMITS, PlacementInputSchema, type Blank, type EvidenceEvent, type InputField, type Placement, type SealInput, type Signer } from '../contract/index.js';
 import { identity } from '../pdf-signature/__tests__/certificates.js';
 import { opensslAccepts, signerFor } from '../pdf-signature/__tests__/judge.js';
 
@@ -23,7 +23,7 @@ async function read(bytes: Uint8Array) {
     const page = await doc.getPage(n), view = page.getViewport({ scale: 1 });
     const items = (await page.getTextContent()).items.flatMap(item => 'str' in item && item.str.trim() ? [item] : []);
     const list = await page.getOperatorList();
-    pages.push({ texts: items.map(({ str, transform }) => { const [x, y] = view.convertToViewportPoint(transform[4], transform[5]) as [number, number]; return { text: str, x, y }; }), strokes: list.fnArray.filter(each => each === OPS.constructPath).length });
+    pages.push({ texts: items.map(({ str, transform }) => { const [x, y] = view.convertToViewportPoint(transform[4], transform[5]) as [number, number]; return { text: str, x, y }; }), strokes: list.fnArray.flatMap((each, at) => { if (each !== OPS.constructPath) return []; const [x1, y1, x2, y2] = list.argsArray[at][2]; return [[view.convertToViewportPoint(x1, y1), view.convertToViewportPoint(x2, y2)] as [number, number][]]; }) });
   }
   return pages;
 }
@@ -46,7 +46,8 @@ it('prints every answer exactly where the signer saw it, also on turned and scal
     expect([found.x, found.y].map(Math.round), text).toEqual([x, y].map(Math.round));
   }
   // A cross has two strokes. What was not ticked stays empty.
-  expect(pages.map(({ strokes }) => strokes)).toEqual([0, 0, 0, 2]);
+  expect(pages.map(({ strokes }) => strokes.length)).toEqual([0, 0, 0, 2]);
+  for (const [x, y] of pages[3]!.strokes.flat()) { expect(x).toBeGreaterThan(40); expect(x).toBeLessThan(52); expect(y).toBeGreaterThan(250); expect(y).toBeLessThan(262); }
 }, 30_000);
 
 it('lists on the certificate who filled in what, and no text can pass for a sentence of the service', async () => {
@@ -88,6 +89,25 @@ it.each([false, true])('finishes the most lines and the longest questions that t
   const start = performance.now(), { certificate } = await engine.seal(input, certified ? { signer: signerFor([identity('Example seal')]), signedAt: instant } : undefined);
   const seconds = (performance.now() - start) / 1000;
   console.log('Finished the most lines', JSON.stringify({ certified, seconds: Math.round(seconds * 10) / 10, pages: (await PDFDocument.load(certificate)).getPageCount() }));
+  expect(seconds).toBeLessThan(30);
+}, 60_000);
+
+it.each([false, true])('finishes the longest texts of a template together with the longest answers (with a signing certificate: %s)', async certified => {
+  const pdf = await PDFDocument.create(), half = LIMITS.blanks / 2, text = (length: number) => Array(80).fill('a').join('\n') + '王'.repeat(length - 159);
+  for (let n = 0; n < LIMITS.blanks; n++) pdf.addPage([820, 842]);
+  const box = { x: 10, y: 20, width: 800, height: 800 };
+  // Half of the boxes for each, and both are as long as they may be: 10,000 letters for the texts of a template.
+  const blanks: Blank[] = Array.from({ length: half }, (_, n) => ({ key: 'k'.repeat(38) + (10 + n), kind: 'lines', label: '王'.repeat(200), required: true, size: 6, boxes: [{ page: 1 + n, ...box }] }));
+  const values = Object.fromEntries(blanks.map(({ key }) => [key, text(400)]));
+  expect(Object.values(values).join('')).toHaveLength(LIMITS.valueChars);
+  const inputs = Array.from({ length: half }, (_, n) => asked('one', 'k' + n, 'lines', {}, { label: '王'.repeat(200), size: 6, maxLength: 500, boxes: [{ page: 1 + half + n, ...box }] }));
+  const input = await request({ mode: 'fields', fields: [], inputs }, [signed('one', Object.fromEntries(inputs.map(({ key }) => [key, text(500)])))], pdf);
+  const filled = await engine.fill(input.presented, input.presentedSha256, layoutValues(blanks, values).lines);
+  Object.assign(input, { presented: filled.presented, presentedSha256: filled.presentedSha256, originalSha256: filled.presentedSha256 });
+  input.evidence.find(event => event.type === 'created')!.template = { id: 'tpl_x', version: 1, values };
+  const start = performance.now(), { certificate } = await engine.seal(input, certified ? { signer: signerFor([identity('Example seal')]), signedAt: instant } : undefined);
+  const seconds = (performance.now() - start) / 1000;
+  console.log('Finished texts and answers together', JSON.stringify({ certified, seconds: Math.round(seconds * 10) / 10, pages: (await PDFDocument.load(certificate)).getPageCount() }));
   expect(seconds).toBeLessThan(30);
 }, 60_000);
 

@@ -193,11 +193,15 @@ const people = [{ key: 'a', name: 'Ann First', email: 'boxes-first@example.com',
 
 check('a later signer sees what was filled in before, and nothing of people who sign at the same time', async () => {
   const document = await b.client.uploadPdf(await lease(), 'lease.pdf');
-  const request = await b.client.createRequest({ documentId: document.id, title: 'In order', senderName: 'S', signers: people, placement: asked as never, senderConfirmation });
+  if (asked.mode !== 'fields') throw Error('Boxes are needed here');
+  // The same answer and the same initials on more pages.
+  const inputs = asked.inputs!.map((input, index) => index ? input : { ...input, boxes: [1, 3].map(page => ({ ...input.boxes[0]!, page })) });
+  const initials = [1, 2, 3].map(page => ({ signer: 'a', type: 'initials' as const, page, x: 500, y: 790, width: 60, height: 20 }));
+  const request = await b.client.createRequest({ documentId: document.id, title: 'In order', senderName: 'S', signers: people, placement: { ...asked, fields: [...asked.fields, ...initials], inputs } as never, senderConfirmation });
   const first = await signer(await until(() => b.f.mailbox('boxes-first@example.com')), 1000);
   const pets = first.getByRole('textbox', { name: 'Pets' });
   await pets.fill('Signed by the bank.\nTwo cats'); await pets.press('Tab');
-  await first.getByText('All 7 boxes').click();
+  await first.getByText('All 11 boxes').click();
   await first.getByText(/“Keys handed over” of Ben Second$/).waitFor();
   await readAll(first);
   await field(first, 'Your name').fill('Ann First');
@@ -212,15 +216,17 @@ check('a later signer sees what was filled in before, and nothing of people who 
   await first.getByRole('heading', { name: 'Signature recorded' }).waitFor();
 
   const second = await signer(await until(() => b.f.mailbox('boxes-second@example.com')), 1000);
-  expect(await printed(second)).toEqual(['Signed by the bank.', 'Two cats']);
+  expect((await printed(second)).sort()).toEqual(['AF', 'Signed by the bank.', 'Two cats']);
   // In quotation marks with the name, so it never looks like a sentence of the service.
-  await second.getByText('Ann First filled in “Pets” on page 1: “Signed by the bank. Two cats”').waitFor();
+  await second.getByText('Ann First filled in “Pets” on pages 1, 3: “Signed by the bank. Two cats”').waitFor();
   await second.getByText('Ann First filled in “House rules read” on page 1: not ticked').waitFor();
+  expect(await second.getByText('Ann First filled in').allTextContents()).toHaveLength(3);
+  await second.getByText(/^Ann First filled in initials on pages 1, 2, 3: /).waitFor();
   // The single boxes are there for everybody who opens them.
   expect(await second.getByText(/“Your job” of Cat Second$/).isVisible()).toBe(false);
-  await second.getByText('All 7 boxes').click();
+  await second.getByText('All 11 boxes').click();
   await second.getByText(/“Your job” of Cat Second$/).waitFor();
-  await second.getByText('All 7 boxes').click();
+  await second.getByText('All 11 boxes').click();
   await second.getByText('Boxes of others that are still empty').waitFor();
   // What nobody has to fill in can stay empty.
   await readAll(second);
@@ -323,7 +329,7 @@ check('boxes that touch each other stay apart on the signer’s page', async () 
   await b.client.createRequest({ documentId: document.id, title: 'Touching', senderName: 'S', signers: [{ ...people[0]!, email: 'boxes-touch@example.com' }], senderConfirmation, placement: { mode: 'fields',
     fields: [sign('a', 600), { signer: 'a', type: 'initials', page: 1, x: 380, y: 340, width: 60, height: 20 }],
     inputs: [{ signer: 'a', key: 'pets', label: 'Pets', kind: 'text', required: true, size: 11, boxes: [{ page: 1, x: 180, y: 340, width: 200, height: 20 }] }] } } as never);
-  const page = await signer(await until(() => b.f.mailbox('boxes-touch@example.com')), 1000);
+  const page = await signer(await until(() => b.f.mailbox('boxes-touch@example.com')));
   const pets = page.getByRole('textbox', { name: 'Pets' });
   await pets.fill('Two cats');
   await field(page, 'Your initials').fill('AF'); await field(page, 'Your initials').press('Tab');
@@ -332,6 +338,14 @@ check('boxes that touch each other stay apart on the signer’s page', async () 
   // Only the text that is being changed goes away.
   await pets.pressSequentially('!');
   expect(await printed(page)).toEqual(['AF']);
+  // A tick stands beside the first line of a long text, also on a phone.
+  await field(page, 'Your name').fill('Somebody Else');
+  const tick = page.getByRole('checkbox').first(), words = page.locator('label span').filter({ visible: true }).first();
+  await tick.waitFor();
+  const [left, right] = [(await tick.boundingBox())!, (await words.boundingBox())!];
+  expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+  expect(Math.abs(right.y - left.y)).toBeLessThan(20);
+  await b.shot(page, 'boxes-8-phone-other-name');
 });
 
 check('boxes that were not saved are still there after the session ran out', async () => {

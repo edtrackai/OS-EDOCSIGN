@@ -5,7 +5,7 @@ import { signingRequirements, mutationOutcome } from './reading.js';
 import { readingKey, scopedKey, readTab, writeTab } from './session.js';
 import { outcomePresentation } from './outcome-view.js';
 import { formIssues,signingIssueLabel } from './form-issues.js';
-import { inputForm } from './sign-inputs.js';
+import { inputForm, pagesOf } from './sign-inputs.js';
 
 export async function signing(call) {
   const terminalKey=scopedKey('signing-result'),uncertainKey=scopedKey('uncertain-actions'),pendingKey=scopedKey('pending-signing-action'),draftKey=scopedKey('signature-draft');
@@ -97,7 +97,9 @@ export async function signing(call) {
     // Everybody can read the single boxes, and nobody has to scroll past them. What somebody filled in stays in sight.
     const all=element('details',undefined,element('li',undefined,additions));element('summary','All '+displayFields.length+' boxes',all);
     boxList=element('ul',undefined,all);
-    for(const field of otherFields)if((field.filledIn||field.type==='initials')&&field.text!==undefined)element('li',field.signerName+' filled in '+field.type+' on page '+field.page+': '+field.text,additions);
+    // One line for each answer, however many places it stands in.
+    const given=otherFields.filter(field=>(field.filledIn||field.type==='initials')&&field.text!==undefined),same=(one,two)=>['signerName','type','text'].every(name=>one[name]===two[name]);
+    for(const [index,field] of given.entries())if(given.findIndex(each=>same(each,field))===index)element('li',field.signerName+' filled in '+field.type+' on '+pagesOf(given.filter(each=>same(each,field)))+': '+field.text,additions);
   }
   for(const [i,field] of displayFields.entries()){
     const owner=field.other?' of '+field.signerName:' (yours)';
