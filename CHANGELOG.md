@@ -8,9 +8,10 @@ Somebody who had never seen the project built it into a small program with nothi
 - Placing a box takes one press on the page. The controls are beside the document, or in a bar below it on a phone, and a new box appears where you can see it.
 - The list of documents shows who signs, so documents with the same title can be told apart.
 - After the last signature the page finds out by itself when the signed files are ready. The page for the files explains them in plain words.
-- `docs/connect.md` begins with a short way from nothing to the first signed document in your own software. Its commands are tried word for word before every release.
-- `insufficient_scope` names the permission that the key does not have, and the connection files for Node, PHP and Python pass on the sentence of the service with every error.
-- When the address of your software is missing in `OFFICE_FRAME_ORIGINS`, a sentence says so in place of an empty frame.
+- `docs/connect.md` begins with a short way from nothing to the first signed document in your own software, with a smallest program for Node, PHP and Python. Its commands are tried word for word before every release.
+- `insufficient_scope` names the permission that the key does not have, and the connection files for Node, PHP and Python put the sentence of the service into their error. They also say clearly when a new customer has no name. Copy them again to get this.
+- When the address of your software is missing in `OFFICE_FRAME_ORIGINS`, a sentence says which address to add, in place of an empty frame. Copy `osedocsign-frame.js` again to get this. Links to the office screens end with `&tells=1` now: pass them on unchanged.
+- A webhook address that is not public https is refused with a sentence that says why. Python on Windows no longer waits two seconds for each call to `localhost`, and the example programs in PHP and Python take their port from `PORT`.
 - The mail catcher of the local trial keeps working, with its emails, when the service is stopped, restarted or gets a changed setting.
 - The local trial looks at its ports before it builds anything, and `TRIAL_PORT` and `TRIAL_MAIL_PORT` choose others. After a start that failed half-way, run the same command again. It keeps the keys and every document.
 - `sudo osedocsign check-mail you@example.com` sends a test email and says in plain words what is wrong.
