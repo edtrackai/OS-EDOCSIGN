@@ -103,6 +103,39 @@ for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width
   expect(await page.locator('.next-bar').count()).toBe(0);
 });
 
+/** Everything is done except the last press. */
+async function almost(name: string) {
+  const opened = await open(name, { width: 390, height: 700 }), { page } = opened;
+  await readAll(page);
+  await page.getByRole('textbox', { name: /^Deposit/ }).fill('10'); await page.keyboard.press('Tab');
+  await page.getByRole('checkbox', { name: 'I have read the house rules' }).check();
+  await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Ada Signer');
+  await page.getByRole('checkbox', { name: /^I confirm that I am/ }).check();
+  await until(async () => await step(page) === 'Ready to sign' || undefined);
+  const sends: string[] = [];
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/link/sign/' + opened.id)) sends.push(request.url()); });
+  return { ...opened, sends };
+}
+
+check('nobody can sign while the page of the document is not there', async () => {
+  const { page, sends } = await almost('held');
+  // Everything that the page asks the reader of the PDF is held back.
+  await page.evaluate(`(() => { const send = Worker.prototype.postMessage, waiting = []; Worker.prototype.postMessage = function (...words) { waiting.push([this, words]); };
+    window.goOn = () => { Worker.prototype.postMessage = send; for (const [worker, words] of waiting) send.apply(worker, words); }; })()`);
+  await page.getByRole('button', { name: 'Previous page', exact: true }).click();
+  await until(async () => await step(page) === 'Wait for the page to display' || undefined);
+  const sign = page.getByRole('button', { name: 'Sign document', exact: true });
+  expect([await sign.isDisabled(), await page.locator('#sign-requirements').textContent()]).toEqual([true, 'Wait for the page to display.']);
+  await sign.evaluate((button: { click(): void }) => button.click());
+  await moment(page);
+  expect(sends).toEqual([]);
+  await page.evaluate('goOn()');
+  await until(async () => await step(page) === 'Ready to sign' || undefined);
+  await sign.click();
+  await page.getByRole('heading', { name: 'Signature recorded' }).waitFor();
+  expect(sends).toHaveLength(1);
+});
+
 check('a box on the page opens its field, and its field shows the box', async () => {
   const { page } = await open('tap', { width: 390, height: 800 }, { pages: 1, tap: true });
   const press = async (x: number, y: number) => {
