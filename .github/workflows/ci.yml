@@ -219,7 +219,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [firefox, webkit]
-        file: [browser, browser-faults, browser-corrections, browser-templates]
+        file: [browser, browser-faults, browser-corrections, browser-templates, browser-blanks]
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       OFFICE_BROWSER: ${{ matrix.browser }}

@@ -42,11 +42,12 @@ it('maps link errors to fixed text', () => {
 });
 
 it('matches contract box dimensions and detects overlapping placement fields', async () => {
-  const { boxLimit, dragBox, overlappingBoxes } = await import('../client/logic.js');
+  const { boxLimit, boxMinimum, dragBox, overlappingBoxes } = await import('../client/logic.js');
   const { LIMITS } = await import('../../contract/index.js');
   expect(boxLimit('signature')).toEqual(LIMITS.signatureBoxPt);
   expect(boxLimit('date')).toEqual(LIMITS.textBoxPt);
   expect(boxLimit('name')).toEqual(LIMITS.textBoxPt);
+  expect([boxLimit('blank'), boxMinimum('blank')]).toEqual([LIMITS.blankBoxPt, LIMITS.blankBoxMinPt]);
   const field: FieldInput = {signer:'one',type:'name',page:1,x:10,y:10,width:100,height:30};
   const page = {widthPt:600,heightPt:800};
   expect(fitBox({...field,width:1000,height:1000},page)).toMatchObject({width:300,height:40});

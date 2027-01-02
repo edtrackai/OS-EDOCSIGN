@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { RequestStatusSchema } from '../../contract/index.js';
-import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from '../client/office-logic.js';
+import { blankBoxes, blankPeople, blanksFrom, carryBoxes, describeBlanks, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, signersFrom, splitBoxes, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from '../client/office-logic.js';
 
 test('every status has a name people understand', () => {
   expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
@@ -27,6 +27,19 @@ test('a role gets a key that software can use, once and for good', () => {
   expect(roleBoxes(placement, [{ key: 'b' }])).toEqual({ mode: 'fields', fields: [{ signer: 'b', ...at }] });
   expect(roleBoxes(placement, [{ key: 'c' }])).toEqual({ mode: 'signature_page' });
   expect(describeBoxes(placement, [{ key: 'a', label: 'Buyer' }, { key: 'b', label: 'Seller' }])).toEqual(['Box 1: Buyer – signature, page 1', 'Box 2: Seller – signature, page 1']);
+});
+test('blanks get keys for software, and go through the box editor and back unchanged', () => {
+  const row = (label: string, extra = {}) => ({ label, kind: 'text' as const, required: true, size: 11, ...extra });
+  expect(blanksFrom([row(' Monthly rent ', { kind: 'money', symbol: ' £ ' }), row('Address', { symbol: 'x' }), row('Constructor'), row('租金')], ['address'])).toEqual([
+    { key: 'monthly_rent', ...row('Monthly rent', { kind: 'money', symbol: '£' }), boxes: [] }, { key: 'address2', ...row('Address'), boxes: [] },
+    { key: 'constructor2', ...row('Constructor'), boxes: [] }, { key: 'blank1', ...row('租金'), boxes: [] }]);
+  const place = { page: 1, x: 10, y: 10, width: 100, height: 20 }, sign = { signer: 'rent', type: 'signature' as const, ...place, y: 200 };
+  // A role and a blank can have the same key.
+  const blanks = [{ key: 'rent', ...row('Rent', { kind: 'money', symbol: '£' }), boxes: [place, { ...place, page: 3 }] }, { key: 'note', ...row('Note', { required: false }), boxes: [{ ...place, y: 50 }] }];
+  expect(blankPeople(blanks).map(each => each.blank)).toEqual([11, 11]);
+  expect(splitBoxes([sign, ...blankBoxes(blanks)], blanks)).toEqual({ placement: { mode: 'fields', fields: [sign] }, blanks });
+  expect(splitBoxes(blankBoxes(blanks), blanks).placement).toEqual({ mode: 'signature_page' });
+  expect(describeBlanks(blanks)).toEqual(['Rent: an amount of money in £, has to be filled in – page 1, 3', 'Note: one line of text, can stay empty – page 1']);
 });
 test('people are matched to the roles by row, and a refusal is shown at the right person', () => {
   const roles = [{ key: 'person1', label: 'A', order: 1 }, { key: 'b', label: 'B', order: 2 }], row = (name: string) => ({ name, email: name + '@example.com' });

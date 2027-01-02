@@ -1,4 +1,4 @@
-import type { EvidenceEvent, Placement, PlacementInput, RequestFile, RequestStatus, Signer, Template, TemplateRole } from '../../contract/index.js';
+import type { Blank, EvidenceEvent, Placement, PlacementInput, RequestFile, RequestStatus, Signer, Template, TemplateRole } from '../../contract/index.js';
 export const statusNames: Record<RequestStatus, string>;
 type Progress = { status: RequestStatus; sentAt: string | null };
 export function statusOf(request: Progress): string;
@@ -9,6 +9,12 @@ export type Turns = 'together' | 'ordered' | 'kept';
 export function turnsOf(people: { order: number }[]): Turns;
 export function orderOf<T extends { order: number }>(people: T[]): T[];
 export function rolesFrom(rows: { label: string; key?: string; order?: number }[], turns: Turns, taken?: string[]): TemplateRole[];
+export const blankKinds: Record<Blank['kind'], string>;
+export function blanksFrom(rows: (Omit<Blank, 'key' | 'boxes' | 'symbol'> & { key?: string; symbol?: string; boxes?: Blank['boxes'] })[], taken?: string[]): Blank[];
+export function blankPeople(blanks: Blank[]): { id: string; key: string; name: string; order: number; blank: number }[];
+export function blankBoxes(blanks: Blank[]): (Blank['boxes'][number] & { type: 'blank'; signer: string })[];
+export function splitBoxes(fields: unknown[], blanks: Blank[]): { placement: PlacementInput; blanks: Blank[] };
+export function describeBlanks(blanks: Blank[]): string[];
 export function roleBoxes(placement: PlacementInput, roles: Pick<TemplateRole, 'key'>[]): PlacementInput;
 export function templatePeople(roles: TemplateRole[], rows: { name: string; email: string }[]): { people: { role: string; name: string; email: string }[]; extraPeople: { key: string; name: string; email: string; order: number }[] };
 export function templateProblem(error: unknown, template: Pick<Template, 'roles' | 'placement'>): unknown;

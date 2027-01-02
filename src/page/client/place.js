@@ -8,6 +8,7 @@ import { placementIssues } from './form-issues.js';
  * The private placing link opens this on its own. The office screens pass `key` (where the unsaved
  * boxes are kept), `active` (false once the person went elsewhere), `saved` (what to do next) and
  * `start` (boxes to begin with when none are saved yet). `intro` is the first line on the screen.
+ * In a template, a blank that gets filled in stands among the signers, marked with its text size as `blank`.
  */
 export async function placement(call,{key=location.pathname,active=()=>true,saved,start=[],intro='Choose where each person will sign. Check the presented copy before sending.'}={}){
   const view=await call('openPlacement'),{pages}=view;
@@ -33,19 +34,25 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   let selected=null,ready=false,busy=false,finished=false,lastUse=Date.now();
   const doc=viewer(content,pdf,pages,()=>fields,(_,missing,rendered)=>{ready=rendered;refresh();},true);
   const panel=element('section',undefined,content);
-  element('h2','Signature boxes',panel);
+  const filling=signers.some(p=>p.blank);
+  element('h2',filling?'Boxes':'Signature boxes',panel);
   element('p','Drag a box or its corner, or edit its point values below. Scroll outside boxes.',panel);
   element('p','Names that the PDF font cannot print will be shown as character codes. Check the presented copy before sending.',panel);
-  const signer=control(panel,'Signer','select');
-  function signerOptions(){signer.replaceChildren();for(const p of signers){const option=element('option',p.name,signer);option.value=p.key;}}
-  signerOptions();
+  const signer=control(panel,filling?'Who signs, or what is filled in':'Signer','select');
+  function signerOptions(){signer.replaceChildren();for(const p of signers){const option=element('option',p.name,signer);option.value=p.key;}chosen();}
   const type=control(panel,'Box type','select');
   for(const value of ['signature','name','date']){const option=element('option',value,type);option.value=value;}
+  const blankOf=key=>signers.find(p=>p.key===key)?.blank;
+  // A blank has only one kind of box.
+  function chosen(){type.parentElement.hidden=Boolean(blankOf(signer.value));}
+  signer.addEventListener('change',chosen);
+  signerOptions();
   const add=button('Add box to this page',panel,event=>{
     if(busy||conflict||!ready||fields.length>=200)return;
     confirmCoordinates();
     const page=doc.current;
-    const box=freeBox({signer:signer.value,type:type.value,page,x:12,y:12,width:120,height:36},pages[page-1],fields,doc.visible());
+    const size=blankOf(signer.value);
+    const box=freeBox({signer:signer.value,...(size?{type:'blank',width:200,height:Math.ceil(size*1.6)}:{type:type.value,width:120,height:36}),page,x:12,y:12},pages[page-1],fields,doc.visible());
     if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
     serviceIssues=[];fields.push(box);selected=box;refresh(true);
     if(event?.detail===0)coordinates.x.focus();
@@ -116,8 +123,8 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     if(!confirmCoordinates()){feedback.focus();return;}
     if(save.disabled)return;
     save.focus();
-    const missing=signers.filter(p=>!fields.some(box=>box.signer===p.key&&box.type==='signature'));
-    if(missing.length){feedback.textContent='Add a signature box for '+missing.map(p=>p.name).join(', ')+'.';feedback.focus();return;}
+    const missing=signers.filter(p=>!fields.some(box=>box.signer===p.key&&(p.blank||box.type==='signature')));
+    if(missing.length){feedback.textContent=(missing.some(p=>p.blank)?'Add a box for ':'Add a signature box for ')+missing.map(p=>p.name).join(', ')+'.';feedback.focus();return;}
     serviceIssues=[];busy=true;refresh();feedback.textContent='Saving…';
     try{
       const result=await call('savePlacement',{revision,placement:{mode:'fields',fields}});

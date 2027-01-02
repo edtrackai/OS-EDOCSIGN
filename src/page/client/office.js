@@ -226,7 +226,7 @@ async function details(requestId, message = '') {
 // --- a new document ---------------------------------------------------------------------
 
 const blank = () => ({ rows: [{ name: '', email: '' }], together: 'together', file: null, title: '', message: '', senderName: me.accountName, days: 14 });
-const started = draft => Boolean(draft && (draft.file || draft.title.trim() || draft.message.trim() || draft.rows.some(row => row.name.trim() || row.email.trim())));
+const started = draft => Boolean(draft && (draft.file || draft.title.trim() || draft.message.trim() || draft.rows.some(row => row.name.trim() || row.email.trim()) || Object.values(draft.values ?? {}).some(value => value.trim())));
 /** A form that was left without finishing it. It is kept until the page closes. */
 let unfinished = null;
 
@@ -234,7 +234,7 @@ let unfinished = null;
 const fromTemplate = (t, before = blank()) => {
   const roles = orderOf(t.roles);
   return { ...before, template: { ...t, roles }, rows: roles.map(() => ({ name: '', email: '' })), atEnd: t.placement.mode !== 'fields', file: null, documentId: undefined,
-    title: t.title, message: t.message ?? '', days: t.expiresInDays };
+    title: t.title, message: t.message ?? '', days: t.expiresInDays, blanks: t.blanks ?? [], values: {} };
 };
 /** Puts the choice of a template above the form, once there is one to choose. */
 async function offerTemplates(parent, form) {
@@ -308,8 +308,27 @@ function newDocument(draft) {
     if (!title.value.trim()) title.value = titleFrom(draft.file.name);
   });
 
+  // The texts for the blanks of a template. They are printed on the PDF before anybody sees it.
+  const { blanks = [] } = draft, texts = new Map();
+  let number = 2;
+  const filling = blanks.length ? element('section', undefined, form) : null;
+  if (filling) {
+    element('h2', number++ + '. What to fill in', filling);
+    for (const { key, label, kind, required, symbol } of blanks) {
+      const field = control(filling, label + (symbol ? ', in ' + symbol : '') + (required ? '' : ' (you can leave this empty)'), kind === 'lines' ? 'textarea' : 'input', kind === 'date' ? 'date' : 'text');
+      if (kind === 'lines') field.rows = 3;
+      if (kind === 'money') field.inputMode = 'decimal';
+      field.autocomplete = 'off'; field.value = draft.values[key] ?? '';
+      texts.set(key, field);
+    }
+    // Only the PDF of the template has places for them.
+    const other = () => { filling.hidden = Boolean(draft.file); };
+    file.addEventListener('change', other); other();
+  }
+  const usesBlanks = () => blanks.length > 0 && !draft.file;
+
   const group = element('section', undefined, form);
-  element('h2', '2. The people who sign', group);
+  element('h2', number++ + '. The people who sign', group);
   const rows = element('div', undefined, group);
   const inputs = [];
   function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, key: row.key, order: row.order })); }
@@ -351,7 +370,7 @@ function newDocument(draft) {
   if (template) element('p', turnsOf(template.roles) === 'together' ? 'They all get the document at the same time.' : 'They get the document one after another, as the template says. Anybody you add comes last.', group);
 
   const extra = element('section', undefined, form);
-  element('h2', '3. The email', extra);
+  element('h2', number + '. The email', extra);
   const sender = control(extra, 'Sender shown to the signers'); sender.maxLength = 200; sender.value = draft.senderName;
   const message = control(extra, 'Message (you can leave this empty)', 'textarea'); message.maxLength = 2000; message.rows = 4; message.value = draft.message;
   const days = control(extra, 'Days to sign (1 to 90)', 'input', 'number'); days.min = '1'; days.max = '90'; days.step = '1'; days.value = String(draft.days);
@@ -359,6 +378,7 @@ function newDocument(draft) {
   function store() {
     keep();
     Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns?.value(), days: days.valueAsNumber });
+    if (blanks.length) draft.values = Object.fromEntries([...texts].map(([key, field]) => [key, field.value]));
   }
   // Leaving stops an upload that is still running. What was typed is kept, and nothing is made from it.
   const stop = new AbortController();
@@ -369,6 +389,7 @@ function newDocument(draft) {
     if (!Array.isArray(error?.issues)) return /^document_/.test(error?.code) ? file : undefined;
     const fields = { title, message, senderName: sender, expiresInDays: days };
     for (const { path = '' } of error.issues) {
+      if (path.startsWith('values.') && texts.has(path.slice(7))) return texts.get(path.slice(7));
       const person = /^signers\.(\d+)\.(name|email)$/.exec(path), field = person ? inputs[Number(person[1])]?.[person[2]] : fields[path];
       if (field) return field;
     }
@@ -386,7 +407,7 @@ function newDocument(draft) {
     const first = missing();
     if (first) { problem.show(...first); return; }
     // What was checked is what gets sent, so nothing can be changed until the answer is here.
-    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...[note, choice].filter(Boolean)]) part.inert = on; };
+    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...[note, choice, filling].filter(Boolean)]) part.inert = on; };
     lock(true);
     let failed = null;
     const attempt = work => async () => { try { return await work(); } catch (error) { failed = template ? templateProblem(error, template) : error; throw failed; } };
@@ -397,7 +418,7 @@ function newDocument(draft) {
         if (stop.signal.aborted) throw { code: 'left' };
         draft.documentId = id;
       }
-      const common = { title: draft.title, senderName: draft.senderName, expiresInDays: draft.days };
+      const common = { title: draft.title, senderName: draft.senderName, expiresInDays: draft.days, ...(usesBlanks() ? { values: draft.values } : {}) };
       const body = template ? { template: { id: template.id, version: template.version }, ...common, message: draft.message, ...templatePeople(template.roles, draft.rows),
         signaturePage: template.placement.mode === 'fields' && (draft.atEnd || draft.rows.length > fixed) }
         : { documentId: draft.documentId, ...common, ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
@@ -407,7 +428,7 @@ function newDocument(draft) {
       if (draft.shape !== shape) { draft.shape = shape; draft.key = crypto.randomUUID(); }
       draft.making = (async () => {
         try {
-          const made = await call(template ? 'createOfficeDraftFromTemplate' : 'createOfficeDraft', { body, key: draft.key });
+          const made = await whenFree(() => call(template ? 'createOfficeDraftFromTemplate' : 'createOfficeDraft', { body, key: draft.key }), () => { doing.feedback.textContent = 'The service is busy with other documents. Yours is next…'; });
           if (unfinished === draft) unfinished = null;
           return made;
         } finally { draft.making = undefined; }
@@ -434,6 +455,12 @@ function newDocument(draft) {
     if (!template && !draft.file && !draft.documentId) return [file, 'Choose a PDF file first.'];
     if (draft.file?.size > 20 * 1024 * 1024) return [file, 'This file is larger than 20 MB. Choose a smaller PDF.'];
     if (!draft.title.trim()) return [title, 'Give the document a title.'];
+    if (usesBlanks()) for (const { key, label, kind, required } of blanks) {
+      const field = texts.get(key);
+      // A date that was only half typed in counts as empty for the browser.
+      if (field.validity.badInput) return [field, label + ': Choose a complete date.'];
+      if (required && !field.value.trim()) return [field, label + (kind === 'date' ? ': Choose a date.' : ' has to be filled in.')];
+    }
     for (const [index, row] of inputs.entries()) {
       if (!row.name.value.trim()) return [row.name, 'Person ' + (index + 1) + ' needs a name.'];
       if (!row.email.value.trim() || !row.email.checkValidity()) return [row.email, 'Person ' + (index + 1) + ' needs a complete email address.'];
@@ -500,7 +527,8 @@ async function check(requestId, message = '') {
   element('h2', ordered ? 'They sign one after another' : 'They sign in any order', about);
   const people = element('ol', undefined, about);
   for (const signer of signers) element('li', signer.name + ' – ' + signer.email, people);
-  for (const warning of request.warnings) element('p', 'The name of ' + request.signers.find(signer => signer.id === warning.signerId)?.name + ' has letters that cannot be printed. It will appear as ' + warning.printed + '.', about);
+  for (const warning of request.warnings) element('p', (warning.code === 'value_printed_as_codes' ? 'The text for ' + (request.blanks?.find(each => each.key === warning.blank)?.label ?? warning.blank)
+    : 'The name of ' + request.signers.find(signer => signer.id === warning.signerId)?.name) + ' has letters that cannot be printed. It will appear as ' + warning.printed + '.', about);
   element('h2', 'Where they sign', about);
   const lines = describeBoxes(boxed.placement, request.signers);
   if (lines.length) { const list = element('ul', undefined, about); for (const line of lines) element('li', line, list); }
@@ -508,9 +536,10 @@ async function check(requestId, message = '') {
   const change = element('div', undefined, about); change.className = 'actions';
   button('Change where they sign', change, () => boxes(requestId));
   if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement, signers: request.signers }, documentId: request.documentId, file: null,
-    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together,
+    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together, blanks: request.blanks, values: request.template?.values,
     rows: signers.map(({ name, email, key, order }) => ({ name, email, key, order })) }));
-  if (me.role === 'manager') button('Save as template', change, () => templates.edit('draft:' + requestId, { fromDraft: true, name: '', documentId: request.documentId, filename: boxed.filename, pages: boxed.pages,
+  // What was filled in belongs to this document only, and a template is kept for good.
+  if (me.role === 'manager' && !request.template?.values) button('Save as template', change, () => templates.edit('draft:' + requestId, { fromDraft: true, name: '', documentId: request.documentId, filename: boxed.filename, pages: boxed.pages,
     title: request.title, message: request.message ?? '', expiresInDays: days, roles: signers.map(({ name, key, order }) => ({ label: '', was: name, key, order })),
     placement: boxed.placement.mode === 'fields' ? { mode: 'fields', fields: carryBoxes(boxed.placement, signers, signers) } : boxed.placement }));
 

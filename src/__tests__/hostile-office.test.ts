@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { databaseUrl } from '../store/__tests__/database.js';
 import { OFFICE_ROUTES, SENDER_CONFIRMATION, type OfficeRequest, type OfficeRouteName, type Template } from '../contract/index.js';
-import { generator, hostileService, spoil } from './hostile-fixture.js';
+import { blanks as someBlanks, generator, hostileService, spoil, values } from './hostile-fixture.js';
 
 const seed=Number(process.env.HOSTILE_SEED??2);
 const count=Number(process.env.HOSTILE_COUNT??240);
@@ -28,9 +28,10 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       const document = await send('/office/documents?filename=a.pdf', new Uint8Array(s.f.bytes), 'application/pdf');
       const input = (title: string) => ({ documentId: document.id as string, title, senderName: 'Sender', message: 'Hello', expiresInDays: 5,
         signers: [{ key: 'one', name: 'Signer', email: randomUUID().slice(0, 8) + '@example.com', order: 1 }] });
-      const template = (name: string) => ({ name, documentId: document.id as string, title: name, roles: [{ key: 'one', label: 'Signer', order: 1 }],
+      const template = (name: string, blanks = false) => ({ ...(blanks ? { blanks: someBlanks } : {}), name, documentId: document.id as string, title: name, roles: [{ key: 'one', label: 'Signer', order: 1 }],
         placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 }] } });
-      return { token, input, template, make: (name: string) => send('/office/templates', JSON.stringify(template(name)), 'application/json') as Promise<Template>, draft: (title: string) => send('/office/requests', JSON.stringify(input(title)), 'application/json') as Promise<OfficeRequest> };
+      return { token, input, template, make: (name: string, blanks = false) => send('/office/templates', JSON.stringify(template(name, blanks)), 'application/json') as Promise<Template>,
+        fill: (id: string) => send('/office/requests/from-template', JSON.stringify({ template: { id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5, values }), 'application/json') as Promise<OfficeRequest>, draft: (title: string) => send('/office/requests', JSON.stringify(input(title)), 'application/json') as Promise<OfficeRequest> };
     }
     const own = await open(s.own, 'ann'), colleague = await open(s.own, 'bob'), stranger = await open(s.other, 'ann');
     const hidden = [await colleague.draft(s.marker), await stranger.draft(s.marker)];
@@ -38,16 +39,19 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     // Only a manager can change templates and read their files. This session is used for nothing else, because a manager may see the colleague's drafts.
     const boss = await open(s.own, 'boss', 'manager'), otherBoss = await open(s.other, 'boss', 'manager');
     const theirs = await otherBoss.make(s.marker);
-    let template = await boss.make('Own template');
+    let template = await boss.make('Own template'), formed = await boss.make('Own template', true), filled = await own.fill(formed.id);
     const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {
       switch (name) {
         case 'startOffice': return { code: 'a'.repeat(43) };
-        case 'createOfficeDraft': return { ...own.input('Own title'), ...(g.chance(0.3) ? { replaces: g.pick([mine.id, ...hidden.map(each => each.id)]) } : {}) };
+        // A correction of a filled-in draft, which fills its PDF in again.
+        case 'createOfficeDraft': if (g.chance(0.3)) return { ...own.input('Own title'), documentId: filled.documentId, replaces: filled.id, values: { ...values, note: 'Note ' + g.int(1000) } };
+          return { ...own.input('Own title'), ...(g.chance(0.3) ? { replaces: g.pick([mine.id, ...hidden.map(each => each.id)]) } : {}) };
         case 'saveOfficePlacement': return { revision: mine.placementRevision, placement: { mode: 'signature_page' } };
-        case 'createOfficeTemplate': return boss.template('Own template');
-        case 'saveOfficeTemplate': return { ...boss.template('Own template'), baseVersion: 1 };
-        case 'createOfficeDraftFromTemplate': return { template: { id: g.chance(0.8) ? template.id : theirs.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }],
+        case 'createOfficeTemplate': return boss.template('Own template', g.chance(0.5));
+        case 'saveOfficeTemplate': return { ...boss.template('Own template', g.chance(0.5)), baseVersion: 1 };
+        case 'createOfficeDraftFromTemplate': if (g.chance(0.5)) return { template: { id: formed.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5, values };
+          return { template: { id: g.chance(0.8) ? template.id : theirs.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }],
           ...(g.chance(0.3) ? { extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com' }], signaturePage: g.chance(0.7) } : {}), senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5 };
         case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation };
         case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
@@ -55,7 +59,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       }
     };
     for (let n = 0; n < count; n++) {
-      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); }
+      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); formed = await boss.make('Own template', true); filled = await own.fill(formed.id); }
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
       // Each route gets one call that is right before the others, so that none is only ever refused.
       const route = OFFICE_ROUTES[name], plain = n < names.length;

@@ -7,7 +7,7 @@ export function errorMessage(code: unknown): string;
 export function singleAction(): <T>(work: () => Promise<T>) => Promise<T | undefined>;
 export function dragBox(box: FieldInput, page: PageInfo, delta: {x: number; y: number}, mode: 'move' | 'resize'): FieldInput;
 
-export function boxLimit(type: FieldInput['type']): {width: number; height: number};
+export function boxLimit(type: FieldInput['type'] | 'blank'): {width: number; height: number};
 export function overlappingBoxes(fields: FieldInput[]): [number, number] | null;
 
 export function freeBox(box: FieldInput, page: PageInfo, fields: FieldInput[], visible: {x:number;y:number;width:number;height:number}): FieldInput|null;
@@ -15,7 +15,7 @@ export function freeBox(box: FieldInput, page: PageInfo, fields: FieldInput[], v
 export function verifyFile(bytes:ArrayBuffer,size:number,hash:string):Promise<ArrayBuffer>;
 export function sameName(a:string,b:string):boolean;
 
-export function boxMinimum(type: FieldInput['type']): {width:number;height:number};
+export function boxMinimum(type: FieldInput['type'] | 'blank'): {width:number;height:number};
 
 export const drawnSignatureLimits: Readonly<{minStrength:number;minDarkPixels:number;minAreaPt2:number;minSpanPt:number}>;
 export function drawingMeetsLimits(image: {data:Uint8ClampedArray;width:number;height:number}):boolean;

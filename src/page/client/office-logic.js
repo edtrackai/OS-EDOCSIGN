@@ -50,14 +50,38 @@ export function rolesFrom(rows, turns, taken = []) {
   const used = new Set([...taken, ...rows.map(row => row.key)]), orders = turnsFor(rows, turns);
   return rows.map((row, index) => {
     let { key } = row;
-    if (!key) {
-      const base = row.label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50) || 'role';
-      for (let n = 1; !key || used.has(key); n++) key = n === 1 && base !== 'role' ? base : base + n;
-      used.add(key);
-    }
+    if (!key) used.add(key = keyFrom(row.label, 'role', used));
     return { key, label: row.label.trim(), order: orders[index] };
   });
 }
+function keyFrom(label, kind, used) {
+  const base = label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50) || kind;
+  let key;
+  for (let n = 1; !key || used.has(key); n++) key = n === 1 && base !== kind ? base : base + n;
+  return key;
+}
+export const blankKinds = { text: 'One line of text', lines: 'Text with several lines', date: 'A date', money: 'An amount of money' };
+/** The blanks of a template. As with a role, the key comes from the name when a blank is new. */
+export function blanksFrom(rows, taken = []) {
+  // These two names mean something else to a program.
+  const used = new Set(['constructor', 'prototype', ...taken, ...rows.map(row => row.key)]);
+  return rows.map(({ key, label, kind, required, size, symbol = '', boxes = [] }) => {
+    if (!key) used.add(key = keyFrom(label, 'blank', used));
+    return { key, label: label.trim(), kind, required, size, ...(kind === 'money' && symbol.trim() ? { symbol: symbol.trim() } : {}), boxes };
+  });
+}
+/** The box editor knows people. A blank stands in for one there, with a key that no person can have. */
+const blankPerson = 'blank:';
+export const blankPeople = blanks => blanks.map(({ key, label, size }, index) => ({ id: blankPerson + key, key: blankPerson + key, name: label, order: 100 + index, blank: size }));
+export const blankBoxes = blanks => blanks.flatMap(({ key, boxes }) => boxes.map(box => ({ ...box, type: 'blank', signer: blankPerson + key })));
+/** Takes what the box editor has apart again. */
+export function splitBoxes(fields, blanks) {
+  const own = fields.filter(box => !box.signer?.startsWith(blankPerson));
+  return { placement: own.length ? { mode: 'fields', fields: own } : { mode: 'signature_page' },
+    blanks: blanks.map(blank => ({ ...blank, boxes: fields.filter(box => box.signer === blankPerson + blank.key).map(({ page, x, y, width, height }) => ({ page, x, y, width, height })) })) };
+}
+export const describeBlanks = blanks => blanks.map(({ label, kind, required, symbol, boxes }) => label + ': ' + blankKinds[kind].toLowerCase() + (symbol ? ' in ' + symbol : '') +
+  (required ? ', has to be filled in' : ', can stay empty') + ' – page ' + [...new Set(boxes.map(box => box.page))].join(', '));
 /** The boxes of the roles that are still there. */
 export function roleBoxes(placement, roles) {
   const fields = placement.mode === 'fields' ? placement.fields.filter(box => roles.some(role => role.key === box.signer)) : [];

@@ -8,7 +8,7 @@ import {
   EsignError,
   LINK_ROUTES,
   OfficeTemplateDraftSchema,
-  OfficeTemplateSchema,
+  OfficeDraftSchema, OfficeTemplateSchema,
   PATH_ID_KINDS,
   SENDER_CONFIRMATION,
   SaveTemplateSchema,
@@ -104,6 +104,28 @@ describe('templates', () => {
     // A confirmation is given for one document at a time, and people are never part of a template.
     expect(wrong(CreateTemplateSchema, template({ senderConfirmation: confirmation }))).toEqual(['']);
     expect(wrong(CreateTemplateSchema, template({ roles: [{ ...roles[0], email: 'ada@example.com' }], placement: undefined }))).toEqual(['roles.0']);
+  });
+  it('can have blanks that stand apart and have keys that are safe to use', () => {
+    const blank = (overrides: Record<string, unknown> = {}) => ({ key: 'rent', label: 'Rent', kind: 'money', symbol: '£', ...overrides });
+    const place = (overrides: Record<string, unknown> = {}) => ({ page: 1, x: 50, y: 300, width: 500, height: 20, ...overrides });
+    const clean = (overrides: Record<string, unknown> = {}) => blank({ boxes: [place()], ...overrides });
+    const issues = (...blanks: unknown[]) => wrong(CreateTemplateSchema, template({ blanks }));
+    expect(CreateTemplateSchema.parse(template())).not.toHaveProperty('blanks');
+    expect(CreateTemplateSchema.parse(template({ blanks: [clean()] })).blanks).toEqual([{ ...clean(), required: true, size: 11 }]);
+    expect(issues(clean(), clean({ key: 'two', boxes: [place({ page: 2 })] }))).toEqual([]);
+    expect(issues(clean(), clean({ key: 'two', boxes: [place({ x: 549 })] }))).toEqual(['blanks.1.boxes.0']);
+    expect(issues(clean({ boxes: [place(), place({ y: 319 })] }))).toEqual(['blanks.0.boxes.1']);
+    expect(issues(clean({ boxes: [{ page: 1, x: box.x, y: box.y, width: 20, height: 8 }] }))).toEqual(['blanks.0.boxes.0']);
+    expect(issues(clean(), clean({ boxes: [place({ page: 2 })] }))).toEqual(['blanks.1.key']);
+    for (const key of ['constructor', '__proto__', 'a b', '']) expect(issues(clean({ key }))).toEqual(['blanks.0.key']);
+    expect(issues(clean({ kind: 'text' }))).toEqual(['blanks.0.symbol']);
+    expect(issues(clean({ boxes: [] }))).toEqual(['blanks.0.boxes']);
+    expect(issues(clean({ boxes: [place({ width: 801 })] }))).toEqual(['blanks.0.boxes.0.width']);
+    expect(issues(clean({ size: 5 }))).toEqual(['blanks.0.size']);
+    expect(issues(...Array.from({ length: 11 }, (_, n) => clean({ key: 'k' + n, boxes: Array.from({ length: 10 }, (_, m) => place({ page: 1 + n * 10 + m })) })))).toEqual(['blanks']);
+    for (const [values, path] of [[{ a: 'x'.repeat(6000), b: 'x'.repeat(6000) }, 'values'], [{ rent: 5 }, 'values.rent'], [JSON.parse('{"__proto__":"x"}'), 'values.__proto__'], [['x'], 'values']] as const)
+      expect(wrong(OfficeDraftSchema, { documentId, title: 'Lease', senderName: 'Ltd', signers: [{ key: 'one', name: 'Ada', email: 'ada@example.com' }], replaces: `req_${'a'.repeat(26)}`, values })).toEqual([path]);
+    expect(wrong(OfficeDraftSchema, { documentId, title: 'Lease', senderName: 'Ltd', signers: [{ key: 'one', name: 'Ada', email: 'ada@example.com' }], values: { rent: '5' } })).toEqual(['values']);
   });
   it('can only get a reference from the connected software, and never another one', () => {
     expect(wrong(OfficeTemplateSchema, template())).toEqual([]);

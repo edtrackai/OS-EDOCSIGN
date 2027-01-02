@@ -118,7 +118,7 @@ export async function hostileService(product = false) {
     const filesToken=tokenOf(filesLink);
     secrets.push(filesToken);
     // The name carries the marker on the other side, so reading anything of it would be noticed.
-    const template = await side.client.createTemplate({ reference: 'template-' + randomBytes(4).toString('hex'), name: title, documentId: document.id, title, roles, placement: { mode: 'fields', fields: [{ ...box, type: 'signature' }] } });
+    const template = await side.client.createTemplate({ reference: 'template-' + randomBytes(4).toString('hex'), blanks: blanks as never, name: title, documentId: document.id, title, roles, placement: { mode: 'fields', fields: [{ ...box, type: 'signature' }] } });
     return { template, endpoint: await addWebhook(side), documentId: document.id, presented: document.presentedSha256, draft: draft.id, sent: sent.id, completed:completed.id, decline:decline.id, tokens:{...tokens,files:filesToken,decline:declineToken} };
   }
 
@@ -207,6 +207,9 @@ type Service = Awaited<ReturnType<typeof hostileService>>;
 type Prepared = Awaited<ReturnType<Service['prepare']>>;
 
 const roles = [{ key: 'one', label: 'Signer', order: 1 }];
+/** The PDF has its only words at the bottom. */
+export const blanks = [{ key: 'rent', label: 'Rent', kind: 'money', symbol: '£', boxes: [{ page: 1, x: 40, y: 200, width: 200, height: 20 }] }, { key: 'note', label: 'Note', kind: 'lines', required: false, boxes: [{ page: 1, x: 40, y: 240, width: 200, height: 60 }] }];
+export const values = { rent: '1250.50', note: 'Flat 4\nMain Street' };
 const box = { signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 };
 function validBody(name: string, side: Prepared): unknown {
   switch (name) {
@@ -214,9 +217,9 @@ function validBody(name: string, side: Prepared): unknown {
       signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] }, send: false,
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
     case 'createRequestFromTemplate': return { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com', order: 2 }],
-      signaturePage: true, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' }, send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
-    case 'createTemplate': return { name: 'Template', documentId: side.documentId, title: 'Title', message: 'Hello', expiresInDays: 5, roles, placement: { mode: 'fields', fields: [box] } };
-    case 'saveTemplate': return { baseVersion: 1, name: 'Changed', documentId: side.documentId, title: 'Title', roles, placement: { mode: 'signature_page' } };
+      signaturePage: true, values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' }, send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
+    case 'createTemplate': return { name: 'Template', documentId: side.documentId, title: 'Title', message: 'Hello', expiresInDays: 5, roles, placement: { mode: 'fields', fields: [box] }, blanks };
+    case 'saveTemplate': return { baseVersion: 1, name: 'Changed', documentId: side.documentId, title: 'Title', roles, placement: { mode: 'signature_page' }, blanks };
     case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
     case 'saveAccount': return { name: 'Customer Ltd' };
