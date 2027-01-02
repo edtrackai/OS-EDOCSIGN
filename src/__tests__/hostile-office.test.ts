@@ -63,7 +63,8 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
         case 'createOfficeDraftFromTemplate': if (g.chance(0.5)) return { template: { id: formed.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5, values, ...(g.chance(0.5) ? { fromStart: true } : {}) };
           return { template: { id: g.chance(0.8) ? template.id : theirs.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }],
           ...(g.chance(0.3) ? { extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com' }], signaturePage: g.chance(0.7) } : {}), senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5 };
-        case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation };
+        case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation, ...(g.chance(0.5) ? { remindEveryDays: 3 } : {}) };
+        case 'changeOfficeReminders': return { everyDays: g.chance(0.3) ? null : 3 };
         case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
         default: return undefined;
       }
@@ -74,6 +75,8 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
       // Each route gets one call that is right before the others, so that none is only ever refused.
       const route = OFFICE_ROUTES[name], plain = n < names.length;
+      // An earlier route may have corrected or changed the draft.
+      if (plain && name === 'sendOfficeRequest') mine = await own.draft('Own title');
       // Ending the session would end the test, so that route is only called with somebody else's wrong token.
       const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : plain || g.chance(0.95) ? name === 'openOfficeStart' || name === 'createOfficeDraftFromTemplate' ? starter : managing.has(name) && (plain || g.chance(0.9)) ? boss.token : own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
       const foreign = !plain && g.chance(0.3), about = route.path.includes(':templateId') ? [theirs.id, template.id] : route.path.includes(':documentId') ? [theirs.documentId, template.documentId] : [g.pick(hidden).id, mine.id];
@@ -98,7 +101,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       if (answer.status < 300) succeeded.add(name);
     }
     console.log('hostile office requests', JSON.stringify({ seed, sent: count, succeeded: [...succeeded].sort() }));
-    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'listOfficeEvidence', 'readOfficeFile'])
+    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'changeOfficeReminders', 'listOfficeEvidence', 'readOfficeFile'])
       expect(succeeded.has(name), name + ' never succeeded, so it was hardly tested').toBe(true);
     await s.stillWorks();
     expect(s.f.logs.filter(line => line.includes('unexpected_http_error'))).toEqual([]);

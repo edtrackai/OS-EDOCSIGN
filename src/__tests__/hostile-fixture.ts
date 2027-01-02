@@ -175,7 +175,7 @@ export async function hostileService(product = false) {
       if (['createTemplate', 'getTemplate', 'saveTemplate'].includes(route.name)) TemplateSchema.parse(body);
       if (['archiveTemplate', 'restoreTemplate'].includes(route.name)) TemplateSummarySchema.parse(body);
       if (route.name === 'listTemplates') TemplateSummarySchema.array().parse(body);
-      if (['createRequest', 'createRequestFromTemplate', 'getRequest', 'replacePlacement', 'sendRequest', 'resendRequest', 'voidRequest'].includes(route.name))
+      if (['createRequest', 'createRequestFromTemplate', 'getRequest', 'replacePlacement', 'sendRequest', 'resendRequest', 'changeReminders', 'voidRequest'].includes(route.name))
         SignatureRequestSchema.parse(body);
       if (['openPlacement','savePlacement','keepPlacement'].includes(route.name)) PlacementViewSchema.parse(body);
       if (route.name==='saveAccount') CustomerAccountSchema.parse(body);
@@ -236,6 +236,7 @@ function validBody(name: string, side: Prepared, g?: ReturnType<typeof generator
     case 'confirmOfficeSessions': return { personId: 'user-1', role: 'sender' };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
+    case 'changeReminders': return { everyDays: g?.chance(0.3) ? null : 3 };
     case 'voidRequest': return { reason: 'No longer needed' };
     case 'createWebhookEndpoint': return { url: 'https://example.com/hook', events: ['request.completed'] };
     case 'submitSignature': return { signature: { method: 'typed', typedName: 'Signer' }, consent: { version: ANSWERS_CONSENT_VERSION, accepted: true }, documentSha256: side.presented, printedDate:new Date().toISOString().slice(0,10)+' UTC',
@@ -268,7 +269,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       signers:[{key:'one',name:'Signer',email:'void@example.com',order:1}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},
     });
-    for(const name of ['createTemplate','listTemplates','getTemplate','createRequestFromTemplate','saveTemplate','archiveTemplate','restoreTemplate','uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
+    for(const name of ['createTemplate','listTemplates','getTemplate','createRequestFromTemplate','saveTemplate','archiveTemplate','restoreTemplate','uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','changeReminders','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
       const route=routes.find(r=>r.name===name)!;
       const requestId=name==='voidRequest'?draft.id:name==='readFile'?own.completed:own.draft;
       const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint).replace(':templateId',own.template.id).replace(':accountReference','customer-2');

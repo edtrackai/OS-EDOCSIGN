@@ -35,7 +35,8 @@ it.skipIf(!databaseUrl)('the local example receiver verifies real worker deliver
     const request=await f.request(client);
     const link=await until(()=>mail.find(m=>m.to.email==='signer@example.com')?.text.match(/http:\/\/localhost:\d+\/sign\/[^\s]+/)?.[0]);
     await signFromLink(link);
-    await until(()=>events.find(e=>e.type==='request.completed'));
+    // They can arrive in any order.
+    await until(()=>['request.completed','request.signer_signed'].every(type=>events.some(e=>e.type===type))||undefined);
     expect(events.every(e=>e.data.requestId===request.id)).toBe(true);
     expect(events.filter(e=>e.type==='request.signer_signed')).toHaveLength(1);
   }finally{
