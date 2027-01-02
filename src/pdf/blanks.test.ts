@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import fontkit from '@pdf-lib/fontkit';
 import { describe, expect, it } from 'vitest';
 import { PDFDocument, PDFName, PDFNumber, StandardFonts, degrees } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { BlankSchema, EsignError, type Blank, type ErrorIssue } from '../contract/index.js';
 import { engine, fixture } from './fixtures.js';
+import { fontCharacters, textWidth } from './font-text.mjs';
 
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const box = { page: 1, x: 40, y: 60, width: 200, height: 20 };
@@ -77,6 +80,31 @@ describe('what was filled in', () => {
     expect(print({}, '£5 + 3% €')).toEqual(['£5 + 3% €']);
     expect(print({}, 'A 王')).toEqual(['A [U+738B]']);
     expect(engine.formatValue('A 王')).toBe('A [U+738B]');
+    // These have no picture at all, so nobody would see that they are there.
+    for (const hidden of ['\ufffc', '\u2028', '\u2029']) expect(engine.formatValue(`A${hidden}B`)).toMatch(/^A\[U\+[0-9A-F]{4}\]B$/);
+  });
+
+  it('measures every letter as wide as it is drawn', () => {
+    const font = fontkit.create(readFileSync(new URL('./DejaVuSans.ttf', import.meta.url)));
+    const shaped = (text: string) => font.layout(text).glyphs.reduce((sum, glyph) => sum + glyph.advanceWidth, 0);
+    const letters = fontCharacters().map(code => String.fromCodePoint(code)).filter(letter => engine.formatName(letter) === letter);
+    expect(letters.length).toBeGreaterThan(1000);
+    const texts = ['f', 'ff', 'fff', 'ffff', 'Affi ffl', 'fi fl ft', 'Office staff', 'fſf', 'Γιώργος Steffan', '1. Иван ff', '(ff) Ω ff', ...Array.from({ length: Math.ceil(letters.length / 40) }, (_, part) => letters.slice(part * 40, part * 40 + 40).flatMap(letter => [letter, 'f', letter, 'f', 'f', 'i']).join(''))];
+    for (const text of texts) expect(textWidth(text, font.unitsPerEm), text).toBe(shaped(text));
+  });
+
+  it('answers at once about the longest texts, because everybody else waits meanwhile', () => {
+    const quick = (work: () => unknown) => { const start = performance.now(); work(); return performance.now() - start; };
+    const letters = Array.from({ length: 50 }, (_, n) => blank({ key: 'k' + n, kind: n % 2 ? 'lines' : 'text', boxes: Array.from({ length: 10 }, () => ({ ...box, width: 500, height: 700 })) }));
+    for (const text of ['王', 'ab ', 'f', '[U+', ' '])
+      expect(quick(() => issues(() => engine.layoutValues(letters, Object.fromEntries(letters.map(({ key }) => [key, text.repeat(2000 / text.length)])))))).toBeLessThan(3000);
+    // One signer whose name stands in two hundred boxes.
+    const fields = Array.from({ length: 200 }, (_, n) => ({ signer: 'a', type: 'name' as const, page: 1, x: 10, y: 10, width: 200 + n / 10, height: 24 }));
+    const pages = [{ widthPt: 600, heightPt: 800 }];
+    for (const name of ['王 '.repeat(100).trim(), 'a '.repeat(100).trim(), 'f'.repeat(200)]) {
+      expect(quick(() => issues(() => engine.assertPlacement(pages, { mode: 'fields', fields }, [{ key: 'a', name }]))), name).toBeLessThan(3000);
+      expect(quick(() => issues(() => engine.assertTypedSignature(name, fields))), name).toBeLessThan(3000);
+    }
   });
 });
 
@@ -89,7 +117,9 @@ describe('boxes for blanks', () => {
     expect(wrong({ boxes: [{ ...box, x: 101 }] })[0]!.path).toBe('blanks.0.boxes.0');
     expect(wrong({ boxes: [{ ...box, height: 13 }] })[0]!.message).toContain('too small for text of size 11');
     expect(wrong({ kind: 'date', boxes: [{ ...box, width: 60 }] })[0]!.message).toContain('too small for a date');
-    expect(wrong({ kind: 'money', symbol: '王' })[0]!.path).toBe('blanks.0.symbol');
+    for (const symbol of ['£', '€', 'EUR', 'kr.', 'CHF', 'R$', 'лв', 'US $']) expect(wrong({ kind: 'money', symbol }), symbol).toEqual([]);
+    // Each of these would print another amount, or something that nobody can read.
+    for (const symbol of ['王', '1', '-', '£-', '£1', '(', '.', '²', '5 £', '−']) expect(wrong({ kind: 'money', symbol })[0]?.path, symbol).toBe('blanks.0.symbol');
   });
 
   it('may cover lines of dots and underscores, but no words', async () => {
@@ -149,7 +179,7 @@ it('prints in the same place on every kind of page, and the signer signs exactly
   }
   const certificate = (await marks(sealed.certificate)).flat().map(mark => mark.text).join(' ');
   expect(certificate).toContain('SHA-256 of the document that the service made from template tpl_x, version 3, and the texts filled in');
-  expect(certificate).toContain('Filled in for rent: Flat 4 Brückstraße [U+738B]');
+  expect(certificate).toContain('Filled in for rent, line 1: “Flat 4” Filled in for rent, line 2: “Brückstraße [U+738B]” Filled in for name: “Zoë”');
   expect(certificate).not.toMatch(/uploaded original/i);
   expect(certificate).not.toContain('exact original document');
   await expect(engine.fill(input.presented, '0'.repeat(64), [])).rejects.toMatchObject({ code: 'document_unreadable' });

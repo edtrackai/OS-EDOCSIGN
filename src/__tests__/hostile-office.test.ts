@@ -39,7 +39,9 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     // Only a manager can change templates and read their files. This session is used for nothing else, because a manager may see the colleague's drafts.
     const boss = await open(s.own, 'boss', 'manager'), otherBoss = await open(s.other, 'boss', 'manager');
     const theirs = await otherBoss.make(s.marker);
-    let template = await boss.make('Own template'), formed = await boss.make('Own template', true), filled = await own.fill(formed.id);
+    // Nothing changes the one with blanks, so it lasts. An account can only have 200.
+    const formed = await boss.make('Own template', true);
+    let template = await boss.make('Own template'), filled = await own.fill(formed.id);
     const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {
       switch (name) {
@@ -59,7 +61,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       }
     };
     for (let n = 0; n < count; n++) {
-      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); formed = await boss.make('Own template', true); filled = await own.fill(formed.id); }
+      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); filled = await own.fill(formed.id); }
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
       // Each route gets one call that is right before the others, so that none is only ever refused.
       const route = OFFICE_ROUTES[name], plain = n < names.length;

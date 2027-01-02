@@ -9,5 +9,5 @@ export function textWidth(text:string,size:number):number;
 export const lineHeight: number;
 export const lineAscent: number;
 export const lineDescent: number;
-export function fixedLines(text:string,size:number,box:{width:number;height:number},several:boolean,widths?:Map<string,number>):string[]|undefined;
+export function fixedLines(text:string,size:number,box:{width:number;height:number},several:boolean):string[]|undefined;
 export function layoutText(text:string,box:{width:number;height:number},measure?:(text:string,size:number)=>number):{size:number;lines:string[]}|undefined;

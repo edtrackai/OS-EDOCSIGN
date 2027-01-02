@@ -45,7 +45,7 @@ function run<T>(operation: 'inspect' | 'seal' | 'signature_image' | 'fill' | 'wo
       if (++activeJobs > 1) contentionEpoch++;
       const epoch = contentionEpoch;
       const enoughMemory = process.availableMemory() >= inspectionHeadroom;
-      const isolated = () => operation === 'inspect' && enoughMemory && activeJobs === 1 && epoch === contentionEpoch && process.availableMemory() >= inspectionHeadroom;
+      const isolated = () => (operation === 'inspect' || operation === 'words') && enoughMemory && activeJobs === 1 && epoch === contentionEpoch && process.availableMemory() >= inspectionHeadroom;
       const sealing = operation === 'seal', heavy = sealing || operation === 'fill';
       let worker: Worker;
       try {

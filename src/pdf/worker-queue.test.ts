@@ -90,12 +90,13 @@ it('keeps heap exhaustion retryable when another job was running', async () => {
   } finally {memory.mockRestore();}
 });
 
-it.each([[14_000_000,'document_unreadable'],[2_000_000,'unavailable']] as const)('classifies deadline with %s microseconds of worker CPU as %s',async(cpu,code)=>{
+it.each([[14_000_000,'document_unreadable','inspect'],[2_000_000,'unavailable','inspect'],[14_000_000,'document_unreadable','words'],[2_000_000,'unavailable','words']] as const)('classifies deadline with %s microseconds of worker CPU as %s for %s',async(cpu,code,work)=>{
   vi.useFakeTimers();
   state.workers.length=0;
   const memory=vi.spyOn(process,'availableMemory').mockReturnValue(2*1024**3);
   try {
-    const result=expect(createPdfEngine().inspect(new Uint8Array([1]))).rejects.toMatchObject({code});
+    const engine=createPdfEngine(),file=new Uint8Array([1]);
+    const result=expect(work==='inspect'?engine.inspect(file):engine.assertNoWordsCovered(file,'',[],[])).rejects.toMatchObject({code});
     Object.assign(state.workers[0]!,{cpuUsage:async()=>({user:cpu,system:0})});
     await vi.advanceTimersByTimeAsync(15000);
     await result;

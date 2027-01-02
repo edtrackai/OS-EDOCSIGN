@@ -425,12 +425,14 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
     plan?: (account: c.AccountTx) => Promise<c.PdfWork<unknown>>;
     slot?: (work: () => Promise<unknown>) => Promise<unknown>;
   }
-  const slotFor = (req: Request, res: Response, caller: c.Caller) => async (work: () => Promise<unknown>) => {
+  /** `stillAllowed` runs when the PDF is done, which can be a minute after the caller was checked. */
+  const slotFor = (req: Request, res: Response, caller: c.Caller, stillAllowed: () => Promise<void>) => async (work: () => Promise<unknown>) => {
     let made: unknown;
     let done = false;
     await withUploadSlot(req, res, caller, officeUploadLimits, async () => { made = await work(); done = true; });
     // Nobody waits for the answer any more, so nothing was made.
     if (!done) throw new c.EsignError('unavailable');
+    await stillAllowed();
     return made;
   };
 
@@ -558,7 +560,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           case 'rotateWebhookSecret': return webhooks.rotateSecret(caller, endpointId, parse(c.RotateWebhookSecretSchema,body));
         }
       };
-      const slot = slotFor(req, res, caller);
+      const slot = slotFor(req, res, caller, stillAllowed);
       const creating = (): Creation | undefined => {
         switch (name) {
           case 'createRequest': { const input = parse(c.CreateSignatureRequestSchema, body); return { create: account => signing.createRequest(caller, input, network, account) }; }
@@ -629,7 +631,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           downloadTimeouts, () => signing.readOfficeDocument(caller, String(req.params.documentId)), trackTask);
         return;
       }
-      const slot = slotFor(req, res, caller);
+      const slot = slotFor(req, res, caller, stillAllowed);
       const creating = (): Creation | undefined => {
         switch (name) {
           case 'createOfficeDraft': { const input = parse(c.OfficeDraftSchema, req.body); return { slot, plan: account => signing.planCorrection(caller, input, account), create: (account, filled) => signing.createOfficeDraft(caller, input, caller.metadata, network, account, filled) }; }

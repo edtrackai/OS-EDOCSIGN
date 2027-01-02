@@ -944,7 +944,11 @@ async function seal(pdf, geometries) {
     }
     if (event.files) { write('Sealed SHA-256'); write(event.files.sealedSha256); write('Certificate SHA-256'); write(event.files.certificateSha256); }
     if (event.template) write(`Made from template: ${event.template.id}, version ${event.template.version}`);
-    for (const [blank, value] of Object.entries(event.template?.values ?? {})) write(`Filled in for ${blank}: ${value}`);
+    for (const [blank, value] of Object.entries(event.template?.values ?? {})) {
+      // In quotation marks and line by line, so that no text looks like one of the service's own sentences.
+      const lines = value.split('\n');
+      for (const [index, line] of lines.entries()) write(`Filled in for ${blank}${lines.length > 1 ? `, line ${index + 1}` : ''}: “${line}”`);
+    }
     if (event.reason) write(`Reason: ${event.reason}`);
     if (event.userAgent) write(`User-agent reported by the client: ${event.userAgent}`);
     if (event.statement) {

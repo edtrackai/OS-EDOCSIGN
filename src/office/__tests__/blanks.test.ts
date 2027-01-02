@@ -89,7 +89,7 @@ test.skipIf(!databaseUrl)('the signer signs exactly the PDF that was filled in, 
     expect(evidence.filter(event => event.template)).toEqual([expect.objectContaining({ type: 'created', template: { id: template.id, version: 1, values } })]);
     const certificate = await words(await file(ann, draft.id, 'certificate'));
     expect(certificate).toContain(`made from template ${template.id}, version 1`);
-    expect(certificate).toContain('Filled in for address: 4 Main Street');
+    expect(certificate).toContain('Filled in for address: “4 Main Street”');
     expect(certificate).not.toMatch(/uploaded original/i);
     const proof = JSON.parse(Buffer.from(await file(ann, draft.id, 'proof')).toString()) as { payload: string };
     expect(Buffer.from(proof.payload, 'base64url').toString().split(draft.hashes.presented)).toHaveLength(3);
@@ -305,6 +305,39 @@ test.skipIf(!databaseUrl)('making a PDF takes an upload place, and a call that g
     expect(made.template!.values).toEqual(values);
     expect((await admin.query("SELECT count(*)::int AS n FROM esign.idempotency WHERE data->'response'='null'::jsonb")).rows[0].n).toBe(0);
   } finally { for (const upload of slow) upload.destroy(); await close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('a key or a session that ends while the PDF is made saves nothing', async () => {
+  const { t, admin, use, count, close } = await setup();
+  const working = async () => (await admin.query("SELECT 1 FROM esign.idempotency WHERE data->'response'='null'::jsonb")).rowCount;
+  try {
+    const key = async () => {
+      const own = await t.service.keys.createKey({ accountId: t.account.accountId, label: 'Short', scopes: ['requests:write'], expiresAt: null });
+      return { call: () => t.send('POST', API_ROUTES.createRequestFromTemplate.path, own.plaintext, { ...use({ message: undefined }), senderConfirmation }),
+        end: () => t.service.keys.revokeKey(t.account.accountId, own.apiKeyId) };
+    };
+    const session = async () => {
+      const cat = await t.open({ id: 'cat', name: 'Cat' });
+      return { call: () => cat.call('createOfficeDraftFromTemplate', {}, use()), end: () => cat.ok('endOffice') };
+    };
+    for (const [make, code] of [[key, 'unauthorized'], [session, 'office_session_ended']] as const) {
+      const before = await count();
+      // The PDF can be ready before the end of the key is. Then this says nothing yet.
+      for (let tries = 1; ; tries++) {
+        const { call, end } = await make(), started = Date.now();
+        let answered = false;
+        const answer = call().finally(() => { answered = true; });
+        while (!answered && !await working()) expect(Date.now() - started).toBeLessThan(20_000);
+        await end();
+        const inTime = !answered, response = await answer;
+        if (response.status === 201 && tries < 5) { await response.arrayBuffer(); Object.assign(before, await count()); continue; }
+        expect(inTime).toBe(true);
+        await refused(response, 401, code);
+        break;
+      }
+      expect(await count()).toEqual(before);
+    }
+  } finally { await close(); }
 }, 60_000);
 
 test.skipIf(!databaseUrl)('the longest texts can still be signed to the end, and erasing the request leaves nothing of them', async () => {

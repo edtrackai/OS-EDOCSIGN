@@ -7,6 +7,8 @@
 - In the API, a template can have `blanks`, and a request from a template takes `values`. `template.values` and the new warning `value_printed_as_codes` only appear for templates with blanks. Everything else stays as it was.
 - `delete-request` also deletes the PDF that was filled in for the request, unless another request uses it.
 - No migration is needed when you come from 0.4.0.
+- **Fixes a way to make the service slow for everybody.** A very long name or typed signature in many boxes kept the whole service busy for many seconds. Measuring the text now takes a thousandth of the time. This concerns every earlier version, so please upgrade.
+- Names and texts with one of three characters that have no picture (U+2028, U+2029 and U+FFFC) show its code.
 
 ## 0.4.0
 

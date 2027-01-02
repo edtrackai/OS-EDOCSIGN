@@ -15,8 +15,9 @@ function refuse(issues: ErrorIssue[]) {
 export function assertBlanks(pages: PageInfo[], blanks: readonly Blank[]): void {
   const issues: ErrorIssue[] = [];
   for (const [index, { label, kind, size, symbol, boxes }] of blanks.entries()) {
-    if (symbol !== undefined && formatValue(symbol) !== symbol.normalize('NFC'))
-      issues.push({ path: `blanks.${index}.symbol`, message: `The symbol of ${label} cannot be printed. Use another one, for example EUR` });
+    // A digit, a point or a minus in front of the amount would make it another amount.
+    if (symbol !== undefined && (!/^(?:\p{L}|\p{Sc})(?:\p{L}|\p{Sc}|[ .](?=.))*\.?$/u.test(symbol) || formatValue(symbol) !== symbol.normalize('NFC')))
+      issues.push({ path: `blanks.${index}.symbol`, message: `The symbol of ${label} has to be a currency sign or letters that can be printed, for example £ or EUR` });
     for (const [place, box] of boxes.entries()) {
       const where = { path: `blanks.${index}.boxes.${place}` }, on = `The box for ${label} on page ${box.page}`;
       if (!boxFits(pages[box.page - 1], box)) issues.push({ ...where, message: `${on} does not fit on its page` });
@@ -45,7 +46,7 @@ function moneyText(value: string, symbol = ''): string | undefined {
  * Refuses with the path `values.<key>`, and leaves empty texts out of the result.
  */
 export function layoutValues(blanks: readonly Blank[], input: Values): { values: Values; lines: PrintedLine[] } {
-  const issues: ErrorIssue[] = [], lines: PrintedLine[] = [], values: [string, string][] = [], widths = new Map<string, number>();
+  const issues: ErrorIssue[] = [], lines: PrintedLine[] = [], values: [string, string][] = [];
   for (const key of Object.keys(input)) if (!blanks.some((blank) => blank.key === key))
     issues.push({ path: 'values.' + key, message: 'The template has no blank with this key' });
   for (const { key, label, kind, required, size, symbol, boxes } of blanks) {
@@ -64,7 +65,7 @@ export function layoutValues(blanks: readonly Blank[], input: Values): { values:
     values.push([key, value]);
     const printed = text.split('\n').map(formatValue).join('\n');
     for (const box of boxes) {
-      const laid = fixedLines(printed, size, box, several, widths);
+      const laid = fixedLines(printed, size, box, several);
       if (!laid) { wrong(`The text for ${label} does not fit in its place on the document. Make it shorter`); break; }
       // One line stands at the bottom of its box, where a dotted line usually is. More lines start at the top.
       const first = several ? box.y + size * lineAscent : box.y + box.height - size * lineDescent;
