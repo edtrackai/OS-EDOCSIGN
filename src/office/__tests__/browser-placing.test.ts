@@ -117,9 +117,14 @@ check('what is needed for a box is in sight, on a wide screen and on a phone', a
 
 check('the keyboard alone is enough, and the focus is never behind the bar', async () => {
   const [page, office] = await placing({ width: 320, height: 640 });
-  for (const name of ['More', 'Zoom in', 'Add box to this page']) {
+  // Also with larger letters, which make the bar higher, up to twice as large. Then it would cover most of the screen.
+  // Other letters can break its buttons onto one more line, which the last but one stands for.
+  for (const [size, name] of ['125%', '150%', '200%', 'higher', ''].flatMap(size => ['More', 'Zoom in', 'Add box to this page'].map(name => [size, name] as const))) {
+    await office.evaluate(`scrollTo(0, 0); document.activeElement.blur(); document.documentElement.style.fontSize = '${size === 'higher' ? '' : size}'; document.querySelector('.last-box').style.minHeight = '${size === 'higher' ? '10rem' : ''}'`);
+    await wait(100);
     await office.getByRole('button', { name, exact: true }).focus();
-    expect(await office.evaluate('(() => { const box = document.activeElement.getBoundingClientRect(); return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === document.activeElement; })()'), name).toBe(true);
+    expect(await office.evaluate("document.querySelector('.placing-tools').getBoundingClientRect().height <= innerHeight * 2 / 3 || getComputedStyle(document.querySelector('.placing-tools')).position === 'static'"), size).toBe(true);
+    expect(await office.evaluate('(() => { const box = document.activeElement.getBoundingClientRect(); return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2) === document.activeElement; })()'), name + ' ' + size).toBe(true);
   }
   await page.keyboard.press('Enter');
   expect(await office.getByLabel('Left (points)').evaluate((node: any) => node === node.ownerDocument.activeElement)).toBe(true);

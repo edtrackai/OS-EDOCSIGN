@@ -57,13 +57,19 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   function chosen(){type.parentElement.hidden=Boolean(blankOf(signer.value));}
   signer.addEventListener('change',chosen);
   signerOptions();
+  // How high the bar is depends on the letters, the names and the messages. What gets the focus keeps clear of it, and a bar that would take most of the screen stands still.
+  function measure(){
+    const height=panel.offsetHeight,still=height>window.innerHeight*2/3;
+    layout.style.setProperty('--bar',(still?0:height)+'px');layout.classList.toggle('still',still);
+  }
+  const bar=new ResizeObserver(measure);bar.observe(panel);window.addEventListener('resize',measure);
   /** The part of the page that nothing covers. The bar below the document is in front of it on a narrow screen. */
   function inSight(box){
-    const bar=()=>{const tools=panel.getBoundingClientRect();return tools.left<doc.frame.getBoundingClientRect().right?tools.top:Infinity;};
-    const seen=doc.visible(bar());
+    const top=()=>{const tools=panel.getBoundingClientRect();return tools.left<doc.frame.getBoundingClientRect().right?tools.top:Infinity;};
+    const seen=doc.visible(top());
     if(seen.width>=box.width&&seen.height>=box.height)return seen;
     doc.frame.scrollIntoView({block:'nearest'});
-    const now=doc.visible(bar());
+    const now=doc.visible(top());
     return now.width>=box.width&&now.height>=box.height?now:doc.visible();
   }
   /** With `at`, the box stands on the line that was pressed there, and a tick around it. */
@@ -273,7 +279,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   function activity(){lastUse=Date.now();}
   document.addEventListener('pointerdown',activity);document.addEventListener('keydown',activity);
   function gone(){if(!finished)confirmCoordinates();cleanup();}
-  function cleanup(){clearInterval(timer);window.removeEventListener('pagehide',gone);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
+  function cleanup(){clearInterval(timer);bar.disconnect();window.removeEventListener('resize',measure);window.removeEventListener('pagehide',gone);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
   window.addEventListener('pagehide',gone);
   let drag=null,pressed=null,made=-Infinity;
   const surface=doc.page;
