@@ -233,11 +233,19 @@ wait_app() {
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
-  local services=(db app backup) attempt
-  if [ "$OSEDOCSIGN_WAY" = https ]; then services+=(caddy); fi
-  # Docker sometimes finds a free port taken for a moment, and then leaves that container off.
+  local services=(db app backup) front=app port=3000 attempt
+  if [ "$OSEDOCSIGN_WAY" = https ]; then
+    services+=(caddy)
+    front=caddy port=443
+  fi
+  # Docker sometimes finds a free port taken for a moment. The container that it could not connect may then run without
+  # its port, so it is made again and its port is looked at.
   for attempt in 1 2 3; do
-    if compose up -d "${services[@]}"; then wait_app; return; fi
+    if compose up -d "${services[@]}" && [[ $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
+      wait_app
+      return
+    fi
+    compose rm --force --stop "$front" >/dev/null 2>&1 || true
     if ((attempt < 3)); then warn 'Docker could not start everything. Trying again.'; sleep 3; fi
   done
   return 1
