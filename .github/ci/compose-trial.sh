@@ -149,6 +149,27 @@ grep -q 'export COMPOSE_PROJECT_NAME=second-trial-2' <<<"$said" && [ ! -e .env ]
 printf 'DATABASE_URL=postgres://a:b@127.0.0.1/other\n' >.env
 if said=$(bash scripts/compose-demo.sh 2>&1); then wrong 'it used the file of somebody else'; fi
 grep -q 'was not made by this script' <<<"$said"
+rm .env
+
+step 'The advice that it gives, and then the same in another terminal'
+docker compose -p second-trial ps --quiet db >"$space/id"
+passwords() { docker exec "$(<"$space/id")" psql -U postgres -Atc "SELECT rolname,rolpassword FROM pg_authid WHERE rolname LIKE 'osedocsign%' ORDER BY 1"; }
+passwords >"$space/passwords"
+[ "$(wc -l <"$space/passwords")" = 2 ]
+half() { if PATH="$space/fails:$PATH" TRIAL_PORT=3300 TRIAL_MAIL_PORT=8325 "$@" bash scripts/compose-demo.sh >"$space/said" 2>&1; then wrong 'the build did not fail'; fi; }
+half env COMPOSE_PROJECT_NAME=second-trial-2
+grep 'No network for the build' "$space/said" || { cat "$space/said"; wrong 'it failed in another place'; }
+half env -u COMPOSE_PROJECT_NAME
+grep 'No network for the build' "$space/said" || { cat "$space/said"; wrong 'it failed in another place'; }
+[ -z "$(docker volume ls --quiet --filter label=com.docker.compose.project=second)" ] || wrong 'the name was forgotten'
+half env COMPOSE_PROJECT_NAME=second-trial
+grep 'The trial in this folder is called second-trial-2' "$space/said" || { cat "$space/said"; wrong 'it took another name'; }
+docker compose -p second-trial-2 down --volumes
+# A file .env with other keys, and nothing in it that says for which trial.
+sed -i '/^COMPOSE_PROJECT_NAME=/d' .env
+half env COMPOSE_PROJECT_NAME=second-trial
+grep 'its keys are not in the file' "$space/said" || { cat "$space/said"; wrong 'it used the keys of another trial'; }
+passwords | diff "$space/passwords" - || wrong 'the trial from before has other passwords now'
 mv "$space/env" .env
 docker compose down --volumes
 cd "$trial"
