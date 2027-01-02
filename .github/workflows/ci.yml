@@ -132,7 +132,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Run README local trial
-        run: bash scripts/compose-demo.sh
+        run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim && bash scripts/compose-demo.sh
       - if: always()
         run: docker compose down
 
@@ -146,6 +146,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Run joined browser journey
         run: |
@@ -171,6 +172,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Run detailed browser journey
         run: |
@@ -196,6 +198,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Run pinned WebKit journey
         run: bash .github/ci/webkit.sh
@@ -247,6 +250,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Follow the README, then open the screens in Chrome
         run: |
@@ -344,7 +348,7 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
       - run: pnpm build
-      - run: docker pull postgres:16
+      - run: bash .github/ci/pull.sh postgres:16
       # The runner starts the service with --memory=1g --memory-swap=1g,
       # requires the kernel cgroup limit, and checks results and peak memory.
       - run: node scripts/load-run.mjs
@@ -367,7 +371,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: docker pull postgres:16
+      - run: bash .github/ci/pull.sh postgres:16
       - name: Run crash recovery trial
         env:
           CRASH_SEED: ${{ matrix.seed }}
@@ -394,8 +398,7 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
       - run: pnpm build
-      - run: docker pull postgres:16
-      - run: docker pull caddy:2
+      - run: bash .github/ci/pull.sh postgres:16 caddy:2
       # The runner starts the service with --memory=1g --memory-swap=1g,
       # requires the kernel cgroup limit, and checks results and peak memory.
       - run: node scripts/load-run.mjs
@@ -421,6 +424,7 @@ jobs:
         env:
           BROWSER_NAME: ${{ matrix.browser.name }}
         run: bash .github/ci/install-browser.sh "$BROWSER_NAME"
+      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - run: node .github/ci/old-browser.mjs
       - if: always()
@@ -438,6 +442,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: bash .github/ci/pull.sh postgres:16-alpine caddy:2 node:22-bookworm-slim
       - run: bash .github/ci/production.sh
 
   backup:
@@ -446,6 +451,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: bash .github/ci/pull.sh postgres:16-alpine
       - run: bash .github/ci/backup.sh
 
   server-proxy:
@@ -460,7 +466,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: docker pull caddy:2
+      - run: bash .github/ci/pull.sh caddy:2
       - run: pnpm test src/__tests__/server-proxy.test.ts
         env:
           TEST_CADDY: "1"
