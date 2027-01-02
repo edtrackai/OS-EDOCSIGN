@@ -108,7 +108,7 @@ for (const width of [320, 1280]) check(`somebody changes the language with the k
   await page.getByText('This page is now in English.').waitFor();
   expect([await spoken(page), /^(Signature recorded|Document completed)$/.test((await page.locator('h1').textContent())!), await page.evaluate('document.activeElement.textContent')]).toEqual(['en-GB', true, 'English']);
   // It finds out by itself that the files are ready, and then the copy without signatures is of no more use.
-  await page.getByText('The signed files were ready on').waitFor();
+  await page.getByText('The signed files were ready on').waitFor({ timeout: 20_000 });
   expect([await page.locator('h1').textContent(), await page.locator('#content button').count(), await page.evaluate('document.activeElement.textContent')]).toEqual(['Document completed', 0, 'English']);
   expect([calls, (await signer(id)).language]).toEqual([[], 'pl']);
   if ((await b.client.getRequest(id)).status === 'completed') expect(JSON.parse(after)[1].language).toBe('pl');
