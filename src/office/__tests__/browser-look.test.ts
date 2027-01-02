@@ -77,10 +77,11 @@ check('shows the logo next to the sender and the colour on the button, from open
   expect(await styles(page, 'button.primary:enabled:not([aria-disabled=true])', 'color')).toBe('rgb(255, 255, 255)');
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await sign(page);
-  await page.getByRole('heading', { name: /signed|signature/i }).waitFor();
+  // Not the heading "Your signature", which is there before anything is sent: the reload would stop the sending.
+  await page.getByRole('heading', { name: /^(Signature recorded|Document completed)$/ }).waitFor();
   expect(await page.locator('.logo img').count()).toBe(1); await named(page);
   await page.reload();
-  await page.getByRole('heading', { name: /signed|signature|complete/i }).waitFor(); await shown(page); await named(page); await shot(page, 'outcome-390');
+  await page.getByRole('heading', { name: /^(Signature recorded|Document completed)$/ }).waitFor(); await shown(page); await named(page); await shot(page, 'outcome-390');
   await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
   const files = await visit(await until(() => b.f.mail.find(mail => mail.to.email === 'all@example.com' && mail.text.includes('/files/'))?.text.match(/http:\S+\/files\/\S+/)?.[0]));
   await files.getByRole('heading', { name: 'Signed document (PDF)' }).waitFor(); await shown(files); await named(files); await shot(files, 'files-390');
