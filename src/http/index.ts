@@ -689,7 +689,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         return;
       }
       if (name === 'officeLogo') {
-        sendLogo(res, await looks.readLogo(caller.accountId));
+        await answerOffice(res, caller, async () => { sendLogo(res, await looks.readLogo(caller.accountId)); });
         return;
       }
       if (name === 'readOfficeDocument') {
@@ -754,10 +754,12 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
   for (const [name, route] of Object.entries(c.LINK_ROUTES) as [c.LinkRouteName, typeof c.LINK_ROUTES[c.LinkRouteName]][]) {
     app[route.method.toLowerCase() as 'get' | 'post' | 'put'](String(route.path), tracked(async (req, res) => {
       const network = origin(req);
-      await limit('link-ip:' + rateAddress(network.ip), 120);
+      const logoOf = ({ signingLogo: 'sign', placementLogo: 'place', filesLogo: 'files' } as const)[name as 'signingLogo'];
+      // Logos have a limit of their own, so that they never use up what somebody needs to open and sign.
+      await limit((logoOf ? 'link-logo:' : 'link-ip:') + rateAddress(network.ip), 120);
       validatePath(req, true);
       const requestId = String(req.params.requestId);
-      await limit('link-pair:' + rateAddress(network.ip) + ':' + requestId, 60);
+      if (!logoOf) await limit('link-pair:' + rateAddress(network.ip) + ':' + requestId, 60);
       const token = bearer(req);
       if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new c.EsignError('link_invalid');
       parse(empty, req.query);
@@ -776,7 +778,6 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         await download(res, { kind: 'link', accountId, linkId: requestId + ':' + sha(token), ...(file?{filename:downloadNames[file]}:{}) }, downloadTimeouts, read,trackTask);
         return;
       }
-      const logoOf = ({ signingLogo: 'sign', placementLogo: 'place', filesLogo: 'files' } as const)[name as 'signingLogo'];
       if (logoOf) {
         sendLogo(res, await looks.readLogo(await signing.accountOfLink(logoOf, requestId, token)));
         return;

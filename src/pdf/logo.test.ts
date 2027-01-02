@@ -83,7 +83,7 @@ it('refuses hostile pictures quickly, and works on afterwards', async () => {
     ['a shorter picture', assemble(header(6, 8, wide, 21), chunk('IDAT', good), end), unreadable],
     ['endless data', assemble(header(6, 8, wide, 20), chunk('IDAT', bomb.subarray(0, 190_000)), end), unreadable],
     ['a large picture behind a small size', assemble(header(6, 8, 1, 1), chunk('IDAT', bomb), end), unreadable],
-    ['a huge size', assemble(header(6, 8, 0x7fffffff, 0x7fffffff), chunk('IDAT', good), end), unreadable],
+    ['a huge size', assemble(header(6, 8, 0x7fffffff, 0x7fffffff), chunk('IDAT', good), end), /2147483647 by 2147483647 pixels/],
     ['a large size', assemble(header(6, 8, 4000, 1000), chunk('IDAT', bomb), end), /4000 by 1000/],
     ['something after the end', Buffer.concat([drawPng(wide, 20, () => [1, 2, 3, 255]), Buffer.from('more')]), unreadable],
     ['something after the picture data', assemble(header(6, 8, wide, 20), chunk('IDAT', Buffer.concat([good, Buffer.alloc(1000)])), end), unreadable],

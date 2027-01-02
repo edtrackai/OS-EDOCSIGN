@@ -1,6 +1,6 @@
 import { issueMessage } from './form-issues.js';
 import { linkClient } from './api.js';
-import { button, content, screen, status } from './dom.js';
+import { button, content, element, screen, status } from './dom.js';
 import { errorMessage } from './logic.js';
 import { signing } from './sign.js';
 import { placement } from './place.js';
@@ -21,7 +21,17 @@ const logo = location.pathname.startsWith('/sign/') ? 'signingLogo' : location.p
 async function call(name, ...rest) {
   const answer = await client(name, ...rest);
   // Later answers come while somebody works on the page, which must not move then.
-  if (answer?.look && !content.querySelector('input, canvas')) showLook(answer.look, document.querySelector('#from'), () => client(logo));
+  if (answer?.look && !content.querySelector('input, canvas')) {
+    // A line of its own, because the one below changes with what happens and the logo never stands without the name.
+    let from = document.querySelector('#from');
+    if (!from && answer.look.logo) {
+      from = document.createElement('div');
+      from.id = 'from';
+      element('p', answer.senderName ?? answer.look.name, from);
+      status.before(from);
+    }
+    showLook(answer.look, from, () => client(logo));
+  }
   return answer;
 }
 let starting=false;

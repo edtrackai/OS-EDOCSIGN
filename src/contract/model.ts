@@ -177,7 +177,11 @@ const LookColoursSchema = z.object({
 });
 export type LookColours = z.infer<typeof LookColoursSchema>;
 /** What a page shows of the sending account. The logo has its own address, and its size is here to keep the room for it free. */
-export const LookSchema = z.object({ colours: LookColoursSchema.optional(), logo: LogoSizeSchema.optional() })
+export const LookSchema = z.object({
+  colours: LookColoursSchema.optional(), logo: LogoSizeSchema.optional(),
+  /** The account's name, to stand next to the logo where the answer has no other name of the sender. */
+  name: z.string().optional(),
+})
   .describe('The logo and the colour of the account. Left out when it has neither.');
 export type Look = z.infer<typeof LookSchema>;
 

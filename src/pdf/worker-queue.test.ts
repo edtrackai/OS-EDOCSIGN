@@ -57,6 +57,22 @@ it('isolates image validation, refuses after eight queued jobs, and reports work
   } finally { vi.useRealTimers(); }
 });
 
+it('gives up on a logo after five seconds and then works on the next one', async () => {
+  vi.useFakeTimers();
+  try {
+    state.workers.length = 0;
+    const engine = createPdfEngine(), picture = new Uint8Array([1]);
+    const first = expect(engine.redrawLogo(picture)).rejects.toMatchObject({code:'unavailable'}), second = expect(engine.redrawLogo(picture)).rejects.toMatchObject({code:'unavailable'});
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(state.workers).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await first;
+    expect(state.workers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    await second;
+  } finally { vi.useRealTimers(); }
+});
+
 it('classifies an inspection worker failure as unavailable and preserves an explicit unreadable refusal', async () => {
   state.workers.length = 0;
   const engine = createPdfEngine();

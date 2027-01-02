@@ -32,7 +32,11 @@ export function createLookService({ store, pdf, logger }: { store: Store; pdf: P
     async dress(account, view) {
       try {
         const accountId = typeof account === 'string' ? account : await account();
-        const look = accountId === null ? undefined : lookOf(await store.forAccount(accountId, tx => tx.getLook()));
+        const look = accountId === null ? undefined : await store.forAccount(accountId, async tx => {
+          const found = lookOf(await tx.getLook());
+          // A logo never stands without a name.
+          return found?.logo && !('senderName' in view || 'accountName' in view) ? { ...found, name: (await tx.getAccount()).name } : found;
+        });
         return look ? { ...view, look } : view;
       } catch (error) {
         logger.warn('look_unavailable', { error });

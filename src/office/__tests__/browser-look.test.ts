@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Page } from 'playwright-core';
 import { until } from '../../__tests__/integration-fixture.js';
-import { SENDER_CONFIRMATION } from '../../contract/index.js';
+import { LOGO_CID, SENDER_CONFIRMATION } from '../../contract/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { officeBrowser } from './browser-fixture.js';
 
@@ -55,32 +55,39 @@ async function sign(page: Page) {
   await page.getByRole('checkbox', { name: /^I confirm that I am/ }).check();
   await page.getByRole('button', { name: 'Sign document' }).click();
 }
+/** The name stands next to the logo, whatever else the page says at the moment. */
+const named = async (page: Page) => { expect(await page.locator('#from p').textContent()).toBe('Example Ltd'); expect(await page.locator('#from p').isVisible()).toBe(true); };
+const shot = (page: Page, name: string) => b.shot(page, 'look-' + name);
 const styles = (page: Page, what: string, name: string) => page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(what)}))[${JSON.stringify(name)}]`);
 
 check('shows the logo next to the sender and the colour on the button, from opening to the finished files', async () => {
   await b.client.saveLogo(await wide()); await b.client.saveLook('#0b5d4e');
   const { id, link } = await invite('all');
+  // Also when the document cannot be opened at the moment.
+  const faulty = await visit(link, { before: page => page.route('**/link/sign/' + id, route => route.fulfill({ status: 503, body: '{}' })) });
+  await faulty.getByRole('heading', { name: 'Document unavailable' }).waitFor(); await shown(faulty); await named(faulty);
+  await faulty.close();
   const page = await visit(link);
   await ready(page); await shown(page);
-  expect(await page.locator('#from').textContent()).toContain('Example Ltd');
+  await named(page);
   expect(await page.locator('.logo img').getAttribute('alt')).toBe('');
   expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(11, 93, 78)');
   expect(await styles(page, 'button.primary', 'color')).toBe('rgb(255, 255, 255)');
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await sign(page);
   await page.getByRole('heading', { name: /signed|signature/i }).waitFor();
-  expect(await page.locator('.logo img').count()).toBe(1);
+  expect(await page.locator('.logo img').count()).toBe(1); await named(page);
   await page.reload();
-  await page.getByRole('heading', { name: /signed|signature|complete/i }).waitFor(); await shown(page);
+  await page.getByRole('heading', { name: /signed|signature|complete/i }).waitFor(); await shown(page); await named(page); await shot(page, 'outcome-390');
   await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
   const files = await visit(await until(() => b.f.mail.find(mail => mail.to.email === 'all@example.com' && mail.text.includes('/files/'))?.text.match(/http:\S+\/files\/\S+/)?.[0]));
-  await files.getByRole('heading', { name: 'Signed document (PDF)' }).waitFor(); await shown(files);
+  await files.getByRole('heading', { name: 'Signed document (PDF)' }).waitFor(); await shown(files); await named(files); await shot(files, 'files-390');
   const draft = await b.client.createRequest({ documentId: (await b.client.getRequest(id)).documentId, title: 'Draft', senderName: 'Example Ltd', senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'S' }, send: false,
     signers: [{ key: 'a', name: 'Ada Signer', email: 'draft@example.com', order: 1 }] });
   const place = await visit((await b.client.createPlacementSession(draft.id)).url, { width: 1280 });
-  await shown(place);
+  await shown(place); await named(place); await place.getByRole('button', { name: /^Save/ }).first().waitFor(); await shot(place, 'place-1280');
   await page.close(); await files.close(); await place.close();
-});
+}, /503/);
 
 for (const [what, answer] of [['never comes', 'hang'], ['fails', 'fail'], ['is not a picture', 'text']] as const)
   check(`somebody signs to the end when the logo ${what}, and nothing moves`, async () => {
@@ -134,7 +141,12 @@ check('shows both in the office screens', async () => {
     await page.close();
     // Every picture that somebody has to look at, when they are asked for.
     if (!process.env.OFFICE_SCREENSHOTS) continue;
-    const { link } = await invite('shot-' + name);
+    const { link } = await invite('shot-' + name), mail = b.f.mail.find(each => each.to.email === `shot-${name}@example.com`)!;
+    for (const dark of [false, true]) {
+      const letter = await b.browser.newPage({ viewport: { width: 390, height: 360 }, colorScheme: dark ? 'dark' : 'light' });
+      await letter.setContent('<meta name="color-scheme" content="light dark">' + mail.html.replace('cid:' + LOGO_CID, 'data:image/png;base64,' + Buffer.from(mail.logo!).toString('base64')));
+      await shot(letter, `email-${name}-${dark ? 'dark' : 'light'}`); await letter.close();
+    }
     for (const width of [360, 390, 1280]) for (const dark of [false, true]) {
       const signing = await visit(link, { width, dark });
       await ready(signing); await shown(signing);

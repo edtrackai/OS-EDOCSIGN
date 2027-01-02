@@ -660,6 +660,8 @@ function pngHeader(png) {
       !png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
       png.readUInt32BE(8) !== 13 || png.toString('ascii',12,16) !== 'IHDR') invalidImage();
   const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+  // Before anything is unpacked. The pixels that the header announces are the most that is ever made.
+  if (operation === 'logo' && (width > limits.logoWidth || height > limits.logoHeight)) logoIssue(`This picture is ${width} by ${height} pixels. Use one of at most ${limits.logoWidth} by ${limits.logoHeight}.`);
   if (!width || !height || width > 4096 || height > 4096 || width * height > 4_000_000) invalidImage();
   const depth = png[24], colour = png[25], interlace = png[28];
   const channels = {0:1, 2:3, 3:1, 4:2, 6:4}[colour];
@@ -832,8 +834,6 @@ const logoIssue = message => refuse('invalid_request', [{ path: 'logo', message 
  */
 function redrawLogo(value) {
   const png = Buffer.from(value), header = pngHeader(png), { width, height } = header;
-  // Before anything is unpacked. The pixels that the header announces are the most that is ever made.
-  if (width > limits.logoWidth || height > limits.logoHeight) logoIssue(`This picture is ${width} by ${height} pixels. Use one of at most ${limits.logoWidth} by ${limits.logoHeight}.`);
   const pixels = Buffer.alloc(width * height * 4);
   let opaque = true, empty = true;
   eachPixel(png, header, (pixel, r, g, b, a) => {

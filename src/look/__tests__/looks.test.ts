@@ -79,6 +79,12 @@ test.skipIf(!databaseUrl)('a page shows the logo after signing too, and asking f
       .toEqual({ 'content-type': 'image/png', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' });
     expect(Buffer.from(await response.arrayBuffer()).equals(await t.kept(accountId))).toBe(true);
     expect(await state()).toEqual(before);
+    // However many logos were asked for, the signer can open and sign.
+    await t.admin.query("UPDATE esign.rate_limits SET hits=120 WHERE id LIKE 'link-logo:%'");
+    expect(await t.logo(path, token)).toBe(429);
+    expect((await t.view('/link/sign/' + request.id, token)).signerName).toBe('Signer');
+    expect((await t.admin.query("SELECT hits FROM esign.rate_limits WHERE id LIKE 'link-pair:%'")).rows).toEqual([{ hits: 1 }]);
+    await t.admin.query('DELETE FROM esign.rate_limits');
     // A link of another kind, or one that was replaced, gets nothing.
     expect(await t.logo(`/link/files/${request.id}/logo`, token)).toBe(404);
     expect(await t.logo(`/link/place/${request.id}/logo`, token)).toBe(404);
