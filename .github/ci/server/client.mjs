@@ -26,6 +26,8 @@ const file = `${process.env.SPACE}/${name}.json`;
 const apiKey = (await readFile(`${process.env.SPACE}/key`, 'utf8')).trim();
 const client = createClient({ baseUrl, apiKey, account: 'customer-1' });
 
+const many = { version: '2027-01-02.many.v1', accepted: true, confirmedBy: 'Sender' };
+
 async function until(what, read) {
   for (let attempt = 0; attempt < 120; attempt++) {
     const value = await read();
@@ -213,6 +215,39 @@ switch (command) {
     const signed = (await client.evidence(id)).find(record => record.type === 'signed') ?? assert.fail('no signature in the evidence');
     assert.equal(signed.ip, more);
     console.log(`the evidence names ${more}`);
+    break;
+  }
+  // One template to many people, and straight on while the rows are still going out.
+  case 'many': {
+    await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
+    const pdf = await PDFDocument.create();
+    pdf.addPage().drawText('Lease');
+    const document = await client.uploadPdf(await pdf.save(), 'lease.pdf');
+    const template = await client.createTemplate({ name: 'Lease', documentId: document.id, title: 'Lease', roles: [{ key: 'one', label: 'Tenant', order: 1 }], placement: { mode: 'signature_page' } });
+    const { batch } = await client.createBatch({ template: { id: template.id, version: 1 }, senderName: 'Sender', senderConfirmation: many,
+      rows: Array.from({ length: Number(more) }, (_, n) => ({ people: [{ role: 'one', name: `Person ${n}`, email: `person${n}@example.com` }] })) });
+    await writeFile(file, JSON.stringify({ id: batch.id }));
+    console.log(`sending ${name}`);
+    break;
+  }
+  case 'many-is': {
+    const { id } = JSON.parse(await readFile(file, 'utf8')), batch = await client.getBatch(id);
+    assert.equal(batch.status, more);
+    assert.ok(batch.counts.waiting > 0, 'nothing is left to send, so this shows nothing');
+    console.log(`${name}: ${batch.status} ${JSON.stringify(batch.counts)}`);
+    break;
+  }
+  case 'many-on': {
+    const { id } = JSON.parse(await readFile(file, 'utf8'));
+    await client.continueBatch(id, many, true);
+    const ended = async () => { const batch = await client.getBatch(id); return batch.status === 'finished' && batch; };
+    const { rows } = await until('the whole table', ended).catch(() => until('the whole table', ended)).catch(() => until('the whole table', ended));
+    const made = [];
+    for (let cursor = ''; cursor !== null;) { const page = await client.listBatchRows(id, '?limit=100' + cursor); made.push(...page.data.map(row => row.requestId)); cursor = page.nextCursor ? '&cursor=' + encodeURIComponent(page.nextCursor) : null; }
+    assert.equal(made.length, rows);
+    assert.ok(made.every(Boolean));
+    assert.equal(new Set(made).size, rows);
+    console.log(`${name} is finished`);
     break;
   }
   default: throw new Error('Unknown command');
