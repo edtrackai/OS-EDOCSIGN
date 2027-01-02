@@ -110,6 +110,8 @@ sudo touch -d '5 days ago' "/srv/signing-exports/$old"
 sudo cp -p "/srv/signing-exports/$old" "/srv/signing-exports/$yesterday"
 sudo touch -d yesterday "/srv/signing-exports/$yesterday"
 sudo chown root:signing-fetch "/srv/signing-exports/$yesterday"
+# And one that was cut off.
+sudo touch "/srv/signing-exports/$today.new" "/srv/signing-exports/$old.new.part.abcdef"
 sudo systemctl start signing-export.service
 [ "$(sudo ls /srv/signing-exports | tr '\n' ' ')" = "$yesterday $today " ] || { sudo ls -l /srv/signing-exports; wrong 'the old one is still there, or too much is gone'; }
 before=$(sha256sum <~/signing-copies/"$today")

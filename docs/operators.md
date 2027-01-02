@@ -70,6 +70,7 @@ sudo tee /usr/local/sbin/signing-export >/dev/null <<'END'
 #!/bin/bash
 set -euo pipefail
 file=/srv/signing-exports/signing-$(date -u +%F).backup
+rm -f /srv/signing-exports/*.backup.new*
 [ ! -e "$file" ] || exit 0
 /opt/osedocsign/osedocsign export "$file.new" --password-file /root/signing-export-password
 chown root:signing-fetch "$file.new"
