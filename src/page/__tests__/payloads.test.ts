@@ -493,6 +493,73 @@ it('shows the current completion state on reload and when another tab opens the 
   resetUI();await signing(current);expect(ui.screen).toHaveBeenLastCalledWith('Signature recorded',expect.stringContaining('The files are being prepared.'));
   expect(current.mock.calls).toHaveLength(4);
 });
+const preparing={...activeOutcome,requestStatus:'completing',signerStatus:'signed',signedAt:'2026-01-01T00:00:00Z'};
+it('finds out by itself when the files are ready, and writes the page again only then',async()=>{
+  vi.useFakeTimers();
+  try{
+    let status='completing';
+    const current=vi.fn(async()=>({...preparing,requestStatus:status}));
+    await signing(current);
+    const drawn=ui.screen.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([current.mock.calls.length,ui.screen.mock.calls.length]).toEqual([4,drawn]);
+    status='completed';
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(ui.screen).toHaveBeenLastCalledWith('Document completed',expect.stringContaining('Every signer gets an email with a link'));
+    expect([current.mock.calls.length,ui.screen.mock.calls.length]).toEqual([5,drawn+1]);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(current).toHaveBeenCalledTimes(5);
+  }finally{vi.useRealTimers();}
+});
+it('stops looking after two minutes, also without a connection, and goes on when somebody asks',async()=>{
+  vi.useFakeTimers();
+  try{
+    let reachable=true;
+    const current=vi.fn(async()=>{if(!reachable)throw {code:'connection'};return preparing;});
+    const shows=(text:string)=>ui.elements.some(node=>node.textContent===text);
+    await signing(current);
+    const drawn=ui.screen.mock.calls.length;
+    reachable=false;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect([current.mock.calls.length,ui.screen.mock.calls.length]).toEqual([10,drawn]);
+    expect(shows('This takes longer than usual. You do not have to wait here.')).toBe(true);
+    await click('Check again');
+    expect(shows('The service cannot be reached. Please try again in a moment.')).toBe(true);
+    reachable=true;
+    await click('Check again');
+    expect(shows('Not ready yet. Please try again in a moment.')).toBe(true);
+    // One watch, also after two clicks.
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(current).toHaveBeenCalledTimes(21);
+  }finally{vi.useRealTimers();}
+});
+it('never has two watches, and does not wait for what takes days',async()=>{
+  vi.useFakeTimers();
+  try{
+    const current=vi.fn(async()=>preparing);
+    await signing(current);await signing(current);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(current).toHaveBeenCalledTimes(11);
+    for(const other of [{requestStatus:'in_progress'},{completionFailed:true}]){
+      const waiting=vi.fn(async()=>({...preparing,...other}));
+      await signing(waiting);await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(waiting).toHaveBeenCalledTimes(1);
+    }
+  }finally{vi.useRealTimers();}
+});
+it('offers the copy without signatures only until the signed files are ready',async()=>{
+  for(const [requestStatus,copy] of [['in_progress',true],['completing',true],['completed',false]] as const){
+    resetUI();ui.buttons.clear();
+    const {call}=fakeLink();let accepted=false;
+    await signing(async(name,body)=>{
+      if(name==='submitSignature'){accepted=true;return null;}
+      return name==='signingOutcome'&&accepted?{...preparing,requestStatus}:call(name,body);
+    });
+    control('Your name').value='Signer';await control('Your name').fire('input');await consent();
+    ui.buttons.delete('Save a copy (unsigned PDF)');await click('Sign document');
+    expect([requestStatus,ui.buttons.has('Save a copy (unsigned PDF)')]).toEqual([requestStatus,copy]);
+  }
+});
 it('reconciles a lost signing answer with the recorded completion failure',async()=>{
   const {call}=fakeLink();let accepted=false;
   await signing(async(name,body)=>{

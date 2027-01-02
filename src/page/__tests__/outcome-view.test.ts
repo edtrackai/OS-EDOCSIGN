@@ -12,7 +12,7 @@ it('shows the current outcome instead of a remembered signature',()=>{
 });
 
 it.each([
-  ['completing',false,'Signature recorded','Everyone has signed. The files are being prepared.'],
+  ['completing',false,'Signature recorded','Everyone has signed. The files are being prepared. You will get an email with a link to them, so you can close this page.'],
   ['completing',true,'Signature recorded','Everyone has signed, but the signed PDF could not be produced yet. You do not need to sign again. Contact the sender for more information.'],
   ['voided',true,'Request ended','The signed PDF could not be produced. The request ended on 2 Jan 2026, 12:00 UTC. Contact the sender for more information.'],
   ['voided',false,'Request cancelled','The request was cancelled on 2 Jan 2026, 12:00 UTC. Contact the sender for more information.'],
