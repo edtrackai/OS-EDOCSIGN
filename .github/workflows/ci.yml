@@ -232,7 +232,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright-core install --with-deps "$OFFICE_BROWSER"
+      - run: bash .github/ci/install-office-browser.sh "$OFFICE_BROWSER"
       - name: Start local PostgreSQL
         run: |
           sudo systemctl start postgresql

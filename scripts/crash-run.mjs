@@ -49,8 +49,6 @@ async function trial() {
     const counts = { kills: 0, terms: 0, serviceRestarts: 0, databaseRestarts: 0, transportErrors: 0, server500: 0, smtpRefused: 0, smtpDropped: 0, webhookRefused: 0, webhookDropped: 0 };
     const note = (stage, error) => { const message = String(error?.message ?? error); errors.push({ stage, message }); console.log(JSON.stringify({ seed, stage, message })); };
     const listen = async (server) => { await new Promise((r, j) => { server.once('error', j); server.listen(0, '127.0.0.1', r); }); return server.address().port; };
-    const freePort = async () => { const server = tcpServer(); const port = await listen(server); await new Promise(r => server.close(r)); return port; };
-    const ports = [await freePort(), await freePort()];
     function failureMode() { const n = random(); return !active ? 'ok' : n < .04 ? 'refuse' : n < .08 ? 'drop' : n < .20 ? 'slow' : 'ok'; }
     const smtp = tcpServer(socket => {
         sockets.add(socket);
@@ -137,6 +135,9 @@ async function trial() {
         }
     });
     const smtpPort = await listen(smtp), receiverPort = await listen(receiver);
+    // Held open together, after the two servers above have theirs, so that no two of the five can be the same.
+    const held = [tcpServer(), tcpServer(), tcpServer()], [dbPort, ...ports] = await Promise.all(held.map(listen));
+    await Promise.all(held.map(server => new Promise(r => server.close(r))));
     const docker = async (...args) => (await run('docker', args)).stdout.trim();
     const sql = async (text, values = []) => { const db = new pg.Client({ connectionString: adminUrl, connectionTimeoutMillis: 3000 }); await db.connect(); try {
         return (await db.query(text, values)).rows;
@@ -452,7 +453,6 @@ async function trial() {
         record.checked = true;
     }
     try {
-        const dbPort = await freePort();
         await docker('run', '-d', '--rm', '--name', container, '-e', 'POSTGRES_PASSWORD=' + password, '-p', `127.0.0.1:${dbPort}:5432`, 'postgres:16');
         adminUrl = `postgres://postgres:${password}@127.0.0.1:${dbPort}/postgres`;
         await until(async () => { await sql('SELECT 1'); return true; }, 'database readiness', Date.now() + 60000);
