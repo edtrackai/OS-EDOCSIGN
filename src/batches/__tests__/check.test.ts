@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { createPdfEngine } from '../../pdf/index.js';
-import { LIMITS, OfficeTemplateSchema } from '../../contract/index.js';
-import { BATCH_LIMITS, checkRows, emailShares, planEmails, rowContent, storageNeeded, type EmailsUsed } from '../check.js';
+import { LIMITS, OfficeTemplateSchema, type EmailsUsed } from '../../contract/index.js';
+import { BATCH_LIMITS, checkRows, emailShares, planEmails, rowContent, storageNeeded } from '../check.js';
 
 const pdf = createPdfEngine(), pages = [{ widthPt: 595, heightPt: 842 }];
 const box = (y: number, width = 200) => ({ page: 1, x: 50, y, width, height: 20 });

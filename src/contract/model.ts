@@ -419,6 +419,13 @@ export const SENDER_CONFIRMATION = {
     'I confirm that this document is not a deed, does not need a witness, and does not have to be signed in any other special way by law (as a will does, for example). I understand that this service does not check this, and that I am responsible for it.',
 } as const;
 
+/** The same for many documents from one template that are confirmed together. */
+export const SENDER_CONFIRMATION_MANY = {
+  version: '2027-01-02.many.v1',
+  statement:
+    'I confirm that these documents are not deeds, do not need a witness, and do not have to be signed in any other special way by law (as a will does, for example). I understand that this service does not check this, and that I am responsible for it.',
+} as const;
+
 export const SIGNER_CONSENT_VERSION = '2026-12-31.v1';
 export function signerConsentStatement(signerName: string): string {
   return `I confirm that I am ${signerName.trim()}, that I have read and agree to this document, and that I intend my electronic signature to be my legal signature, in the same way as signing on paper.`;
@@ -1146,6 +1153,8 @@ export const EvidenceEventSchema = z.object({
   reason: z.string().nullable(),
   /** Only for `created`, and only when the request was made from a template. */
   template: TemplateRecordSchema.optional(),
+  /** Only for `created` and `sent`, and only when the request is one row of a batch. Signers never see it, and the certificate does not print it. */
+  batch: z.object({ id: idSchema('batch'), row: z.number().int().positive(), rows: z.number().int().positive() }).optional(),
   /** Only for `completed`, and only when the service put a digital signature into the finished PDFs: the certificate that it is from. */
   signingCertificate: z.object({subject:z.string(),issuer:z.string(),serialNumber:z.string(),sha256:Sha256Schema}).optional(),
 }).superRefine((event,ctx)=>{

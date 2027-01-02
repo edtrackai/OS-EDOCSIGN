@@ -12,10 +12,10 @@ async function setup() {
   const db = await database(), admin = new pg.Client({ connectionString: db.adminUrl });
   await admin.connect();
   const account = async () => { const id = realIds.next('account'); await db.store.system.insertAccount({ id, name: 'Account', createdAt: at }); return id; };
-  const insert = async (accountId: string, names = ['ada', 'bob'], extra: Partial<StoredBatch> = {}, limit = 10) => {
+  const insert = async (accountId: string, names = ['ada', 'bob'], extra: Partial<StoredBatch> = {}) => {
     const actor = { apiKeyId: realIds.next('apiKey') }, batch: StoredBatch = { id: realIds.next('batch'), accountId, state: 'checked', round: 0, template: { id: realIds.next('template'), version: 1 }, rows: names.length, contentSha256: 'x', senderName: 'Sender',
       preparedBy: actor, confirmed: { ...actor, at, ip: null, userAgent: null, agreedBy: 'Sender' }, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [], ...extra };
-    await db.store.forAccount(accountId, tx => tx.insertBatch(batch, names.map(name => ({ content: content(name), fingerprint: 'f-' + name })), limit));
+    await db.store.forAccount(accountId, tx => tx.insertBatch(batch, names.map(name => ({ content: content(name), fingerprint: 'f-' + name }))));
     return batch;
   };
   const request = (accountId: string, batch: StoredRequest['batch'], status = 'in_progress') => {
@@ -37,15 +37,27 @@ test.skipIf(!databaseUrl)('one company never reaches the batches and rows of ano
       await expect(tx.endBatchRow(theirs.id, 1, { state: 'failed', reason: 'x' }, at)).rejects.toThrow('Record not found');
       expect([await tx.getBatch(mine.id), await tx.getBatchRow(mine.id, 2), await tx.nextBatchRow(mine.id)]).toEqual([mine, { row: 2, state: 'waiting', requestId: null, reason: null, content: content('bob') }, 1]);
     });
-    await expect(db.store.forAccount(a, tx => tx.insertBatch(theirs, [], 10))).rejects.toThrow('Account mismatch');
+    await expect(db.store.forAccount(a, tx => tx.insertBatch(theirs, []))).rejects.toThrow('Account mismatch');
     const row = { id: mine.id, row: 1, rows: 2 };
     await request(a, row).save();
     await expect(request(a, row).save()).rejects.toMatchObject({ code: '23505', constraint: 'requests_batch_idx' });
     // Any other row, and any number of requests without a batch.
     for (const other of [{ ...row, row: 2 }, undefined, undefined]) await request(a, other).save();
     await request(b, row).save();
-    await expect(insert(a, ['cleo'], {}, 1)).rejects.toMatchObject({ code: 'batch_limit' });
-    await insert(a, ['cleo'], { state: 'stopped' }, 2);
+    // Only what is being sent counts, and nothing of the other company.
+    await insert(a, ['cleo'], { state: 'running' }); await insert(a, ['cleo'], { state: 'stopped' }); await insert(b, ['cleo'], { state: 'running' });
+    await db.store.forAccount(a, tx => tx.assertBatchStart(2));
+    await expect(db.store.forAccount(a, tx => tx.assertBatchStart(1))).rejects.toMatchObject({ code: 'batch_limit' });
+    // Whoever asks while another one is just starting waits for it, and then counts it.
+    const next = await insert(a, ['dan']);
+    let second: Promise<unknown> | undefined;
+    await db.store.forAccount(a, async tx => {
+      await tx.assertBatchStart(2);
+      second = db.store.forAccount(a, other => other.assertBatchStart(2)).then(() => 'allowed', error => error.code);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      await tx.updateBatch({ ...next, state: 'running' });
+    });
+    expect(await second).toBe('batch_limit');
   } finally { await close(); }
 }, 30_000);
 

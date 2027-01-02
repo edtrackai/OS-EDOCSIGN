@@ -1,6 +1,6 @@
 import type { CreateRequestFromTemplateInput, OfficePerson, OfficeRole, TemplateUse } from './model.js';
-import type { SignInMethod } from './ports.js';
-import type { ErrorCode } from './errors.js';
+import type { Caller, Job, RequestOrigin, SignInMethod } from './ports.js';
+import type { ErrorCode, ErrorIssue } from './errors.js';
 
 /** One template sent to many people. Each row of the table becomes one ordinary request. */
 export interface StoredBatch {
@@ -61,8 +61,9 @@ export interface BatchStanding {
 }
 
 export interface BatchTx {
-  /** Refused when the account has too many that are not finished. */
-  insertBatch(batch: StoredBatch, rows: { content: BatchRowContent; fingerprint: string }[], maximumOpen: number): Promise<void>;
+  insertBatch(batch: StoredBatch, rows: { content: BatchRowContent; fingerprint: string }[]): Promise<void>;
+  /** Refuses when this many batches of the account are being sent already. Until the transaction ends nobody else can start one. */
+  assertBatchStart(maximum: number): Promise<void>;
   getBatch(id: string): Promise<StoredBatch | null>;
   /** Every change starts here. Waits longer than other locks, because a row that is just being made may have to save a large PDF. */
   lockBatch(id: string): Promise<StoredBatch | null>;
@@ -76,6 +77,45 @@ export interface BatchTx {
   countBatchRows(batchId: string): Promise<Record<BatchRowState, number>>;
   /** Rows that failed wait again, and so do those whose invitation no mail server ever accepted. Returns how many. */
   retryBatchRows(batchId: string, now: string): Promise<number>;
+  /** What was used of the allowances of that day. */
+  emailsUsed(day: string, addresses: readonly string[]): Promise<EmailsUsed>;
   /** Rows with one of these fingerprints that were sent since then or are in a running batch. */
   findSentRows(fingerprints: readonly string[], since: string): Promise<{ fingerprint: string; at: string }[]>;
+}
+
+/** Addresses are in small letters. */
+export interface EmailsUsed { account: number; batches: number; reminders: number; addresses: ReadonlyMap<string, number> }
+
+export interface PrepareBatchInput {
+  template: { id: string; version?: number } | { reference: string; version?: number };
+  senderName: string;
+  expiresInDays?: number;
+  remindEveryDays?: number | null;
+  rows: readonly unknown[];
+}
+/** When a table has a mistake, nothing of it is stored. */
+export type PreparedBatch = { batch: null; issues: ErrorIssue[]; issueCount: number; wrong: number[] } | {
+  batch: StoredBatch;
+  /** How many rows and emails go out on each day, when nothing else uses the allowances. The first one is today and can be empty. */
+  days: { rows: number; emails: number }[];
+  /** Addresses that are in more than one row. */
+  repeated: { email: string; rows: number }[];
+  /** Rows that the same people got in the last 30 days, or that wait in a running batch. Counted from 1. */
+  sentBefore: { row: number; at: string }[];
+}
+
+/** An office sender reaches only their own batches, and everybody else's look as if they did not exist. */
+export interface BatchService {
+  prepare(caller: Caller, input: PrepareBatchInput): Promise<PreparedBatch>;
+  /** Only for whoever prepared it, and only with the fingerprint of what was checked. A second time it changes nothing. */
+  confirm(caller: Caller, id: string, input: { contentSha256: string; confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;
+  /** No further document is made once this has answered. What was sent stays valid. */
+  stop(caller: Caller, id: string, origin: RequestOrigin): Promise<StoredBatch>;
+  /** Tries what did not go out again, with a new confirmation by whoever prepared it. Never makes a second document for a row. */
+  continue(caller: Caller, id: string, input: { confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;
+  get(caller: Caller, id: string): Promise<{ batch: StoredBatch; counts: Record<BatchRowState, number> }>;
+
+  runRow(job: Extract<Job, { kind: 'send_batch_row' }>, signal?: AbortSignal, tries?: number): Promise<void>;
+  /** Goes on with running batches that lost their job. Returns how many. */
+  wakeIdle(limit: number): Promise<number>;
 }

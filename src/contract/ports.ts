@@ -66,7 +66,7 @@ import type {
   WebhookEvent,
   UsedCredential,
 } from './model.js';
-import type { BatchTx } from './batches.js';
+import type { BatchRowContent, BatchTx, StoredBatch } from './batches.js';
 
 // --- basics ----------------------------------------------------------------
 
@@ -482,6 +482,8 @@ export interface AccountTx extends MemberTx, BatchTx {
 
   /** Checks stored bytes and reservations for sent, unfinished requests, plus this presented file and 1 MiB. Holds the account's admission lock until commit. Zero disables the limit. */
   assertRequestCapacity(presentedBlobKey: string, limitBytes: number): Promise<void>;
+  /** Everything that counts for the storage limit, with what unfinished requests have reserved. */
+  storageUsed(): Promise<number>;
   insertRequest(record: StoredRequest): Promise<void>;
   getRequest(requestId: string): Promise<StoredRequest | null>;
   /** Locks the row until the transaction ends. Every state change starts here. */
@@ -663,6 +665,8 @@ export interface SealInput {
   placement: Placement;
   signers: SealSigner[];
   evidence: EvidenceEvent[];
+  /** The sender confirmed it together with other documents. How many is nobody else's business, so it is not in the evidence here. */
+  sentTogether?: boolean;
   /** The last signing time. The actual completion time is recorded separately when files finish. */
   allSignedAt: string;
 }
@@ -778,6 +782,11 @@ export interface SigningService {
   planFilling(caller: Caller, input: Pick<CreateRequestFromTemplateInput, 'template' | 'people' | 'extraPeople' | 'signaturePage' | 'values'>, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
   /** For the correction of a filled-in draft. */
   planCorrection(caller: Caller, input: OfficeDraftInput, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
+  /** One row of a confirmed batch, also when its template was put away since. The caller checked that the batch still runs, in this transaction. Gives the id of the request. */
+  planBatchRow(caller: Caller, batch: StoredBatch, content: BatchRowContent, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
+  sendBatchRow(caller: Caller, batch: StoredBatch, row: number, content: BatchRowContent, origin: RequestOrigin, tx: AccountTx, filled?: FilledDocument): Promise<string>;
+  /** New links for those whose invitation was never accepted, and nothing when there is nobody like that any more. */
+  resendBatchRow(caller: Caller, requestId: string, origin: RequestOrigin, tx: AccountTx): Promise<void>;
   getRequest(caller: Caller, requestId: string): Promise<SignatureRequest>;
   listRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
   replacePlacement(caller: Caller, requestId: string, placement: PlacementInput): Promise<SignatureRequest>;

@@ -4,12 +4,12 @@ import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatem
 import { lookColours } from '../look/colours.js';
 import { logoCid, mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
-  EsignError, ID_PREFIX, LIMITS, canBeSeen, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
+  EsignError, ID_PREFIX, LIMITS, canBeSeen, SENDER_CONFIRMATION, SENDER_CONFIRMATION_MANY, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
   VoidRequestSchema, ChangeRemindersSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
 import type {
-  Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
+  BatchRowContent, StoredBatch, Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredSignerSecret, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
   PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, FinaliseJob, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
@@ -189,11 +189,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     if(accountStorageBytes && accountStorageBytes<=images)throw new EsignError('storage_limit');
     await tx.assertRequestCapacity(key,accountStorageBytes?accountStorageBytes-images:0);
   };
-  const reserveEmails=async(tx:AccountTx,signers:Signer[])=>{
-    await (tx as import('../store/index.js').EmailAccountTx).reserveEmails(signers.map(s=>s.email),now(),accountEmailsPerDay);
+  const reserveEmails=async(tx:AccountTx,signers:Signer[],share?:'batches')=>{
+    await (tx as import('../store/index.js').EmailAccountTx).reserveEmails(signers.map(s=>s.email),now(),accountEmailsPerDay,share);
   };
   const roomForReminder=async(tx:AccountTx,s:Signer)=>{
-    try{await (tx as import('../store/index.js').EmailAccountTx).reserveEmails([s.email],now(),accountEmailsPerDay,true);return true;}
+    try{await (tx as import('../store/index.js').EmailAccountTx).reserveEmails([s.email],now(),accountEmailsPerDay,'reminders');return true;}
     catch(error){if(error instanceof EsignError&&error.code==='email_limit')return false;throw error;}
   };
   const changeReminders=async(c:Caller,id:string,everyDays:number|null)=>{
@@ -222,13 +222,13 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(issues.length)throw new EsignError('invalid_request',{issues});
     }
     if(!options.capacityChecked)await assertCapacity(tx,await documentKey(tx,r),r.request.signers.length);
-    await reserveEmails(tx,r.request.signers);
+    await reserveEmails(tx,r.request.signers,r.batch&&'batches');
     const duration = Date.parse(r.request.expiresAt!) - Date.parse(r.request.createdAt);
     r.request.status='in_progress';
     // The certificate names the sending account as it was called now, also when it gets another name before everybody has signed.
     r.accountName=(await tx.getAccount()).name;
     const sentWallAt=now();
-    r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt,...(options.confirmedBy===undefined?{}:{statement:senderConfirmation(options.confirmedBy)})});
+    r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt,...(options.confirmedBy===undefined?{}:{statement:senderConfirmation(options.confirmedBy)}),...(r.batch?{batch:r.batch}:{})});
     r.request.expiresAt=new Date(Date.parse(sentWallAt)+duration).toISOString();
     clearLinks(r);
     await event(tx,r,'request.sent',r.request.sentAt);
@@ -449,16 +449,16 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return store.forAccount(c.accountId,tx=>create(tx,made));
   };
   /** `first` leaves it to the caller to keep the request as the answer for `startKey`. */
-  type StartUse={startKey?:string;allowed?:boolean;first?:boolean};
+  type StartUse={startKey?:string;allowed?:boolean;first?:boolean;batch?:StoredRequest['batch']};
   /** `template` also allows its PDF, which belongs to whoever made the template. Only pass one that was read from the store. `allowed` allows a PDF without one. */
-  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement'],template?:TemplateRecord,{startKey,allowed=false,first=false}:StartUse={}) => {
+  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement'],template?:TemplateRecord,{startKey,allowed=false,first=false,batch}:StartUse={}) => {
     const d=await (template||allowed?document(tx,input.documentId):ownDocument(tx,c,input.documentId));
     // Whoever uses a filled-in PDF again still signs what was made from that template.
     template??=d.filled;
     // Both creation paths take the account reservation before locking the document.
     await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
     const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
-    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),...(startKey?{startKey}:{}),...(input.remindEveryDays?{remindEveryDays:input.remindEveryDays}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
+    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),...(startKey?{startKey}:{}),...(batch?{batch}:{}),...(input.remindEveryDays?{remindEveryDays:input.remindEveryDays}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
       senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,...(template?{template}:{}),
       expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:[...signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),...codedValues(template?.values)],
       hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
@@ -467,14 +467,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     await tx.insertRequest(r);
     // Whoever presses the same button again gets this one, and not an earlier one.
     if(startKey&&!first)await tx.pointStart(startKey,r.request.id,now());
-    await evidence(tx,r,'created',{...actor(c,o),statement,...(template?{template}:{})});
+    await evidence(tx,r,'created',{...actor(c,o),statement,...(template?{template}:{}),...(batch?{batch}:{})});
     return r;
   };
   type FromTemplate=Pick<CreateRequestFromTemplateInput,'template'|'people'|'extraPeople'|'signaturePage'|'values'|'senderName'|'title'|'message'|'expiresInDays'|'remindEveryDays'|'metadata'>;
-  const readTemplate = async (tx:AccountTx,{template:wanted,people,extraPeople,signaturePage}:Pick<FromTemplate,'template'|'people'|'extraPeople'|'signaturePage'>) => {
+  const readTemplate = async (tx:AccountTx,{template:wanted,people,extraPeople,signaturePage}:Pick<FromTemplate,'template'|'people'|'extraPeople'|'signaturePage'>,alsoArchived=false) => {
     // Nobody can put it away between this check and the end of the transaction.
     const template:StoredTemplate=required(await tx.getTemplate(wanted,'use'));
-    if(template.archived)throw new EsignError('template_archived');
+    if(template.archived&&!alsoArchived)throw new EsignError('template_archived');
     const use={id:template.id,version:wanted.version??template.version};
     const made:StoredTemplateVersion=required(await tx.getTemplateVersion(use));
     const asks=asksSigners(made.placement);
@@ -488,14 +488,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     if(issues.length)throw new EsignError('invalid_request',{issues});
     return {use,made};
   };
-  const planFilling = async (tx:AccountTx,c:Caller,input:Parameters<SigningService['planFilling']>[1]):Promise<PdfWork<FilledDocument>> => {
-    const {use,made}=await readTemplate(tx,input);
+  const planFilling = async (tx:AccountTx,c:Caller,input:Parameters<SigningService['planFilling']>[1],alsoArchived=false):Promise<PdfWork<FilledDocument>> => {
+    const {use,made}=await readTemplate(tx,input,alsoArchived);
     return made.blanks?.length?filling(tx,c,use,made,input.values):null;
   };
   const fromTemplate = async (tx:AccountTx,c:Caller,o:RequestOrigin,wanted:FromTemplate,statement:EvidenceEvent['statement'],filled?:FilledDocument,use?:StartUse) => {
     const {people,extraPeople,signaturePage,senderName,title,message,expiresInDays,remindEveryDays,metadata}=wanted;
     // The PDF was made from this version, also when somebody saved a newer one since.
-    const {use:from,made}=await readTemplate(tx,filled?{...wanted,template:{id:filled.document.filled!.id,version:filled.document.filled!.version}}:wanted);
+    const {use:from,made}=await readTemplate(tx,filled?{...wanted,template:{id:filled.document.filled!.id,version:filled.document.filled!.version}}:wanted,use?.batch!==undefined);
     if(!filled){
       if(made.blanks?.length)throw new EsignError('internal_error');
       pdf.layoutValues([],wanted.values??{});
@@ -504,6 +504,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return insertDraft(tx,c,o,{documentId:filled?.document.id??made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
       placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,remindEveryDays:remindEveryDays===undefined?made.remindEveryDays:remindEveryDays,metadata},statement,filled?.document.filled??from,use);
   };
+  const batchRow=({template,senderName,expiresInDays,remindEveryDays}:StoredBatch,content:BatchRowContent):FromTemplate=>({template,extraPeople:[],signaturePage:false,senderName,expiresInDays,remindEveryDays,...content});
   /** The version that a draft was filled in from, which also counts when the template was put away since. */
   const correctable=async(tx:AccountTx,old:StoredRequest,draft:{documentId:string}):Promise<StoredTemplateVersion>=>{
     const {template,documentId}=old.request;
@@ -635,6 +636,23 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         return sendNow?send(tx,r,c,o,{capacityChecked:true}):shown(r);
       };
       return planned(c,existingTx,before,tx=>planFilling(tx,c,wanted),create);
+    },
+    planBatchRow:(c,batch,content,tx)=>planFilling(tx,c,batchRow(batch,content),true),
+    async sendBatchRow(c,batch,row,content,o,tx,filled){
+      const {version,statement:text}=SENDER_CONFIRMATION_MANY;
+      const r=await fromTemplate(tx,c,o,batchRow(batch,content),{version,text,agreedBy:required(batch.confirmed,'invalid_state').agreedBy},filled,{batch:{id:batch.id,row,rows:batch.rows}});
+      await send(tx,r,c,o,{capacityChecked:true});
+      return r.request.id;
+    },
+    async resendBatchRow(c,id,o,tx){
+      const r=await tx.lockRequest(id);
+      if(!r||r.request.status!=='in_progress'||await expireLocked(tx,r))return;
+      const unreached=r.request.signers.filter(s=>{const sec=secret(r,s);return sec.tokenHash!==null&&sec.sentGeneration<sec.linkGeneration;});
+      if(!unreached.length)return;
+      await reserveEmails(tx,unreached,'batches');
+      for(const s of unreached)await invite(tx,r,s);
+      await evidence(tx,r,'resent',actor(c,o));
+      await tx.updateRequest(r);
     },
     getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>withAnswers(tx,await request(tx,c,id))),
     listRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
@@ -1076,7 +1094,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       signal?.throwIfAborted();
       const files=await pdf.seal({requestId:r.request.id,title:r.request.title,senderName:r.request.senderName,
         confirmedBy:required(senderStatement(events)).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
-        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:r.accountName??account.name}},
+        placement:r.request.placement,signers,evidence:events,...(events.some(event=>event.batch&&event.batch.rows>1)?{sentTogether:true}:{}),allSignedAt,account:{id:account.id,name:r.accountName??account.name}},
         pdfSigner&&{signer:pdfSigner,signedAt:now(),signal});
       signal?.throwIfAborted();
       if(hash(files.sealed)!==files.sealedSha256||hash(files.certificate)!==files.certificateSha256)throw new EsignError('internal_error');

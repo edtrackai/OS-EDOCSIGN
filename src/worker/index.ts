@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { JOB_ATTEMPT_LIMITS, JOB_MAX_RUNTIME_SECONDS, type ClaimedJob, type Clock, type Job, type Logger, type SigningService, type Store } from '../contract/index.js';
+import { JOB_ATTEMPT_LIMITS, JOB_MAX_RUNTIME_SECONDS, type BatchService, type ClaimedJob, type Clock, type Job, type Logger, type SigningService, type Store } from '../contract/index.js';
 import { describeError } from '../config/logger.js';
 
 type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal: AbortSignal, tries?: number) => Promise<void>;
@@ -12,6 +12,8 @@ export interface WorkerDependencies {
     runNotifyOutcome: JobHandler<'notify_outcome'>;
     runFinalise: JobHandler<'finalise_request' | 'finalise_with_answers'>;
   };
+  /** Left out where no batches can be there, as in tests of other work. */
+  batches?: Pick<BatchService, 'wakeIdle'> & { runRow: JobHandler<'send_batch_row'> };
   webhooks: {
     runFanOut: JobHandler<'fan_out_event'>;
     runDelivery: JobHandler<'deliver_event'>;
@@ -31,6 +33,8 @@ const mailKinds = ['invite_signer', 'notify_outcome'] as const;
 const reminderKinds = ['remind_signer'] as const;
 const processingKinds = ['finalise_request', 'finalise_with_answers', 'fan_out_event'] as const;
 const ordinaryKinds = [...mailKinds,...reminderKinds,...processingKinds] as const;
+/** A batch never keeps anything else waiting. There is at most one of these for each batch. */
+const batchKinds = ['send_batch_row'] as const;
 const deliveryKinds = ['deliver_event'] as const;
 const SHUTDOWN_GRACE_MS = 20_000;
 
@@ -58,6 +62,9 @@ export function createWorker(deps: WorkerDependencies) {
       case 'notify_outcome': return signing.runNotifyOutcome(job, signal, tries);
       case 'finalise_request':
       case 'finalise_with_answers': return signing.runFinalise(job, signal);
+      case 'send_batch_row':
+        if (!deps.batches) throw new Error('No batches here');
+        return deps.batches.runRow(job, signal, tries);
       case 'fan_out_event': return webhooks.runFanOut(job, signal);
       case 'deliver_event': return webhooks.runDelivery(job, signal);
     }
@@ -237,6 +244,11 @@ export function createWorker(deps: WorkerDependencies) {
       try { await signing.remindDue(100); }
       catch (error) { logger.error('reminders_failed', { error }); }
       finally {activeOperations.delete(reminding);}
+      if (controller.signal.aborted) return;
+      const waking={kind:'wake_batches'};activeOperations.add(waking);
+      try { await deps.batches?.wakeIdle(100); }
+      catch (error) { logger.error('batches_failed', { error }); }
+      finally {activeOperations.delete(waking);}
       await sleep(30_000);
     }
   }
@@ -260,6 +272,7 @@ export function createWorker(deps: WorkerDependencies) {
         // Two, so that one customer with many reminders does not go before everybody else: who has the fewest in work comes next.
         ...Array.from({ length: 2 }, () => lane(reminderKinds)),
         ...Array.from({ length: 2 }, () => lane(processingKinds)),
+        ...(deps.batches ? Array.from({ length: 2 }, () => lane(batchKinds)) : []),
         // An outside signer that does not answer can keep both of those waiting. Webhooks go on.
         lane(['fan_out_event']),
         ...Array.from({ length: 4 }, () => lane(deliveryKinds)),

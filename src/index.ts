@@ -7,6 +7,7 @@ import { createProofSigner } from './keys/proof.js';
 import { createApiKeyService } from './keys/index.js';
 import { createTemplateService } from './templates/index.js';
 import { createOfficeSessionService } from './office/index.js';
+import { createBatchService } from './batches/index.js';
 import { createMemberService } from './sign-in/members.js';
 import { createSignInService } from './sign-in/index.js';
 import { createLookService } from './look/index.js';
@@ -84,11 +85,12 @@ export async function startService(config: Config, options: {
     const members = createMemberService({ store, clock, ids, linkKey: config.linkKey });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
     const signIn = config.signIn ? { closed: options.holdOutgoing === true, baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
+    const batches = createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey: config.linkKey, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay: config.accountEmailsPerDay });
     const app = createHttpApp({ signIn, signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
-    const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
+    const worker = createWorker({ system: store.system, signing, batches, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
       { start: () => { if (options.runWorker !== false && !options.holdOutgoing) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);
-    return { ...service, keys, store, office, members, signIn: signIn?.service };
+    return { ...service, keys, store, office, members, signIn: signIn?.service, batches };
   } catch (error) {
     await close();
     throw error;

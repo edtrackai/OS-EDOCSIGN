@@ -2,7 +2,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { z } from 'zod';
 import { canonical } from '../canonical.js';
 import { CreateRequestFromTemplateSchema, EsignError, LIMITS } from '../contract/index.js';
-import type { ErrorIssue, PageInfo, PdfEngine, StoredTemplateVersion } from '../contract/index.js';
+import type { EmailsUsed, ErrorIssue, PageInfo, PdfEngine, StoredTemplateVersion } from '../contract/index.js';
 
 /** One template to many people. A batch is one table, and each of its rows becomes one document. */
 export const BATCH_LIMITS = {
@@ -10,6 +10,10 @@ export const BATCH_LIMITS = {
   /** An answer names at most this many mistakes, and says how many there are. */
   issues: 200,
   days: 7,
+  /** How many batches of an account may be sending at the same time. */
+  running: 10,
+  /** A batch that could not send a single row for this long stops. */
+  waitDays: 3,
   /** What the emails of batches and reminders leave of the allowance of one address, for what a person sends. */
   addressReserve: 4,
 } as const;
@@ -98,8 +102,6 @@ export async function checkRows({ made, pages, rows, pdf }: {
 export function emailShares(accountLimit: number) {
   return { batches: Math.floor(accountLimit / 2), reminders: Math.floor(accountLimit / 2), together: Math.floor(accountLimit * 3 / 4), address: LIMITS.emailsPerRecipientPerDay - BATCH_LIMITS.addressReserve };
 }
-/** What was used of the allowances on the day the batch starts. Addresses are in small letters. */
-export interface EmailsUsed { account: number; batches: number; reminders: number; addresses: ReadonlyMap<string, number> }
 export type EmailPlan = { days: { rows: number; emails: number }[]; refused?: undefined }
   | { refused: 'allowance' | 'address'; row: number } | { refused: 'days'; needed: number };
 /**

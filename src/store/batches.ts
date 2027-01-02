@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { EsignError } from '../contract/index.js';
 import type { BatchRowState, BatchStanding, BatchTx, StoredBatch, StoredBatchRow } from '../contract/index.js';
@@ -56,15 +57,17 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
   const own = (batch: StoredBatch) => { if (batch.accountId !== account) throw new Error('Account mismatch'); };
   const get = async (id: string, lock = '') => ((await q(`SELECT data FROM esign.batches WHERE id=$1 ${lock}`, [id])).rows[0]?.data ?? null) as StoredBatch | null;
   return {
-    async insertBatch(batch, rows, maximumOpen) {
+    async insertBatch(batch, rows) {
       own(batch);
-      // One at a time for each account, so that the limit counts everything.
-      await q("SELECT pg_advisory_xact_lock(hashtextextended('esign.batch:' || $1,0))", [account]);
-      if ((await q("SELECT count(*)::integer AS count FROM esign.batches WHERE data->>'state' IN ('checked','running')")).rows[0].count >= maximumOpen) throw new EsignError('batch_limit');
       await q('INSERT INTO esign.batches(account_id,id,data) VALUES($1,$2,$3)', [account, batch.id, batch]);
       await q(`INSERT INTO esign.batch_rows(account_id,batch_id,row,changed_at,data,fingerprint)
         SELECT $1,$2,n,$3,content::jsonb,fingerprint FROM unnest($4::text[],$5::text[]) WITH ORDINALITY AS given(content,fingerprint,n)`,
       [account, batch.id, batch.createdAt, rows.map(row => JSON.stringify(row.content)), rows.map(row => row.fingerprint)]);
+    },
+    async assertBatchStart(maximum) {
+      // One at a time for each account, so that the limit counts everything.
+      await q("SELECT pg_advisory_xact_lock(hashtextextended('esign.batch:' || $1,0))", [account]);
+      if ((await q("SELECT count(*)::integer AS count FROM esign.batches WHERE data->>'state'='running'")).rows[0].count >= maximum) throw new EsignError('batch_limit');
     },
     getBatch: id => get(id),
     async lockBatch(id) {
@@ -101,6 +104,11 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
         OR state='sent' AND EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND x.data->'request'->>'status'='in_progress'
           AND EXISTS(SELECT 1 FROM jsonb_array_elements(x.data->'signerSecrets') s WHERE s->>'tokenHash' IS NOT NULL AND (s->>'sentGeneration')::integer<(s->>'linkGeneration')::integer))
         AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='invite_signer' AND j.data->>'requestId'=r.request_id))`, [batchId, now])).rowCount ?? 0;
+    },
+    async emailsUsed(day, addresses) {
+      const names = new Map(addresses.map(address => [createHash('sha256').update(address.toLowerCase()).digest('hex'), address.toLowerCase()]));
+      const hits = new Map((await q('SELECT recipient,hits FROM esign.email_allowances WHERE day=$1 AND recipient=ANY($2::text[])', [day, ['', 'batches', 'reminders', ...names.keys()]])).rows.map(row => [row.recipient as string, row.hits as number]));
+      return { account: hits.get('') ?? 0, batches: hits.get('batches') ?? 0, reminders: hits.get('reminders') ?? 0, addresses: new Map([...names].map(([name, address]) => [address, hits.get(name) ?? 0])) };
     },
     async findSentRows(fingerprints, since) {
       return (await q(`SELECT r.fingerprint,max(r.changed_at) AS at FROM esign.batch_rows r JOIN esign.batches x ON x.account_id=r.account_id AND x.id=r.batch_id

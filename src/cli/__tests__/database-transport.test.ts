@@ -16,6 +16,7 @@ it('operator commands refuse insecure database addresses before connecting and w
     ['delete-request',account,request,'Test reason'],
     ['delete-document',account,document,'Test reason'],
     ['end-failed',account,request,'Test reason'],
+    ['delete-batch',account,'bat_'+'a'.repeat(26),'Test reason'],
     ['reissue-links'],
   ]){
     await expect(run(process.execPath,['dist/cli/index.js',...args],{env,timeout:3000}))

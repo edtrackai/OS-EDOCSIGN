@@ -2,6 +2,7 @@ import { translateDatabaseError, translateDriverError } from './errors.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import { addLooks } from './looks.js';
+import { emailShares } from '../batches/check.js';
 import { BATCH_TABLES, batchCleanUp, batchFunctions, batchIndexes, batchRights, batchTables, batchTx, deleteBatch, forgetBatchRow } from './batches.js';
 import { MEMBER_TABLES, memberCleanUp, memberFunctions, memberIndexes, memberRights, memberStanding, memberTables, memberTx } from './members.js';
 import { contacted, evidenceTime, nextReminder } from '../lifecycle/evidence-state.js';
@@ -290,8 +291,8 @@ const storageUsageSql = `SELECT
 const storageLockSql = "SELECT pg_advisory_xact_lock(hashtextextended('esign.blob:' || $1,0))";
 
 export interface EmailAccountTx extends AccountTx {
-  /** All reminders together get at most half of the account's allowance, so the other half is there for invitations. A quarter of what one address may get is left too. */
-  reserveEmails(recipients:readonly string[],now:string,accountLimit:number,reminder?:boolean):Promise<void>;
+  /** What goes out by itself has shares of its own, see `emailShares`, so that something is always left for what a person sends. */
+  reserveEmails(recipients:readonly string[],now:string,accountLimit:number,share?:'reminders'|'batches'):Promise<void>;
   lastEvidenceAt(id:string):Promise<string|null>;
   putRecordBlob(key:string,bytes:Uint8Array):Promise<void>;
 }
@@ -377,7 +378,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       await q('SELECT esign.insert_account($1,$2)',[customer.id,customer]);
       return customer.id;
     },
-    async reserveEmails(recipients,now,accountLimit,reminder=false){
+    async reserveEmails(recipients,now,accountLimit,share){
       if(!recipients.length)return;
       if(!Number.isSafeInteger(accountLimit)||accountLimit<0)throw new Error('Invalid email allowance');
       const day=now.slice(0,10);
@@ -389,12 +390,13 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       }
       counts.set('',recipients.length);
       // Their own count. All other names here are empty or 64 figures long.
-      if(reminder)counts.set('reminders',recipients.length);
+      if(share)counts.set(share,recipients.length);
+      const shares=emailShares(accountLimit),hits=async(recipient:string)=>Number((await q('SELECT hits FROM esign.email_allowances WHERE day=$1 AND recipient=$2',[day,recipient])).rows[0]?.hits??0);
+      if(share&&await hits('reminders')+await hits('batches')+recipients.length>shares.together)throw new EsignError('email_limit');
       // Everything is checked before anything is counted, because a reminder that has to wait goes on with this transaction.
       for(const [recipient,count] of counts){
-        const limit=recipient==='reminders'?Math.floor(accountLimit/2):recipient?LIMITS.emailsPerRecipientPerDay-(reminder?4:0):accountLimit;
-        const used=Number((await q('SELECT hits FROM esign.email_allowances WHERE day=$1 AND recipient=$2',[day,recipient])).rows[0]?.hits??0);
-        if(used+count>limit)throw new EsignError('email_limit');
+        const limit=recipient==='reminders'||recipient==='batches'?shares[recipient]:recipient?share?shares.address:LIMITS.emailsPerRecipientPerDay:accountLimit;
+        if(await hits(recipient)+count>limit)throw new EsignError('email_limit');
       }
       for(const [recipient,count] of counts)
         await q('INSERT INTO esign.email_allowances VALUES($1,$2,$3,$4) ON CONFLICT(account_id,day,recipient) DO UPDATE SET hits=email_allowances.hits+excluded.hits',[account,day,recipient,count]);
@@ -423,6 +425,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       const used = BigInt((await q(storageUsageSql,[account])).rows[0].used);
       if (used + BigInt(size) + 1048576n > BigInt(limitBytes)) throw new EsignError('storage_limit');
     },
+    async storageUsed(){return Number((await q(storageUsageSql,[account])).rows[0].used);},
     async insertRequest(r) {
       check(r);
       // Creation has already acquired the account reservation. Recheck after the document lock.

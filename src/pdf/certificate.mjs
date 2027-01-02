@@ -230,6 +230,7 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   text('Sender name supplied with the request', name(input.senderName));
   text('Account recorded by the service', name(input.account.name));
   text('Statement accepted with the supplied name', name(statement.agreedBy));
+  if (input.sentTogether) write('note', 'Sent together with other documents, by one confirmation of the sender.');
   fact('Signatures', count === 1 ? 'The only signer has signed' : `All ${count} signers have signed`);
   fact('Last signature recorded by the service', readable(input.allSignedAt));
   if (input.filledIn) write('note', 'Signers filled in some boxes themselves. What they filled in is listed with each signer, in quotation marks. Letters that cannot be printed stand there as codes. The service does not check whether it is true. Everybody was shown what people with an earlier place in the signing order had filled in. People with the same place in the order did not see what the others filled in.');
