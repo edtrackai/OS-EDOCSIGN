@@ -392,6 +392,8 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL",[id,now]);
     },
     async endOfficeSessionsOf(personId,now,except){
+      // One at a time for each person, so that two links made at the same moment cannot both stay valid in different roles.
+      await q('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['office:'+account+':'+personId]);
       return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND ($3::text IS NULL OR data->>'role'<>$3)",[personId,now,except??null])).rowCount??0;
     },
     async lastEvidenceAt(id){

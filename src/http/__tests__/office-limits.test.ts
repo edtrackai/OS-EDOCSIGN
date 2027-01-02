@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { EsignError, type OfficeCaller, type OfficeSessionService } from '../../contract/index.js';
 import { LINK_BODY_LIMITS, OFFICE_BODY_LIMITS, OFFICE_UPLOAD_LIMITS } from '../index.js';
+import { stalledDownload } from './download-socket.js';
 import { apiKey, fixture, id } from './fixture.js';
 
 // What one user of the connected software can do to everybody else: nothing.
@@ -100,6 +101,36 @@ it('limits one company and all of them together, apart from the signing links',a
     await until(()=>!!again.reply);
     expect(again.reply).toMatch(/^HTTP\/1\.1 400 /);
   }finally{for(const {socket} of senders)socket.destroy();await f.close();}
+});
+
+// Windows takes the whole answer out of the service's hands at once, so there is nothing to see there.
+it.skipIf(process.platform==='win32')('limits answers that nobody reads, and ends them',async()=>{
+  const s=sessions(),f=await fixture(undefined,undefined,{office:s.office,officeAnswerLimits:{total:4,perAccount:3,perPerson:2,ms:1500}}),sockets:Socket[]=[];
+  const title='a'.repeat(20*1024*1024),peers:{port:number|undefined;socket:Socket}[]=[];
+  f.server.on('connection',(socket:Socket)=>{peers.push({port:socket.remotePort,socket});});
+  f.signing.listOfficeRequests.mockImplementation(async(caller:OfficeCaller)=>({data:[{title:caller.person.id==='quick'?'short':title}],nextCursor:null}));
+  const calls=()=>f.signing.listOfficeRequests.mock.calls.length;
+  const stall=async(person:string)=>{const before=calls();sockets.push(stalledDownload(f.baseUrl,'/office/requests',token(person)));await until(()=>calls()>before);await settle();};
+  const list=(person:string)=>f.call('/office/requests',{headers:{authorization:'Bearer '+token(person)}}).then(async response=>{await response.arrayBuffer();return response.status;});
+  try{
+    await stall('ann-own');await stall('ann-own');
+    expect([await list('ann-own'),await list('quick-own')]).toEqual([503,200]);
+    await stall('bob-own');
+    expect([await list('quick-own'),await list('quick-other')]).toEqual([503,200]);
+    await stall('eve-other');
+    expect(await list('quick-third')).toBe(503);
+    expect(calls()).toBe(6);
+    // Nobody read anything, so the service closes them and everybody has a place again.
+    const mine=new Set(sockets.map(socket=>socket.localPort));
+    await until(()=>peers.filter(peer=>mine.has(peer.port)).every(peer=>peer.socket.destroyed));
+    expect([await list('quick-own'),await list('quick-third')]).toEqual([200,200]);
+  }finally{for(const socket of sockets)socket.destroy();await f.close();}
+});
+
+it('gives the office list in small pages',async()=>{
+  const s=sessions(),f=await fixture(undefined,undefined,{office:s.office});
+  const list=(limit:number)=>f.call('/office/requests?limit='+limit,{headers:{authorization:'Bearer '+token('ann-own')}}).then(response=>response.status);
+  try{expect([await list(25),await list(26)]).toEqual([200,400]);}finally{await f.close();}
 });
 
 it('ends bodies and uploads that do not arrive in time',async()=>{

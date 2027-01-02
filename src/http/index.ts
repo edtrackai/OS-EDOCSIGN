@@ -20,13 +20,14 @@ interface Dependencies {
   proofSigner: c.ProofSigner;
   downloadTimeouts?: DownloadTimeouts;
   linkBodyLimits?: LinkBodyLimits;
-  officeBodyLimits?: OfficeBodyLimits;
+  officeBodyLimits?: OfficeLimits;
+  officeAnswerLimits?: OfficeLimits;
   officeUploadLimits?: OfficeUploadLimits;
   trustProxy?: boolean | number | string | string[] | ((ip: string, hop: number) => boolean);
 }
 
 export interface LinkBodyLimits { readonly total: number; readonly perAddress: number; readonly ms: number }
-export interface OfficeBodyLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
+export interface OfficeLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
 export interface OfficeUploadLimits { readonly total: number; readonly perAccount: number; readonly ms: number; readonly idleMs: number }
 
 const descriptionJson = JSON.stringify(openapi());
@@ -74,8 +75,8 @@ async function withUploadSlot(req: Request, res: Response, caller: c.Caller, off
   const count = accountUploads.get(accountId) ?? 0;
   if (activeUploads >= 8 || count >= 3 ||
       (person !== undefined && (activeUploads >= office.total || count >= office.perAccount || personUploads.has(person)))) {
-    // A browser only sees the answer when the connection stays open while it finishes sending. The server
-    // allows that as long as the data keeps coming, so nobody can hold many connections this way.
+    // A browser only sees the answer when the connection stays open while it finishes sending. The rule for
+    // unread bodies in the server allows that for a short time, and only while the data keeps coming.
     if (person === undefined) {
       res.set('Connection','close');
       await discardRefusedUpload(req);
@@ -142,14 +143,57 @@ function readBody(req: Request, res: Response): Promise<void> {
 // leave connections for everyone else. The two kinds have their own places.
 export const LINK_BODY_LIMITS = { total: 128, perAddress: 16, ms: 120_000 } as const;
 export const OFFICE_BODY_LIMITS = { total: 96, perAccount: 24, perPerson: 4, ms: 60_000 } as const;
-function boundedBodyReader(limits: { readonly total: number; readonly ms: number }) {
+// Somebody who asks and never reads the answer holds a connection and the answer in memory.
+export const OFFICE_ANSWER_LIMITS = { total: 64, perAccount: 24, perPerson: 8, ms: 60_000 } as const;
+type Places = [who: string, most: number][];
+const officePlaces = (caller: c.Caller, limits: OfficeLimits): Places =>
+  [['person:' + personKey(caller), limits.perPerson], ['account:' + caller.accountId, limits.perAccount]];
+
+/** Takes a place for everybody named, or refuses. The result gives the place back. */
+function boundedPlaces(most: number) {
   let total = 0;
   const active = new Map<string, number>();
-  /** `places` names who is sending, with how many unfinished bodies each of those may have. */
-  return async (req: Request, res: Response, places: [who: string, most: number][]): Promise<void> => {
-    if (total >= limits.total || places.some(([who, most]) => (active.get(who) ?? 0) >= most)) throw new c.EsignError('unavailable');
+  return (places: Places): (() => void) => {
+    if (total >= most || places.some(([who, limit]) => (active.get(who) ?? 0) >= limit)) throw new c.EsignError('unavailable');
     total++;
     for (const [who] of places) active.set(who, (active.get(who) ?? 0) + 1);
+    return () => {
+      total--;
+      for (const [who] of places) {
+        const left = active.get(who)! - 1;
+        if (left) active.set(who, left); else active.delete(who);
+      }
+    };
+  };
+}
+
+/** Runs a call whose answer is JSON. Its place is free when the work is done and the answer was taken or given up. */
+function boundedAnswers(limits: OfficeLimits) {
+  const take = boundedPlaces(limits.total);
+  return async (res: Response, caller: c.Caller, work: () => Promise<void>): Promise<void> => {
+    if (res.destroyed) return;
+    const release = take(officePlaces(caller, limits));
+    let working = true, answered = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = () => {
+      if (answered) return;
+      answered = true; clearTimeout(timer);
+      if (!working) release();
+    };
+    res.once('finish', end); res.once('close', end);
+    try { await work(); }
+    finally {
+      working = false;
+      if (answered) release();
+      else timer = setTimeout(() => res.destroy(), limits.ms);
+    }
+  };
+}
+
+function boundedBodyReader(limits: { readonly total: number; readonly ms: number }) {
+  const take = boundedPlaces(limits.total);
+  return async (req: Request, res: Response, places: Places): Promise<void> => {
+    const release = take(places);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([readBody(req, res), new Promise<never>((_, reject) => {
@@ -157,11 +201,7 @@ function boundedBodyReader(limits: { readonly total: number; readonly ms: number
       })]);
     } finally {
       clearTimeout(timer);
-      total--;
-      for (const [who] of places) {
-        const left = active.get(who)! - 1;
-        if (left) active.set(who, left); else active.delete(who);
-      }
+      release();
     }
   };
 }
@@ -284,9 +324,9 @@ function send(res: Response, status: number, body: unknown) {
 }
 
 export function createHttpApp({ signing, keys, office, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
-  officeBodyLimits = OFFICE_BODY_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
+  officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
-  const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits);
+  const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
   const readLinkBody = (req: Request, res: Response, address: string) => linkBody(req, res, [[address, linkBodyLimits.perAddress]]);
   const active=new Map<Promise<unknown>,Record<string,unknown>>();
   let draining=false;
@@ -481,7 +521,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       if (name !== 'listOfficeRequests') parse(empty, req.query);
       if (name === 'createOfficeDraft' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
-        await officeBody(req, res, [['person:' + personKey(caller), officeBodyLimits.perPerson], ['account:' + caller.accountId, officeBodyLimits.perAccount]]);
+        await officeBody(req, res, officePlaces(caller, officeBodyLimits));
         await stillAllowed();
       } else rejectBody(req);
       if (name === 'readOfficeFile') {
@@ -492,16 +532,18 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       }
       if (name === 'createOfficeDraft') {
         const input = parse(c.OfficeDraftSchema, req.body);
-        const answer = await createIdempotent(caller, ownKey(), sha(canonical([route.method, route.path, req.body])), route.status,
-          account => signing.createOfficeDraft(caller, input, caller.metadata, network, account));
-        send(res, answer.status, answer.body);
+        await answerOffice(res, caller, async () => {
+          const answer = await createIdempotent(caller, ownKey(), sha(canonical([route.method, route.path, req.body])), route.status,
+            account => signing.createOfficeDraft(caller, input, caller.metadata, network, account));
+          send(res, answer.status, answer.body);
+        });
         return;
       }
       const work = async (): Promise<unknown> => {
         switch (name) {
           case 'openOffice': return office.view(caller);
           case 'endOffice': return office.end(caller);
-          case 'listOfficeRequests': return signing.listOfficeRequests(caller, parse(c.ListRequestsQuerySchema, req.query));
+          case 'listOfficeRequests': return signing.listOfficeRequests(caller, parse(c.OfficeListQuerySchema, req.query));
           case 'getOfficeRequest': return signing.getOfficeRequest(caller, requestId);
           case 'openOfficePlacement': return signing.openOfficePlacement(caller, requestId);
           case 'saveOfficePlacement': return signing.saveOfficePlacement(caller, requestId, parse(c.SavePlacementSchema, req.body), network);
@@ -514,7 +556,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           case 'listOfficeEvidence': return signing.listEvidence(caller, requestId);
         }
       };
-      send(res, route.status, await work());
+      await answerOffice(res, caller, async () => { send(res, route.status, await work()); });
     }));
   }
 

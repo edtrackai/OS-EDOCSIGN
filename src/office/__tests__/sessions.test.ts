@@ -51,6 +51,12 @@ test.skipIf(!databaseUrl)('a link works once, a session ends in every way it sho
     const demoted = await t.open(person('boss'));
     for (const user of [boss, alsoBoss]) await refused(user.call('openOffice'), 401, 'office_session_ended');
     expect((await demoted.ok('openOffice')).role).toBe('sender');
+    // Also when the software asks for both at the same moment: only one role is left.
+    for (let round = 0; round < 8; round++) {
+      const links = await Promise.all([t.link(person('both' + round), { role: 'manager' }), t.link(person('both' + round))]);
+      expect((await Promise.all(links.map(link => t.start(link.code)))).map(response => response.status).sort()).toEqual([201, 401]);
+    }
+    await admin.query('DELETE FROM esign.rate_limits');
 
     const left = await t.open(person('left')), again = await t.open(person('left')), unused = await t.link(person('left')), stays = await t.open(person('stays'));
     const other = await t.f.account(t.service);

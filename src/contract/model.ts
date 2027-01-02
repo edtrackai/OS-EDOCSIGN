@@ -458,6 +458,8 @@ export const ListRequestsQuerySchema = z
   })
   .strict();
 export type ListRequestsQuery = z.infer<typeof ListRequestsQuerySchema>;
+/** Any user of the connected software can ask for this, so a page stays small. */
+export const OfficeListQuerySchema = ListRequestsQuerySchema.extend({ limit: z.coerce.number().int().min(1).max(25).default(25) }).strict();
 
 export interface Page<T> {
   data: T[];
