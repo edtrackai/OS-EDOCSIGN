@@ -5,6 +5,7 @@ import { createPostgresStore, createPostgresBlobStore, migrate, SCHEMA_VERSION }
 import { createSigningService, realClock, realIds } from './lifecycle/index.js';
 import { createProofSigner } from './keys/proof.js';
 import { createApiKeyService } from './keys/index.js';
+import { createTemplateService } from './templates/index.js';
 import { createOfficeSessionService } from './office/index.js';
 import { createWebhookService, retryDelaySeconds } from './webhooks/index.js';
 import { createHttpApp } from './http/index.js';
@@ -68,7 +69,8 @@ export async function startService(config: Config, options: {
     const keys = createApiKeyService({ store, clock, ids });
     const webhooks = createWebhookService({ store, clock, ids, logger, encryptionKey: config.encryptionKey, ...options.webhook });
     const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl });
-    const app = createHttpApp({ signing, keys, office, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy });
+    const templates = createTemplateService({ store, pdf, clock, ids });
+    const app = createHttpApp({ signing, keys, office, templates, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
       { start: () => { if (options.runWorker !== false) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);

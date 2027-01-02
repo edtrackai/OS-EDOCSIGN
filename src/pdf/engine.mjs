@@ -916,6 +916,7 @@ async function seal(pdf, geometries) {
       if (event.signature.nameDifferenceStatement) write(event.signature.nameDifferenceStatement);
     }
     if (event.files) { write('Sealed SHA-256'); write(event.files.sealedSha256); write('Certificate SHA-256'); write(event.files.certificateSha256); }
+    if (event.template) write(`Made from template: ${event.template.id}, version ${event.template.version}`);
     if (event.reason) write(`Reason: ${event.reason}`);
     if (event.userAgent) write(`User-agent reported by the client: ${event.userAgent}`);
     if (event.statement) {

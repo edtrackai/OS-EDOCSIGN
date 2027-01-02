@@ -8,7 +8,7 @@ import { API_ROUTES, SENDER_CONFIRMATION, type ApiRouteName, type ApiScope, type
 import { createClient, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { officeFixture, people, refused, words, finished, file } from './fixture.js';
 
-const everything: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage', 'sessions:create', 'sessions:create_manager', 'accounts:manage'];
+const everything: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage', 'templates:read', 'templates:write', 'sessions:create', 'sessions:create_manager', 'accounts:manage'];
 
 /** Two pieces of software that use the same signing service, each with one key for all its customers. */
 async function products() {
@@ -30,7 +30,7 @@ async function products() {
 }
 async function call(base: string, name: ApiRouteName, apiKey: string, headers: [string, string][] = []) {
   const route = API_ROUTES[name], id = 'a'.repeat(26);
-  const path = route.path.replace(':documentId', 'doc_' + id).replace(':requestId', 'req_' + id).replace(':endpointId', 'whe_' + id).replace(':file', 'sealed').replace(':accountReference', 'customer-1');
+  const path = route.path.replace(':documentId', 'doc_' + id).replace(':requestId', 'req_' + id).replace(':endpointId', 'whe_' + id).replace(':templateId', 'tpl_' + id).replace(':file', 'sealed').replace(':accountReference', 'customer-1');
   const body = name === 'uploadDocument' ? '%PDF-1.7' : route.method === 'POST' || route.method === 'PUT' ? '{}' : undefined;
   return fetch(base + path, { method: route.method, ...(body === undefined ? {} : { body }),
     headers: [['authorization', 'Bearer ' + apiKey], ['idempotency-key', randomUUID()], ...(body === undefined ? [] : [['content-type', name === 'uploadDocument' ? 'application/pdf' : 'application/json'] as [string, string]]), ...headers] });
@@ -62,7 +62,7 @@ test.skipIf(!databaseUrl)('a product key works only in an account that the call 
     }
     expect((await admin.query('SELECT count(*)::int AS n FROM esign.office_sessions')).rows[0].n).toBe(before);
     // Nothing of the product's own account was ever used.
-    for (const table of ['documents', 'requests', 'endpoints', 'office_sessions'])
+    for (const table of ['documents', 'requests', 'endpoints', 'office_sessions', 'templates'])
       expect((await admin.query(`SELECT 1 FROM esign.${table} WHERE account_id=$1`, [one.accountId])).rowCount, table).toBe(0);
     // The key still needs the scope of what it asks for.
     const narrow = await t.service.keys.createKey({ accountId: one.accountId, label: 'Screens only', scopes: ['accounts:manage', 'sessions:create'], expiresAt: null });

@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   API_ROUTES,
+  CreateRequestFromTemplateSchema,
   CreateSignatureRequestSchema,
+  CreateTemplateSchema,
   CreateWebhookEndpointSchema,
   EsignError,
   LINK_ROUTES,
+  OfficeTemplateDraftSchema,
+  OfficeTemplateSchema,
   PATH_ID_KINDS,
   SENDER_CONFIRMATION,
+  SaveTemplateSchema,
   SubmitSignatureSchema,
   pageUrl,
 } from '../index.js';
@@ -78,6 +83,53 @@ describe('creating a signature request', () => {
 
   it('refuses unknown fields', () => {
     expect(paths(request({ accountId: 'acc_someone_else' }))).toEqual(['']);
+  });
+});
+
+describe('templates', () => {
+  const roles = [{ key: 'landlord', label: 'Landlord', order: 1 }, { key: 'tenant', label: 'Tenant', order: 2 }];
+  const fields = [{ signer: 'landlord', type: 'signature', ...box }, { signer: 'tenant', type: 'signature', ...box, x: 200 }];
+  const template = (overrides: Record<string, unknown> = {}) => ({ name: 'Lease', documentId, title: 'Lease', roles, placement: { mode: 'fields', fields }, ...overrides });
+  const wrong = (schema: { safeParse(value: unknown): { success: boolean; error?: { issues: { path: PropertyKey[] }[] } } }, value: unknown) =>
+    schema.safeParse(value).error?.issues.map((issue) => issue.path.join('.')) ?? [];
+
+  it('keep only what can be used as it is', () => {
+    expect(wrong(CreateTemplateSchema, template({ reference: 'lease-2027' }))).toEqual([]);
+    expect(CreateTemplateSchema.parse(template({ placement: undefined }))).toMatchObject({ placement: { mode: 'signature_page' }, expiresInDays: 14 });
+    expect(wrong(CreateTemplateSchema, template({ roles: [], placement: undefined }))).toEqual(['roles']);
+    expect(wrong(CreateTemplateSchema, template({ roles: [roles[0], roles[0]], placement: undefined }))).toEqual(['roles.1.key']);
+    expect(wrong(CreateTemplateSchema, template({ placement: { mode: 'fields', fields: [fields[0]] } }))).toEqual(['roles.1']);
+    expect(wrong(CreateTemplateSchema, template({ roles: [roles[0]] }))).toEqual(['placement.fields.1.signer']);
+    expect(wrong(CreateTemplateSchema, template({ reference: '../lease' }))).toEqual(['reference']);
+    // A confirmation is given for one document at a time, and people are never part of a template.
+    expect(wrong(CreateTemplateSchema, template({ senderConfirmation: confirmation }))).toEqual(['']);
+    expect(wrong(CreateTemplateSchema, template({ roles: [{ ...roles[0], email: 'ada@example.com' }], placement: undefined }))).toEqual(['roles.0']);
+  });
+  it('can only get a reference from the connected software, and never another one', () => {
+    expect(wrong(OfficeTemplateSchema, template())).toEqual([]);
+    expect(wrong(OfficeTemplateSchema, template({ reference: 'lease' }))).toEqual(['']);
+    expect(wrong(SaveTemplateSchema, template({ baseVersion: 1 }))).toEqual([]);
+    expect(wrong(SaveTemplateSchema, template({ baseVersion: 1, reference: 'lease' }))).toEqual(['']);
+    for (const baseVersion of [undefined, 0, 1.5, 2 ** 31, '1']) expect(wrong(SaveTemplateSchema, template({ baseVersion }))).toEqual(['baseVersion']);
+  });
+  it('are used with one person for each role, and always with the confirmation', () => {
+    const people = [{ role: 'landlord', name: 'Ada', email: 'ada@example.com' }, { role: 'tenant', name: 'Ben', email: 'ben@example.com' }];
+    const use = (overrides: Record<string, unknown> = {}) => ({ template: { reference: 'lease' }, people, senderName: 'Example Ltd', senderConfirmation: confirmation, ...overrides });
+    const extra = (key: string) => ({ key, name: 'Cat', email: 'cat@example.com' });
+    expect(CreateRequestFromTemplateSchema.parse(use())).toMatchObject({ send: true, signaturePage: false, extraPeople: [] });
+    expect(wrong(CreateRequestFromTemplateSchema, use({ senderConfirmation: undefined }))).toEqual(['senderConfirmation']);
+    expect(wrong(CreateRequestFromTemplateSchema, use({ people: [people[0], people[0]] }))).toEqual(['people.1.role']);
+    expect(wrong(CreateRequestFromTemplateSchema, use({ extraPeople: [extra('witness'), extra('witness')] }))).toEqual(['extraPeople.1.key']);
+    expect(wrong(CreateRequestFromTemplateSchema, use({ extraPeople: [extra('tenant')] }))).toEqual(['extraPeople.0.key']);
+    expect(wrong(CreateRequestFromTemplateSchema, use({ extraPeople: Array.from({ length: 19 }, (_, i) => extra('e' + i)) }))).toEqual(['extraPeople']);
+    const id = `tpl_${'a'.repeat(26)}`;
+    for (const bad of [{}, { id, reference: 'lease' }, { id: documentId }, { reference: 'lease', version: 0 }, { id, version: 2 ** 31 }, 'lease'])
+      expect(wrong(CreateRequestFromTemplateSchema, use({ template: bad }))).toEqual([expect.stringMatching(/^template/)]);
+    // The office screens always say which version the person saw.
+    const draft = { template: { id, version: 2 }, people, senderName: 'Example Ltd', title: 'Lease', message: '', expiresInDays: 14 };
+    expect(wrong(OfficeTemplateDraftSchema, draft)).toEqual([]);
+    expect(wrong(OfficeTemplateDraftSchema, { ...draft, template: { id } })).toEqual(['template.version']);
+    expect(wrong(OfficeTemplateDraftSchema, { ...draft, send: true })).toEqual(['']);
   });
 });
 

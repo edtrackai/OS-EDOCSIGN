@@ -57,8 +57,12 @@ export async function accessFixture() {
     await admin.query("UPDATE esign.requests SET data=jsonb_set(data,'{request,problem}','\"completion_failed\"') WHERE account_id=$1 AND id=$2",[account.accountId,completing.id]);
     await service.store.forAccount(account.accountId,tx=>tx.enqueue({kind:'finalise_request',accountId:account.accountId,requestId:completing.id},'2099-01-01T00:00:00Z'));
     await admin.query("UPDATE esign.jobs SET failed=true WHERE account_id=$1 AND data->>'requestId'=$2 AND data->>'kind'='finalise_request'",[account.accountId,completing.id]);
+    const templateInput=(name:string)=>({name:label+' '+name,documentId:document.id,title:label+' from a template',roles:[{key:'s0',label:'First',order:1}]});
+    const template=await account.client.createTemplate({...templateInput('template'),reference:label});
+    const fromTemplate=(wanted:{id:string;version?:number}|{reference:string;version?:number})=>({template:wanted,senderName:'Sender',send:false,senderConfirmation:confirmation,
+      people:[{role:'s0',name:label+' Person',email:label+'-from-template@example.com'}]});
     const endpoint=await account.client.addWebhook('https://example.com/'+label,['request.completed']);
-    return {...account,keys,document,input,draft,placement,sendDraft,voidDraft,active,activeLink,declined,declineLink,terminalDeclined,finished,files,expired,completing,voided,endpoint};
+    return {...account,keys,document,input,draft,placement,sendDraft,voidDraft,active,activeLink,declined,declineLink,terminalDeclined,finished,files,expired,completing,voided,endpoint,template,templateInput,fromTemplate};
   }
   try{
     const a=await seed('alpha'),b=await seed('beta');

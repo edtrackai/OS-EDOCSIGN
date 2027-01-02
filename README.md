@@ -308,6 +308,13 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/signature-requests/{requestId}/void` | requests:write |
 | `GET /v1/signature-requests/{requestId}/evidence` | requests:read |
 | `GET /v1/signature-requests/{requestId}/files/{file}` | requests:read |
+| `POST /v1/signature-requests/from-template` | requests:write |
+| `POST /v1/templates` | templates:write |
+| `GET /v1/templates` | templates:read |
+| `GET /v1/templates/{templateId}` | templates:read |
+| `POST /v1/templates/{templateId}/versions` | templates:write |
+| `POST /v1/templates/{templateId}/archive` | templates:write |
+| `POST /v1/templates/{templateId}/restore` | templates:write |
 | `PUT /v1/accounts/{accountReference}` | accounts:manage |
 | `POST /v1/office-sessions` | sessions:create |
 | `POST /v1/office-sessions/end` | sessions:create |

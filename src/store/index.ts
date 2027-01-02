@@ -7,10 +7,10 @@ import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
-const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers'];
+const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions'];
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Run as a separate administrative role with BYPASSRLS, against a dedicated database. */
@@ -42,6 +42,9 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE TABLE IF NOT EXISTS esign.office_sessions (LIKE esign.accounts INCLUDING ALL);
       -- account_id is the product's own account and id is what that product calls the customer, so one product cannot see another's.
       CREATE TABLE IF NOT EXISTS esign.customers (LIKE esign.accounts INCLUDING ALL);
+      CREATE TABLE IF NOT EXISTS esign.templates (LIKE esign.accounts INCLUDING ALL);
+      -- One row for each version. The service may add rows and never change or delete one.
+      CREATE TABLE IF NOT EXISTS esign.template_versions (account_id text, template_id text, version integer, data jsonb NOT NULL, PRIMARY KEY(account_id,template_id,version), FOREIGN KEY(account_id,template_id) REFERENCES esign.templates(account_id,id));
       CREATE TABLE IF NOT EXISTS esign.deletions (account_id text NOT NULL, kind text NOT NULL, id text NOT NULL, deleted_at timestamptz NOT NULL, reason text NOT NULL, PRIMARY KEY(account_id,kind,id));
       CREATE TABLE IF NOT EXISTS esign.rate_limits (id text PRIMARY KEY, started timestamptz NOT NULL, hits integer NOT NULL);
     `);
@@ -66,6 +69,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE UNIQUE INDEX IF NOT EXISTS office_sessions_code_idx ON esign.office_sessions ((data->>'codeHash'));
       CREATE UNIQUE INDEX IF NOT EXISTS office_sessions_token_idx ON esign.office_sessions ((data->>'tokenHash')) WHERE data->>'tokenHash' IS NOT NULL;
       CREATE INDEX IF NOT EXISTS office_sessions_person_idx ON esign.office_sessions (account_id,(data->'person'->>'id'));
+      CREATE UNIQUE INDEX IF NOT EXISTS templates_reference_idx ON esign.templates (account_id,(data->>'reference')) WHERE data->>'reference' IS NOT NULL;
       INSERT INTO esign.schema_version(singleton,version) VALUES(true,${SCHEMA_VERSION}) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version;
     `);
     for (const table of tables) {
@@ -82,7 +86,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ALTER TABLE esign.deletions ENABLE ROW LEVEL SECURITY;
       ALTER TABLE esign.deletions FORCE ROW LEVEL SECURITY;
       REVOKE ALL ON esign.deletions FROM PUBLIC, ${role};
-      GRANT UPDATE ON esign.keys, esign.requests, esign.endpoints, esign.idempotency, esign.email_allowances, esign.office_sessions TO ${role};
+      GRANT UPDATE ON esign.keys, esign.requests, esign.endpoints, esign.idempotency, esign.email_allowances, esign.office_sessions, esign.templates TO ${role};
       GRANT UPDATE (data) ON esign.accounts TO ${role};
       GRANT DELETE ON esign.endpoints, esign.idempotency TO ${role};
       GRANT USAGE ON SEQUENCE esign.evidence_seq_seq TO ${role};
@@ -287,6 +291,15 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     check(data);
     if (!(await q(`UPDATE esign.${table} SET data=$2 WHERE id=$1`, [id,data])).rowCount) throw new Error('Record not found');
   };
+  /** Until the transaction ends, an operator cannot delete this document. Refused when one already did. */
+  const keepDocument = async (id:string) => {
+    await q("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[account,id]);
+    const document:StoredDocument|null=await get('documents',id);
+    if(!document)throw new EsignError('not_found');
+    const keys=[...new Set([document.blobKey,document.presentedBlobKey])];
+    const present=(await q('SELECT count(*)::int AS present FROM esign.blobs WHERE account_id=$1 AND id=ANY($2::text[])',[account,keys])).rows[0].present;
+    if(present!==keys.length)throw new EsignError('not_found');
+  };
   const listStoredRequests = async (query:ListRequestsQuery,ownerId:string|null) => {
     let instant:string|null=null,id:string|null=null;
     const key=async()=> (await q('SELECT cursor_key FROM esign.schema_version')).rows[0]!.cursor_key as string;
@@ -369,12 +382,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async insertRequest(r) {
       check(r);
       // Creation has already acquired the account reservation. Recheck after the document lock.
-      await q("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[account,r.request.documentId]);
-      const document:StoredDocument|null=await get('documents',r.request.documentId);
-      if(!document)throw new EsignError('not_found');
-      const keys=[...new Set([document.blobKey,document.presentedBlobKey])];
-      const present=(await q('SELECT count(*)::int AS present FROM esign.blobs WHERE account_id=$1 AND id=ANY($2::text[])',[account,keys])).rows[0].present;
-      if(present!==keys.length)throw new EsignError('not_found');
+      await keepDocument(r.request.documentId);
       await insert('requests',r.request.id,r);
     },
     getRequest: id => get('requests',id),
@@ -396,6 +404,24 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
     },
     listStoredRequests,
+    async listTemplates(){return (await q("SELECT data FROM esign.templates ORDER BY lower(data->>'name'),id")).rows.map(r=>r.data);},
+    async getTemplate(by,lock){
+      return (await q(`SELECT data FROM esign.templates WHERE ${'id' in by?'id':"data->>'reference'"}=$1 ${lock===undefined?'':lock==='use'?'FOR SHARE':'FOR UPDATE'}`,['id' in by?by.id:by.reference])).rows[0]?.data??null;
+    },
+    async getTemplateVersion({id,version}){return (await q('SELECT data FROM esign.template_versions WHERE template_id=$1 AND version=$2',[id,version])).rows[0]?.data??null;},
+    async insertTemplate(t){
+      // One at a time for each account, so that the limit and the reference are checked against everything that counts.
+      await q("SELECT pg_advisory_xact_lock(hashtextextended('esign.template:' || $1,0))",[account]);
+      if(t.reference!==null&&await this.getTemplate({reference:t.reference}))throw new EsignError('template_reference_used');
+      if((await q('SELECT count(*)::integer AS count FROM esign.templates')).rows[0]?.count>=LIMITS.templates)throw new EsignError('template_limit');
+      await insert('templates',t.id,t);
+    },
+    updateTemplate: t => update('templates',t.id,t),
+    async insertTemplateVersion(v){
+      check(v);
+      await keepDocument(v.documentId);
+      await q('INSERT INTO esign.template_versions(account_id,template_id,version,data) VALUES($1,$2,$3,$4)',[account,v.templateId,v.version,v]);
+    },
     async insertOfficeSession(s){await insert('office_sessions',s.id,s);},
     async startOfficeSession(id,tokenHash,now){
       return !!(await q(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('tokenHash',$2::text,'startedAt',$3::text,'lastUsedAt',$3::text)
@@ -732,6 +758,8 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
       const notices=await pendingOutcomeNotices(admin,accountId,kind,id);
       if(!withoutNotices&&notices.waiting+notices.failed>0)throw new PendingNoticesError(notices.waiting,notices.failed);
       if((await admin.query("SELECT 1 FROM esign.requests WHERE account_id=$1 AND data->'request'->>'documentId'=$2 LIMIT 1",[accountId,id])).rowCount)throw new EsignError('invalid_state');
+      if((await admin.query("SELECT 1 FROM esign.template_versions WHERE account_id=$1 AND data->>'documentId'=$2 LIMIT 1",[accountId,id])).rowCount)
+        throw new EsignError('invalid_state',{issues:[{path:'template',message:'A template uses this PDF. Versions of a template are permanent, also when it was put away, so their PDF cannot be deleted.'}]});
       await admin.query('DELETE FROM esign.blobs WHERE account_id=$1 AND id=ANY($2::text[])',[accountId,[document.blobKey,document.presentedBlobKey]]);
       await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,id]);
     }

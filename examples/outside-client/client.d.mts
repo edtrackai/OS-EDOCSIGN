@@ -1,9 +1,10 @@
-import type { CreateSignatureRequestInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput } from '../../src/contract/index.js';
+import type { CreateRequestFromTemplateInput, CreateSignatureRequestInput, CreateTemplateInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput, SaveTemplateInput, Template, TemplateSummary } from '../../src/contract/index.js';
 export function sha256(bytes: Uint8Array): string;
 export function createClient(options: { baseUrl: string; apiKey: string; account?: string }): {
   uploadPdf(bytes: Uint8Array, filename: string, key?: string): Promise<Document>;
   getDocument(id: string): Promise<Document>;
   createRequest(input: Partial<CreateSignatureRequestInput> & Pick<CreateSignatureRequestInput, 'documentId' | 'title' | 'senderName' | 'signers' | 'senderConfirmation'>, key?: string): Promise<SignatureRequest>;
+  createRequestFromTemplate(input: Partial<CreateRequestFromTemplateInput> & Pick<CreateRequestFromTemplateInput, 'template' | 'people' | 'senderName' | 'senderConfirmation'>, key?: string): Promise<SignatureRequest>;
   getRequest(id: string): Promise<SignatureRequest>;
   listRequests(query?: string): Promise<Page<SignatureRequest>>;
   download(id: string, file: RequestFile): Promise<Uint8Array>;
@@ -13,6 +14,12 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   resendRequest(id: string): Promise<SignatureRequest>;
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
+  createTemplate(input: Partial<CreateTemplateInput> & Pick<CreateTemplateInput, 'name' | 'documentId' | 'title' | 'roles'>, key?: string): Promise<Template>;
+  listTemplates(): Promise<TemplateSummary[]>;
+  getTemplate(id: string, version?: number): Promise<Template>;
+  saveTemplate(id: string, input: Partial<SaveTemplateInput> & Pick<SaveTemplateInput, 'baseVersion' | 'name' | 'documentId' | 'title' | 'roles'>, key?: string): Promise<Template>;
+  archiveTemplate(id: string): Promise<TemplateSummary>;
+  restoreTemplate(id: string): Promise<TemplateSummary>;
   saveAccount(reference: string, name: string): Promise<CustomerAccount>;
   createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
   endOfficeSessions(personId: string): Promise<unknown>;

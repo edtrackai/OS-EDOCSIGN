@@ -4,7 +4,9 @@
  */
 import type {
   ApiScope,
+  CreateRequestFromTemplateInput,
   CreateSignatureRequestInput,
+  CreateTemplateInput,
   CreateWebhookEndpointInput,
   DeclineInput,
   Document,
@@ -20,6 +22,8 @@ import type {
   OfficeRole,
   OfficeSendInput,
   OfficeSessionLink,
+  OfficeTemplate,
+  OfficeTemplateDraftInput,
   OfficeView,
   Page,
   PageInfo,
@@ -37,7 +41,11 @@ import type {
   SigningView,
   SigningOutcome,
   SavePlacementInput,
+  SaveTemplateInput,
   SubmitSignatureInput,
+  Template,
+  TemplateSummary,
+  TemplateUse,
   WebhookEndpoint,
   WebhookEvent,
 } from './model.js';
@@ -190,6 +198,19 @@ export interface StoredRequest {
   proof: string | null;
 }
 
+export interface StoredTemplate extends TemplateSummary {
+  accountId: string;
+}
+
+/** Permanent: the database refuses to change or delete it. */
+export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'roles' | 'placement'> {
+  accountId: string;
+  templateId: string;
+  /** Who saved it. */
+  apiKeyId: string;
+  person?: OfficePerson;
+}
+
 /** One opening of the office screens by one person. Neither the code nor the token is stored, only their SHA-256. */
 export interface StoredOfficeSession {
   id: string;
@@ -317,6 +338,17 @@ export interface AccountTx {
   listRequests(query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
   /** The same list with the stored records. With `ownerId`, only what that office user made. */
   listStoredRequests(query: ListRequestsQuery, ownerId: string | null): Promise<Page<StoredRequest>>;
+
+  /** By name. At most `LIMITS.templates`. */
+  listTemplates(): Promise<StoredTemplate[]>;
+  /** With `lock`, until the transaction ends: `use` keeps it from being put away, `change` also keeps others from saving. */
+  getTemplate(by: { id: string } | { reference: string }, lock?: 'use' | 'change'): Promise<StoredTemplate | null>;
+  getTemplateVersion(use: TemplateUse): Promise<StoredTemplateVersion | null>;
+  /** Throws `template_limit` or `template_reference_used`. */
+  insertTemplate(template: StoredTemplate): Promise<void>;
+  updateTemplate(template: StoredTemplate): Promise<void>;
+  /** There is no update or delete for a version, on purpose. Throws `not_found` when its document was deleted. */
+  insertTemplateVersion(version: StoredTemplateVersion): Promise<void>;
 
   insertOfficeSession(session: StoredOfficeSession): Promise<void>;
   /** Uses up the code. False when it was already used or the session ended, so only one caller can win. */
@@ -474,6 +506,8 @@ export interface SigningService {
 
   /** With `tx`, the caller's own transaction is used, so the request and the idempotency record are saved together or not at all. */
   createRequest(caller: Caller, input: CreateSignatureRequestInput, origin: RequestOrigin, tx?: AccountTx): Promise<SignatureRequest>;
+  /** Uses the template's own PDF, without a copy. The result is an ordinary request. */
+  createRequestFromTemplate(caller: Caller, input: CreateRequestFromTemplateInput, origin: RequestOrigin, tx?: AccountTx): Promise<SignatureRequest>;
   getRequest(caller: Caller, requestId: string): Promise<SignatureRequest>;
   listRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
   replacePlacement(caller: Caller, requestId: string, placement: PlacementInput): Promise<SignatureRequest>;
@@ -488,6 +522,9 @@ export interface SigningService {
 
   /** Office screens. Each needs `caller.person`, and a sender can only reach their own records. */
   createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx): Promise<OfficeRequest>;
+  createOfficeDraftFromTemplate(caller: Caller, input: OfficeTemplateDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx): Promise<OfficeRequest>;
+  /** The presented PDF of a document, for a manager who places the boxes of a template. */
+  readOfficeDocument(caller: Caller, documentId: string): Promise<FileDownload>;
   getOfficeRequest(caller: Caller, requestId: string): Promise<OfficeRequest>;
   listOfficeRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<OfficeRequest>>;
   openOfficePlacement(caller: Caller, requestId: string): Promise<OfficePlacementView>;
@@ -556,6 +593,17 @@ export interface OfficeSessionService {
   authenticate(token: string): Promise<OfficeCaller | null>;
   view(caller: OfficeCaller): Promise<OfficeView>;
   end(caller: OfficeCaller): Promise<void>;
+}
+
+/** In the office screens only a manager can make, change or put away a template. Everybody can read them. */
+export interface TemplateService {
+  /** A sender does not see what was put away. */
+  list(caller: Caller): Promise<TemplateSummary[]>;
+  get(caller: Caller, templateId: string, version?: number): Promise<Template>;
+  getForOffice(caller: Caller, templateId: string): Promise<OfficeTemplate>;
+  create(caller: Caller, input: CreateTemplateInput, tx?: AccountTx): Promise<Template>;
+  save(caller: Caller, templateId: string, input: SaveTemplateInput, tx?: AccountTx): Promise<Template>;
+  setArchived(caller: Caller, templateId: string, archived: boolean): Promise<TemplateSummary>;
 }
 
 export interface WebhookService {

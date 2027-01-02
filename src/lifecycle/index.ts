@@ -5,12 +5,12 @@ import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../ma
 import {
   EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, signerConsentStatement, nameDifferenceStatement, SavePlacementSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
-  VoidRequestSchema, ListRequestsQuerySchema, OfficeDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
+  VoidRequestSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
-  StoredRequest, StoredDocument, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
+  StoredRequest, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -273,19 +273,29 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const {pages,filename}=await document(tx,r.request.documentId);
     return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages,filename};
   };
+  /** A corrected name can be too long for its box. That must not stop the correction: the sender places the boxes again. */
+  const fitting=async(tx:AccountTx,documentId:string,boxes:PlacementInput,signers:OfficeDraftInput['signers']):Promise<PlacementInput>=>{
+    try{pdf.assertPlacement((await document(tx,documentId)).pages,boxes,signers);return boxes;}
+    catch(error){if(error instanceof EsignError)return {mode:'signature_page'};throw error;}
+  };
   /** The boxes of a draft for its correction. They only fit the same document, and only count when everybody still signs somewhere. */
   const boxesFrom=async(tx:AccountTx,old:StoredRequest,draft:OfficeDraftInput):Promise<PlacementInput>=>{
     const {placement:before,signers,documentId}=old.request;
-    if(before.mode!=='fields'||documentId!==draft.documentId)return {mode:'signature_page'};
+    if(documentId!==draft.documentId)return {mode:'signature_page'};
+    if(before.mode!=='fields'){
+      // Extra people had moved the signatures of a template to a page at the end. Without them its boxes fit again.
+      // Anybody else who has that page chose it, or had a name that was too long.
+      const version=old.request.template&&await tx.getTemplateVersion(old.request.template);
+      const sameAs=(people:{key:string}[])=>people.length===version?.roles.length&&version.roles.every(role=>people.some(person=>person.key===role.key));
+      if(!version||sameAs(signers)||!sameAs(draft.signers))return {mode:'signature_page'};
+      return fitting(tx,documentId,version.placement,draft.signers);
+    }
     const fields=before.fields.flatMap(({id:_id,signerId,...box})=>{
       const signer=signers.find(s=>s.id===signerId)?.key;
       return signer!==undefined&&draft.signers.some(s=>s.key===signer)?[{...box,signer}]:[];
     });
     if(!draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature')))return {mode:'signature_page'};
-    // A corrected name can be too long for its box. That must not stop the correction: the sender places the boxes again.
-    try{pdf.assertPlacement((await document(tx,documentId)).pages,{mode:'fields',fields},draft.signers);}
-    catch(error){if(error instanceof EsignError)return {mode:'signature_page'};throw error;}
-    return {mode:'fields',fields};
+    return fitting(tx,documentId,{mode:'fields',fields},draft.signers);
   };
   const proofDownload=(r:StoredRequest):FileDownload=>{
     const bytes=Buffer.from(required(r.proof,'not_ready'));
@@ -315,20 +325,38 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const characters=Array.from(text);
     return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
   };
-  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement']) => {
-    const d=await ownDocument(tx,c,input.documentId);
+  /** `template` also allows its PDF, which belongs to whoever made the template. Only pass one that was read from the store. */
+  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement'],template?:TemplateUse) => {
+    const d=await (template?document(tx,input.documentId):ownDocument(tx,c,input.documentId));
     // Both creation paths take the account reservation before locking the document.
     await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
     const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
     const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
-      senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,
+      senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,...(template?{template}:{}),
       expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),
       hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
       placementRevision:0,placementTokenHash:null,placementTokenExpiresAt:null,placementTokenCreatedAt:null,sealedBlobKey:null,certificateBlobKey:null,proof:null};
     r.request.placement=placement(r,d,input.placement);
     await tx.insertRequest(r);
-    await evidence(tx,r,'created',{...actor(c,o),statement});
+    await evidence(tx,r,'created',{...actor(c,o),statement,...(template?{template}:{})});
     return r;
+  };
+  type FromTemplate=Pick<CreateRequestFromTemplateInput,'template'|'people'|'extraPeople'|'signaturePage'|'senderName'|'title'|'message'|'expiresInDays'|'metadata'>;
+  const fromTemplate = async (tx:AccountTx,c:Caller,o:RequestOrigin,{template:wanted,people,extraPeople,signaturePage,senderName,title,message,expiresInDays,metadata}:FromTemplate,statement:EvidenceEvent['statement']) => {
+    // Nobody can put it away between this check and the end of the transaction.
+    const template:StoredTemplate=required(await tx.getTemplate(wanted,'use'));
+    if(template.archived)throw new EsignError('template_archived');
+    const use={id:template.id,version:wanted.version??template.version};
+    const made:StoredTemplateVersion=required(await tx.getTemplateVersion(use));
+    const issues=people.flatMap(({role},index)=>made.roles.some(({key})=>key===role)?[]:[{path:`people.${index}.role`,message:'The template has no role with this key'}]);
+    for(const {key,label} of made.roles)if(!people.some(({role})=>role===key))issues.push({path:'people',message:`Nobody was named for ${label} (${key})`});
+    for(const [index,{key}] of extraPeople.entries())if(made.roles.some(role=>role.key===key))issues.push({path:`extraPeople.${index}.key`,message:'This is the key of a role. Name the person in people'});
+    if(extraPeople.length&&made.placement.mode==='fields'&&!signaturePage)
+      issues.push({path:'signaturePage',message:'The template has boxes for its own roles only. Set this to true to let everybody sign on a page at the end, or leave the extra people out'});
+    if(issues.length)throw new EsignError('invalid_request',{issues});
+    const signers=[...made.roles.map(({key,order})=>{const {name,email}=people.find(({role})=>role===key)!;return {key,name,email,order};}),...extraPeople];
+    return insertDraft(tx,c,o,{documentId:made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
+      placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,metadata},statement,use);
   };
   return {
     async uploadDocument(c,{filename,bytes},answer?:import('../store/index.js').UploadAnswer) {
@@ -354,6 +382,15 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       };
       return existingTx ? create(existingTx) : store.forAccount(c.accountId,create);
     },
+    async createRequestFromTemplate(c,input,o,existingTx) {
+      if(c.person)throw new EsignError('insufficient_scope');
+      const {senderConfirmation:confirmed,send:sendNow,...wanted}=parse(CreateRequestFromTemplateSchema,input);
+      const create=async(tx:AccountTx)=>{
+        const r=await fromTemplate(tx,c,o,wanted,senderConfirmation(confirmed.confirmedBy));
+        return sendNow?send(tx,r,c,o,{capacityChecked:true}):r.request;
+      };
+      return existingTx?create(existingTx):store.forAccount(c.accountId,create);
+    },
     getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>(await request(tx,c,id)).request),
     listRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
       const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),c.person?.role==='sender'?c.person.id:null);
@@ -368,11 +405,24 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const old=await lock(tx,c,replaces);
         if(old.owner?.id!==person.id)throw new EsignError('not_found');
         state(old.request.status==='draft');
-        const r=await insertDraft(tx,c,o,{...draft,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null);
+        // With another PDF it is no longer the template's document.
+        const template=draft.documentId===old.request.documentId?old.request.template:undefined;
+        const r=await insertDraft(tx,c,o,{...draft,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template);
         await terminate(tx,old,'voided',{...actor(c,o),reason:'Replaced by a corrected draft'});
         return officeRequest(c,r);
       };
       return existingTx?create(existingTx):store.forAccount(c.accountId,create);
+    },
+    createOfficeDraftFromTemplate(c,input,metadata,o,existingTx){
+      office(c);
+      const wanted=parse(OfficeTemplateDraftSchema,input);
+      const create=async(tx:AccountTx)=>officeRequest(c,await fromTemplate(tx,c,o,{...wanted,metadata},null));
+      return existingTx?create(existingTx):store.forAccount(c.accountId,create);
+    },
+    async readOfficeDocument(c,id){
+      if(office(c).role!=='manager')throw new EsignError('insufficient_scope');
+      const {presentedBlobKey,presentedSha256}=await store.forAccount(c.accountId,tx=>document(tx,id));
+      return streamBlob(c.accountId,presentedBlobKey,presentedSha256,LIMITS.presentedBytes,undefined,()=>store.forAccount(c.accountId,tx=>document(tx,id)));
     },
     getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officeRequest(c,await request(tx,c,id));}),
     listOfficeRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{

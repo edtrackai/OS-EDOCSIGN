@@ -6,6 +6,13 @@ const schemas = {
   uploadDocument: c.DocumentSchema,
   getDocument: c.DocumentSchema,
   createRequest: c.SignatureRequestSchema,
+  createRequestFromTemplate: c.SignatureRequestSchema,
+  createTemplate: c.TemplateSchema,
+  listTemplates: z.array(c.TemplateSummarySchema),
+  getTemplate: c.TemplateSchema,
+  saveTemplate: c.TemplateSchema,
+  archiveTemplate: c.TemplateSummarySchema,
+  restoreTemplate: c.TemplateSummarySchema,
   listRequests: z.object({ data: z.array(c.SignatureRequestSchema), nextCursor: z.string().nullable() }),
   getRequest: c.SignatureRequestSchema,
   replacePlacement: c.SignatureRequestSchema,
@@ -30,6 +37,9 @@ const schemas = {
 
 const inputs = {
   createRequest: c.CreateSignatureRequestSchema,
+  createRequestFromTemplate: c.CreateRequestFromTemplateSchema,
+  createTemplate: c.CreateTemplateSchema,
+  saveTemplate: c.SaveTemplateSchema,
   replacePlacement: c.ReplacePlacementSchema,
   voidRequest: c.VoidRequestSchema,
   saveAccount: c.SaveAccountSchema,
@@ -63,7 +73,8 @@ function errorResponse(status:number,codes:readonly c.ErrorCode[]) {
 const additionalErrors:Partial<Record<c.ApiRouteName|c.LinkRouteName,c.ErrorCode[]>> = {
   uploadDocument:['document_too_large','unsupported_media_type','document_unreadable','document_encrypted',
     'document_already_signed','document_too_many_pages','document_page_too_large','document_active_content','document_hidden_content','document_incomplete_appearance','storage_limit'],
-  createRequest:['field_out_of_bounds','storage_limit','email_limit'],
+  createRequest:['field_out_of_bounds','storage_limit','email_limit'],createRequestFromTemplate:['field_out_of_bounds','storage_limit','email_limit','template_archived'],
+  createTemplate:['field_out_of_bounds','template_limit','template_reference_used'],saveTemplate:['field_out_of_bounds','template_archived','template_changed'],
   replacePlacement:['invalid_state','field_out_of_bounds'],
   createPlacementSession:['invalid_state'],sendRequest:['invalid_state','storage_limit','email_limit'],resendRequest:['invalid_state','email_limit'],voidRequest:['invalid_state'],
   readFile:['not_ready','document_too_large'],
@@ -86,6 +97,7 @@ export function openapi() {
     if ('idempotent' in route) parameters.push({ in: 'header', name: 'Idempotency-Key', required: true, description: 'Account-scoped retry key; reuse the same key and body when retrying. A different body or an in-progress request can return 409.', schema: { type: 'string', minLength:1, maxLength: 200, pattern:'^[!-~]+$' } });
     if ('scope' in route && name !== 'saveAccount') parameters.push({ in: 'header', name: c.ACCOUNT_HEADER, required: false, description: 'Needed with a key that has the accounts:manage scope, and refused with any other: your own reference of the customer whose account this call works in. An answer with account_unknown means that the account has to be made first with PUT /v1/accounts/{accountReference}.', schema: schema(c.AccountReferenceSchema) });
     if (name === 'uploadDocument') parameters.push({ in: 'query', name: 'filename', description:'Original display filename, cleaned to at most 200 characters.', schema: { type: 'string', maxLength:1024, default:'document.pdf' } });
+    if (name === 'getTemplate') parameters.push({ in: 'query', name: 'version', description: 'An earlier version. Without it, the newest.', schema: { type: 'integer', minimum: 1, maximum: 2147483647 } });
     if (name === 'listRequests') {
       for (const [key, value] of Object.entries(c.ListRequestsQuerySchema.shape)) {
         parameters.push({ in: 'query', name: key, ...(key==='cursor'?{description:'Pass the previous page’s nextCursor unchanged for the same account and status filter. It continues from the last creation time and ID, even if that record has been deleted.'}:{}), schema: schema(value, 'output') });
@@ -100,7 +112,7 @@ export function openapi() {
     };
     const requestBody = name === 'uploadDocument'
       ? { required: true, content: { 'application/pdf': { schema: binary } } }
-      : input ? { required: name!=='rotateWebhookSecret', ...(name==='createRequest'?{description:'Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION.statement+' Version: '+c.SENDER_CONFIRMATION.version+'. Signer keys must be unique within a request. Field signer values refer to those keys; a sent fields placement requires a signature box for every signer. Boxes cannot overlap. Metadata has at most '+c.LIMITS.metadataKeys+' entries.'}:name==='submitSignature'?{description:'Submit the current consent version and the SHA-256 of the presented PDF after the signer declares that they have read it and given consent. Include the displayed printedDate; the service checks it when recording the signature. For a different typed name, show and obtain acceptance of nameDifferenceStatement. The service requires a recorded document release. This record does not establish receipt or reading.'}:name==='createWebhookEndpoint'?{description:'Use a public HTTPS receiver. The service validates the destination when registering and delivering events.'}:name==='rotateWebhookSecret'?{description:'Omit the body or use revokePrevious: false for a 24-hour overlap with the readable previous secret. Use revokePrevious: true to revoke earlier secrets immediately.'}:{}), content: { 'application/json': { schema: schema(input, 'input') } } } : undefined;
+      : input ? { required: name!=='rotateWebhookSecret', ...(name==='createRequest'?{description:'Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION.statement+' Version: '+c.SENDER_CONFIRMATION.version+'. Signer keys must be unique within a request. Field signer values refer to those keys; a sent fields placement requires a signature box for every signer. Boxes cannot overlap. Metadata has at most '+c.LIMITS.metadataKeys+' entries.'}:name==='createRequestFromTemplate'?{description:'Name the template by id or by reference, and exactly one person for each of its roles. Without a version the newest is used. What is left out of title, message and expiresInDays comes from the template. Extra people are allowed; when the template has boxes this needs signaturePage: true, which leaves all its boxes out and lets everybody sign on a page added at the end. Show the sender the confirmation described for createRequest first, for every request: a template never stores it.'}:name==='createTemplate'||name==='saveTemplate'?{description:'A field’s signer is the key of a role. With fields, every role needs a signature box. Boxes cannot overlap.'+(name==='saveTemplate'?' baseVersion is the version you changed. If somebody saved a newer one, the answer is template_changed and nothing is saved.':' The reference is your own name for the template. It is unique in the account and can never be changed.')}:name==='submitSignature'?{description:'Submit the current consent version and the SHA-256 of the presented PDF after the signer declares that they have read it and given consent. Include the displayed printedDate; the service checks it when recording the signature. For a different typed name, show and obtain acceptance of nameDifferenceStatement. The service requires a recorded document release. This record does not establish receipt or reading.'}:name==='createWebhookEndpoint'?{description:'Use a public HTTPS receiver. The service validates the destination when registering and delivering events.'}:name==='rotateWebhookSecret'?{description:'Omit the body or use revokePrevious: false for a 24-hour overlap with the readable previous secret. Use revokePrevious: true to revoke earlier secrets immediately.'}:{}), content: { 'application/json': { schema: schema(input, 'input') } } } : undefined;
     const responses: Record<string, unknown> = {
       [route.status]: { description: 'Success', ...(route.status === 204 ? {} : { content }) },
     };
@@ -121,13 +133,16 @@ export function openapi() {
     }
     (paths[path] ??= {})[route.method.toLowerCase()] = {
       operationId: name, parameters, responses,
-      ...(['uploadDocument','createRequest','sendRequest'].includes(name) ? { description:
+      ...(['uploadDocument','createRequest','createRequestFromTemplate','sendRequest'].includes(name) ? { description:
         'May be refused with storage_limit (507) if stored files and reservations would exceed the account storage allowance. Each sent, unfinished request reserves its presented document size plus 1 MiB and 1.5 MiB per signer for signature images. Draft creation checks capacity, and sending checks again. Already sent requests may finish above the allowance.' } : {}),
       ...(['readFile', 'readSigningDocument', 'readPlacementDocument','readSignedFile'].includes(name)
         ? { description: 'Downloads allow ' + downloadLimits.api.perPool + ' concurrent API transfers per process, ' +
           downloadLimits.api.perAccount + ' per account, ' + downloadLimits.link.perPool + ' concurrent link transfers per process, ' +
           downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
           defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
+      ...(name==='saveTemplate'?{description:'Saves a change as a new version. Earlier versions are permanent, and requests keep the one they were made from.'}:{}),
+      ...(name==='archiveTemplate'?{description:'Puts the template away: it cannot be used or changed until it is taken back. Requests that were made from it go on. Templates are never deleted. Repeating the call is safe.'}:{}),
+      ...(name==='restoreTemplate'?{description:'Takes back a template that was put away. Repeating the call is safe.'}:{}),
       ...(name==='saveAccount'?{description:'Makes the account of one of your customers, or gives an existing one a new name. accountReference is your own permanent id for that customer, and it only means something together with your product: another product can use the same one for somebody else. Repeating the call is safe. Everything in one account is kept apart from every other account.'}:{}),
       ...(name==='createOfficeSession'?{description:'Opens the office screens, where one of your own signed-in users can upload a PDF, place the boxes, send it and follow it. Call this from your server each time the screens are opened, and load the returned url in a frame straight away: its code works once and for '+c.LIMITS.officeCodeSeconds+' seconds. person.id must be your permanent id for that user. Role manager shows every document in the account and needs a key that also has the sessions:create_manager scope. Opening a session in another role ends the earlier ones of that person. The session ends after '+c.LIMITS.officeIdleMinutes+' minutes without use, after '+c.LIMITS.officeMaxHours+' hours, or when the key is revoked.'}:{}),
       ...(name==='endOfficeSessions'?{description:'Ends every open office session and unused link of one person, for example when they leave or sign out of your software.'}:{}),

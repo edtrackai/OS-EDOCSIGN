@@ -9,18 +9,19 @@ import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, SENDER_CONFIRMATION, type EmailMessage, type SignatureRequest } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, type CustomerAccount, type EmailMessage, type SignatureRequest } from '../../contract/index.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
-// The one from version 4 also has an office user in the middle of their work.
+// The one from version 4 also has an office user in the middle of their work, and the one from version 5 a product with a customer.
 interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
+  productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest;
 }
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
   const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
   const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
@@ -38,7 +39,7 @@ test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real document
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString() });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions'])];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from === 5 ? ['customers'] : [])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -66,7 +67,7 @@ test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real document
     await clockShift.connect();
     await clockShift.query("UPDATE esign.requests SET data=jsonb_set(data,'{request,expiresAt}',to_jsonb($2::text)) WHERE id=$1", [saved.open.id, new Date(Date.now() + 86_400_000).toISOString()]);
     const now = new Date().toISOString();
-    if (from === 4) await clockShift.query(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('createdAt',$1::text,'codeExpiresAt',$2::text)||
+    if (from >= 4) await clockShift.query(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('createdAt',$1::text,'codeExpiresAt',$2::text)||
       CASE WHEN data->>'tokenHash' IS NULL THEN '{}' ELSE jsonb_build_object('startedAt',$1::text,'lastUsedAt',$1::text) END`, [now, new Date(Date.now() + 60_000).toISOString()]);
     await clockShift.end();
     service = await startService(config, { logger: createLogger(() => {}), mailer: { async send(message) { mail.push(message); } } });
@@ -76,6 +77,8 @@ test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real document
       const response = await fetch(`${config.baseUrl}/v1/signature-requests/${saved.completed.id}/files/${file}`, { headers: { authorization: 'Bearer ' + saved.apiKey } });
       expect(sha256(new Uint8Array(await response.arrayBuffer()))).toBe(saved.completed.hashes[file]);
     }
+    // Exactly what it was, with nothing added to it.
+    expect(JSON.parse(JSON.stringify(await client.getRequest(saved.draft.id)))).toStrictEqual(saved.draft);
     // The second person signs with the link they got before the upgrade.
     const second = saved.open.signers[1]!;
     const token = createHmac('sha256', config.linkKey).update(`${saved.open.id}.${second.id}.1`).digest('base64url');
@@ -102,6 +105,24 @@ test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real document
     await until(async () => (await client.getRequest(saved.officeDraft!.id)).status === 'completed' || undefined);
     expect((await office('POST', '/office/session', '', { code: saved.officeCode })).status).toBe(201);
     expect((await office('POST', '/office/session', '', { code: saved.officeCode })).status).toBe(401);
+
+    // A key from before cannot do anything with templates until a new one is made for it.
+    await expect(client.listTemplates()).rejects.toMatchObject({ status: 403, code: 'insufficient_scope' });
+    const key = (await service.keys.createKey({ accountId: saved.accountId, label: 'New', scopes: ['templates:read', 'templates:write', 'requests:write'], expiresAt: null })).plaintext;
+    const renewed = createClient({ baseUrl: config.baseUrl, apiKey: key });
+    const template = await renewed.createTemplate({ name: 'From an old document', documentId: saved.draft.documentId, title: 'Old document', roles: [{ key: 'one', label: 'Signer', order: 1 }] });
+    const made = await renewed.createRequestFromTemplate({ template: { id: template.id }, people: [{ role: 'one', name: 'Hal', email: 'hal@example.com' }], senderName: 'Sender',
+      send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } });
+    expect([made.template, made.documentId]).toEqual([{ id: template.id, version: 1 }, saved.draft.documentId]);
+    if (from === 4) return;
+
+    // The customer of the product is still the same account under the same name.
+    const its = createClient({ baseUrl: config.baseUrl, apiKey: saved.productKey!, account: saved.customer!.reference });
+    expect(await its.saveAccount(saved.customer!.reference, saved.customer!.name).catch(error => error.code)).toBe('invalid_request');
+    expect(await createClient({ baseUrl: config.baseUrl, apiKey: saved.productKey! }).saveAccount(saved.customer!.reference, saved.customer!.name)).toEqual(saved.customer);
+    expect(await its.getRequest(saved.customerDraft!.id)).toEqual(saved.customerDraft);
+    await its.sendRequest(saved.customerDraft!.id);
+    await until(() => mail.find(message => message.to.email === 'gus@example.com'));
   } finally {
     await service?.close();
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);

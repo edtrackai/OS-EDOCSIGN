@@ -3,7 +3,7 @@ import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { databaseConnection } from '../config/index.js';
-import { ApiScopeSchema, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
+import { ApiScopeSchema, EsignError, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
 
 export const usage = 'Usage: osedocsign [serve | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
 export class CommandError extends Error {}
@@ -103,7 +103,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         finally{prompt.close();}
         if(confirmation!==id)throw new CommandError('Deletion cancelled');
         await deleteRecord(admin,account!,kind,id!,reason!,confirmation,realClock.now().toISOString(),override,count);
-      }catch(error){if(error instanceof PendingNoticesError)throw new CommandError(error.message);throw error;}
+      }catch(error){if(error instanceof EsignError&&error.issues)throw new CommandError(error.issues.map(issue=>issue.message).join('\n'));throw error;}
       finally{await admin.end();}
       console.log('Record deleted.');return;
     }

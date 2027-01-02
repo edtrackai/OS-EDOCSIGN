@@ -35,6 +35,8 @@ export const LIMITS = {
   textBoxMinPt: { width: 40, height: 10 },
   textBoxPt: { width: 300, height: 40 },
   webhookEndpoints: 20,
+  /** For each account, with the ones that were put away. */
+  templates: 200,
   /** How long the one-time code in an office link can be used. */
   officeCodeSeconds: 60,
   /** An office session ends after this long without use, */
@@ -57,6 +59,7 @@ export const ID_PREFIX = {
   event: 'evt',
   delivery: 'dlv',
   officeSession: 'ofs',
+  template: 'tpl',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 
@@ -82,6 +85,9 @@ export const ApiScopeSchema = z.enum([
   'requests:write',
   'requests:read',
   'webhooks:manage',
+  'templates:read',
+  /** Make and change templates, and put them away. Using one needs `requests:write`. */
+  'templates:write',
   /** Open the office screens for one of the caller's own users, as a sender. */
   'sessions:create',
   /** Also open them as a manager, who sees every document in the account. Needs `sessions:create` too. */
@@ -253,10 +259,11 @@ export type SignerStatus = z.infer<typeof SignerStatusSchema>;
 export const SignatureMethodSchema = z.enum(['drawn', 'typed']);
 export type SignatureMethod = z.infer<typeof SignatureMethodSchema>;
 
+const SignerKeySchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const SignerInputSchema = z
   .object({
     /** The caller's own label, unique in the request, for example `buyer`. */
-    key: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    key: SignerKeySchema,
     name: lineSchema(200).min(1),
     email: z.email().max(254),
     /** Lower signs first. Signers with the same number can sign at the same time. */
@@ -301,6 +308,43 @@ function duplicateIndexes(values: string[]): number[] {
   });
 }
 
+const SenderConfirmationSchema = z
+  .object({
+    version: z.literal(SENDER_CONFIRMATION.version),
+    accepted: z.literal(true),
+    confirmedBy: lineSchema(200).min(1),
+  })
+  .strict();
+const ExpiryDaysSchema = z.number().int().min(1).max(LIMITS.expiryDaysMax);
+
+/** Everybody needs a signature box, and every box has to belong to somebody. */
+function checkBoxes(placement: PlacementInput, people: readonly { key: string; name: string }[], path: string, complete: boolean, ctx: z.RefinementCtx) {
+  if (placement.mode !== 'fields') return;
+  const keys = new Set(people.map((person) => person.key));
+  placement.fields.forEach((field, index) => {
+    if (!keys.has(field.signer)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['placement', 'fields', index, 'signer'],
+        message: path === 'signers' ? 'No signer has this key' : 'No role has this key',
+      });
+    }
+  });
+  if (!complete) return;
+  for (const [index, person] of people.entries()) {
+    const hasSignature = placement.fields.some(
+      (field) => field.signer === person.key && field.type === 'signature',
+    );
+    if (!hasSignature) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [path, index],
+        message: (path === 'signers' ? 'Each signer needs at least one signature field before sending: ' : 'Each role needs at least one signature box: ')+person.name,
+      });
+    }
+  }
+}
+
 export const CreateSignatureRequestSchema = z
   .object({
     documentId: idSchema('document'),
@@ -311,50 +355,143 @@ export const CreateSignatureRequestSchema = z
     senderName: lineSchema(200).min(1),
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     placement: PlacementInputSchema.default({ mode: 'signature_page' }),
-    expiresInDays: z.number().int().min(1).max(LIMITS.expiryDaysMax).default(LIMITS.expiryDaysDefault),
+    expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
     metadata: MetadataSchema.default({}),
     /** False keeps the request as a draft, so signing spots can be chosen first. */
     send: z.boolean().default(true),
     /** Show the sender the current wording first. `confirmedBy` is the person who agreed to it. */
-    senderConfirmation: z
-      .object({
-        version: z.literal(SENDER_CONFIRMATION.version),
-        accepted: z.literal(true),
-        confirmedBy: lineSchema(200).min(1),
-      })
-      .strict(),
+    senderConfirmation: SenderConfirmationSchema,
   })
   .strict()
   .superRefine((value, ctx) => {
     for (const index of duplicateIndexes(value.signers.map((signer) => signer.key))) {
       ctx.addIssue({ code: 'custom', path: ['signers', index, 'key'], message: 'Each signer needs a different key' });
     }
-    if (value.placement.mode !== 'fields') return;
-    const keys = new Set(value.signers.map((signer) => signer.key));
-    value.placement.fields.forEach((field, index) => {
-      if (!keys.has(field.signer)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['placement', 'fields', index, 'signer'],
-          message: 'No signer has this key',
-        });
-      }
-    });
-    if (!value.send) return;
-    for (const [index, signer] of value.signers.entries()) {
-      const hasSignature = value.placement.fields.some(
-        (field) => field.signer === signer.key && field.type === 'signature',
-      );
-      if (!hasSignature) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['signers', index],
-          message: 'Each signer needs at least one signature field before sending: '+signer.name,
-        });
-      }
-    }
+    checkBoxes(value.placement, value.signers, 'signers', value.send, ctx);
   });
 export type CreateSignatureRequestInput = z.infer<typeof CreateSignatureRequestSchema>;
+
+// --- templates ----------------------------------------------------------------
+
+/**
+ * A document that was set up once: the PDF, the roles and where each role signs. Making a request from it
+ * only needs a person for each role. A change makes a new version and never touches an earlier one, so a
+ * request keeps pointing at exactly what it was made from.
+ */
+const TemplateVersionSchema = z.number().int().min(1).max(2_147_483_647);
+/** The connecting software's own name for a template, unique in the account and never changed. */
+export const TemplateReferenceSchema = AccountReferenceSchema;
+export const TemplateRoleSchema = z
+  .object({ key: SignerKeySchema, label: lineSchema(200).min(1), order: SignerInputSchema.shape.order })
+  .strict();
+export type TemplateRole = z.infer<typeof TemplateRoleSchema>;
+
+const TemplateContentShape = {
+  name: lineSchema(200).min(1),
+  documentId: idSchema('document'),
+  /** Title, message and days are a start for each new request and can be changed there. */
+  title: lineSchema(200).min(1),
+  message: textSchema(2000).optional(),
+  expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
+  /** Lower order signs first, as with signers. */
+  roles: z.array(TemplateRoleSchema).min(1).max(LIMITS.signers),
+  /** `signer` of a box is the key of a role. */
+  placement: PlacementInputSchema.default({ mode: 'signature_page' }),
+};
+function checkTemplate(value: { roles: TemplateRole[]; placement: PlacementInput }, ctx: z.RefinementCtx) {
+  for (const index of duplicateIndexes(value.roles.map((role) => role.key)))
+    ctx.addIssue({ code: 'custom', path: ['roles', index, 'key'], message: 'Each role needs a different key' });
+  checkBoxes(value.placement, value.roles.map(({ key, label }) => ({ key, name: label })), 'roles', true, ctx);
+}
+/** The office screens cannot choose a reference, so nobody can take a name that the connected software uses. */
+export const OfficeTemplateSchema = z.object(TemplateContentShape).strict().superRefine(checkTemplate);
+export const CreateTemplateSchema = z.object({ reference: TemplateReferenceSchema.optional(), ...TemplateContentShape }).strict().superRefine(checkTemplate);
+export type CreateTemplateInput = z.infer<typeof CreateTemplateSchema>;
+/** `baseVersion` is the version that was changed. Refused when somebody else saved a newer one. */
+export const SaveTemplateSchema = z.object({ baseVersion: TemplateVersionSchema, ...TemplateContentShape }).strict().superRefine(checkTemplate);
+export type SaveTemplateInput = z.infer<typeof SaveTemplateSchema>;
+
+export const TemplateSummarySchema = z.object({
+  id: idSchema('template'),
+  reference: TemplateReferenceSchema.nullable(),
+  name: z.string(),
+  /** The newest version. */
+  version: TemplateVersionSchema,
+  /** Put away: it cannot be used or changed until it is taken back. */
+  archived: z.boolean(),
+  createdAt: IsoInstantSchema,
+  /** When the newest version was saved. */
+  savedAt: IsoInstantSchema,
+});
+export type TemplateSummary = z.infer<typeof TemplateSummarySchema>;
+/** `name`, `version` and `savedAt` are those of the version that was asked for. */
+export const TemplateSchema = TemplateSummarySchema.extend({
+  documentId: idSchema('document'),
+  title: z.string(),
+  message: z.string().nullable(),
+  expiresInDays: z.number().int(),
+  roles: z.array(TemplateRoleSchema),
+  placement: PlacementInputSchema,
+});
+export type Template = z.infer<typeof TemplateSchema>;
+/** A template as the office screens see it, with what the box editor needs. */
+export type OfficeTemplate = Template & { filename: string; pages: PageInfo[]; documentSha256: string };
+/** Without a version, the newest. */
+export const TemplateQuerySchema = z.object({ version: z.coerce.number().pipe(TemplateVersionSchema).optional() }).strict();
+
+/** The exact version a request was made from. */
+export const TemplateUseSchema = z.object({ id: idSchema('template'), version: TemplateVersionSchema });
+export type TemplateUse = z.infer<typeof TemplateUseSchema>;
+
+const FromTemplateShape = {
+  /** Exactly one person for each role. */
+  people: z.array(z.object({ role: SignerKeySchema, name: SignerInputSchema.shape.name, email: SignerInputSchema.shape.email }).strict()).min(1).max(LIMITS.signers),
+  /** More people than the template has roles. Their keys have to differ from those of the roles. When the template has boxes, this needs `signaturePage`. */
+  extraPeople: z.array(SignerInputSchema).max(LIMITS.signers).default([]),
+  /** True leaves the boxes of the template out. Everybody then signs on a page added at the end. */
+  signaturePage: z.boolean().default(false),
+  senderName: lineSchema(200).min(1),
+};
+function checkPeople(value: { people: { role: string }[]; extraPeople: { key: string }[] }, ctx: z.RefinementCtx) {
+  for (const index of duplicateIndexes(value.people.map((person) => person.role)))
+    ctx.addIssue({ code: 'custom', path: ['people', index, 'role'], message: 'Each role can have only one person' });
+  for (const index of duplicateIndexes([...value.people.map((person) => person.role), ...value.extraPeople.map((person) => person.key)]))
+    if (index >= value.people.length) ctx.addIssue({ code: 'custom', path: ['extraPeople', index - value.people.length, 'key'], message: 'Each signer needs a different key' });
+  if (value.people.length + value.extraPeople.length > LIMITS.signers)
+    ctx.addIssue({ code: 'custom', path: ['extraPeople'], message: `At most ${LIMITS.signers} people can sign` });
+}
+/** What is left out of `title`, `message` and `expiresInDays` comes from the template. An empty `message` sends none. */
+export const CreateRequestFromTemplateSchema = z
+  .object({
+    template: z.union([
+      z.object({ id: idSchema('template'), version: TemplateVersionSchema.optional() }).strict(),
+      z.object({ reference: TemplateReferenceSchema, version: TemplateVersionSchema.optional() }).strict(),
+    ], { error: 'Name the template by its id or by its reference, and add a version only to use an earlier one' }),
+    ...FromTemplateShape,
+    title: lineSchema(200).min(1).optional(),
+    message: textSchema(2000).optional(),
+    expiresInDays: ExpiryDaysSchema.optional(),
+    metadata: MetadataSchema.default({}),
+    /** False keeps the request as a draft. */
+    send: z.boolean().default(true),
+    /** As in `CreateSignatureRequestSchema`. A template never stores it. */
+    senderConfirmation: SenderConfirmationSchema,
+  })
+  .strict()
+  .superRefine(checkPeople);
+export type CreateRequestFromTemplateInput = z.infer<typeof CreateRequestFromTemplateSchema>;
+/** Always makes a draft, from exactly the version the person saw. */
+export const OfficeTemplateDraftSchema = z
+  .object({
+    template: TemplateUseSchema.strict(),
+    ...FromTemplateShape,
+    title: lineSchema(200).min(1),
+    message: textSchema(2000),
+    expiresInDays: ExpiryDaysSchema,
+  })
+  .strict()
+  .superRefine(checkPeople);
+export type OfficeTemplateDraftInput = z.infer<typeof OfficeTemplateDraftSchema>;
 
 // --- office screens -----------------------------------------------------------
 
@@ -409,11 +546,11 @@ export const OfficeDraftSchema = z
     message: textSchema(2000).optional(),
     senderName: lineSchema(200).min(1),
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
-    expiresInDays: z.number().int().min(1).max(LIMITS.expiryDaysMax).default(LIMITS.expiryDaysDefault),
+    expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
     /**
      * Corrects this draft of the same person: the new draft takes its place in one step and keeps its
-     * metadata. With the same document, signers with the same key keep their boxes. Refused when the
-     * old one is no longer a draft.
+     * metadata. With the same document, signers with the same key keep their boxes, and a draft made from
+     * a template stays one. Refused when the old one is no longer a draft.
      */
     replaces: idSchema('request').optional(),
   })
@@ -449,6 +586,8 @@ export const SignatureRequestSchema = z.object({
   signers: z.array(SignerSchema),
   placement: PlacementSchema,
   metadata: MetadataSchema,
+  /** The template this was made from. Absent for everything else. */
+  template: TemplateUseSchema.optional(),
   expiresAt: IsoInstantSchema.nullable(),
   createdAt: IsoInstantSchema,
   sentAt: IsoInstantSchema.nullable(),
@@ -608,6 +747,8 @@ export const EvidenceEventSchema = z.object({
   /** Present only for completed evidence. */
   files: z.object({sealedSha256:Sha256Schema,certificateSha256:Sha256Schema}).nullable(),
   reason: z.string().nullable(),
+  /** Only for `created`, and only when the request was made from a template. */
+  template: TemplateUseSchema.optional(),
 }).superRefine((event,ctx)=>{
   if((event.type==='signed')!==(event.signature!==null))ctx.addIssue({code:'custom',path:['signature'],message:'Only a signed event records a signature'});
   if((event.type==='completed')!==(event.files!==null))ctx.addIssue({code:'custom',path:['files'],message:'Only a completed event records the finished file hashes'});

@@ -41,6 +41,17 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     await call('saveAccount',{accountReference:'customer-1'},{name:'Customer Ltd'},productKey.plaintext);
     const document=await call('uploadDocument',{},f.bytes);
     await call('getDocument',{documentId:document.id});
+    const content={name:'Lease',documentId:document.id,title:'Lease',roles:[{key:'tenant',label:'Tenant',order:1}],
+      placement:{mode:'fields',fields:[{signer:'tenant',type:'signature',page:1,x:40,y:60,width:160,height:50}]}};
+    const template=await call('createTemplate',{},{...content,reference:'lease'});
+    const t={templateId:template.id};
+    await call('saveTemplate',t,{...content,baseVersion:1,message:'Please sign'});
+    await call('listTemplates');
+    await call('getTemplate',t);
+    await call('archiveTemplate',t);
+    await call('restoreTemplate',t);
+    await call('createRequestFromTemplate',{},{template:{reference:'lease'},people:[{role:'tenant',name:'Tess',email:'tess@example.com'}],senderName:'Sender',
+      senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},send:false});
     const input={documentId:document.id,title:'Agreement',senderName:'Sender',
       signers:[{key:'one',name:'Signer',order:1,email:'signer@example.com'}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},send:false};

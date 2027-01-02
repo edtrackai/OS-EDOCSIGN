@@ -17,9 +17,11 @@ const tenantTables={
   email_allowances:{values:"($1,current_date,$2,1)",update:true},
   office_sessions:{values:"($1,$2,'{}')",update:true},
   customers:{values:"($1,$2,'{}')"},
+  templates:{values:"($1,$2,'{}')",update:true},
+  template_versions:{columns:'(account_id,template_id,version,data)',values:"($1,$2,1,'{}')"},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
-const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions']);
+const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates']);
 test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator privilege case',async()=>{
   const f=await catalogueFixture();
   try{
@@ -47,6 +49,9 @@ test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator p
       .toEqual({name:true,account:false,id:false});
     for(const [a,b] of [accounts,[accounts[1],accounts[0]]] as const)
       expect((await asAccount(f.sql,a,()=>f.sql.query('UPDATE esign.accounts SET data=data WHERE account_id=$1',[b]))).rowCount).toBe(0);
+    // A version of a template is permanent, also for the service itself and in its own account.
+    for(const change of ["UPDATE esign.template_versions SET data=data",'DELETE FROM esign.template_versions','DELETE FROM esign.templates','TRUNCATE esign.template_versions'])
+      await asAccount(f.sql,accounts[0],()=>expect(f.sql.query(change),change).rejects.toMatchObject({code:'42501'}));
     for(const table of ['deletions','rate_limits']){
       await asAccount(f.sql,accounts[0],async()=>{
         await expect(f.sql.query('SELECT * FROM esign.'+table)).rejects.toMatchObject({code:'42501'});

@@ -7,6 +7,7 @@ import { accessFixture,request,refusal,sameRefusal,nonexistent,fileMatches,type 
 
 type Case = {path:(a:Tenant)=>string;body?:(a:Tenant)=>unknown;file?:true;idempotent?:true};
 const requestPath=(id:string)=>'/v1/signature-requests/'+id;
+const templatePath=(id:string)=>'/v1/templates/'+id;
 const endpointPath=(id:string)=>'/v1/webhook-endpoints/'+id;
 const cases={
   uploadDocument:{path:()=>'/v1/documents?filename=scoped.pdf',body:()=>new Uint8Array(),idempotent:true},
@@ -21,6 +22,13 @@ const cases={
   voidRequest:{path:a=>requestPath(a.voidDraft.id)+'/void',body:()=>({reason:'Fixture cancellation'})},
   listEvidence:{path:a=>requestPath(a.finished.id)+'/evidence'},
   readFile:{path:a=>requestPath(a.finished.id)+'/files/sealed',file:true},
+  createTemplate:{path:()=>'/v1/templates',body:a=>a.templateInput('Made here'),idempotent:true},
+  listTemplates:{path:()=>'/v1/templates'},
+  getTemplate:{path:a=>templatePath(a.template.id)},
+  saveTemplate:{path:a=>templatePath(a.template.id)+'/versions',body:a=>({...a.templateInput('Changed'),baseVersion:1}),idempotent:true},
+  archiveTemplate:{path:a=>templatePath(a.template.id)+'/archive'},
+  restoreTemplate:{path:a=>templatePath(a.template.id)+'/restore'},
+  createRequestFromTemplate:{path:()=>'/v1/signature-requests/from-template',body:a=>a.fromTemplate({id:a.template.id}),idempotent:true},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
   createOfficeSession:{path:()=>'/v1/office-sessions',body:a=>({person:{id:'user-1',name:'Office user',email:a.accountId.slice(0,10)+'@example.com'}})},
   endOfficeSessions:{path:()=>'/v1/office-sessions/end',body:()=>({personId:'user-1'})},
@@ -49,15 +57,21 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         const denied=await request(base,route.method,path,mine.keys[wrongScope],body,'scope-denied-'+kind);
         expect((await refusal(denied,403)).code,kind).toBe('insufficient_scope');
         if(c.path(mine)!==c.path(other)){
-          const foreign=c.path(other),missing=foreign.replace(/(?:doc|req|whe)_[a-z0-9]{26}/,id=>nonexistent(id));
+          const foreign=c.path(other),missing=foreign.replace(/(?:doc|req|whe|tpl)_[a-z0-9]{26}/,id=>nonexistent(id));
           expect(missing).not.toBe(foreign);
-          await sameRefusal(await request(base,route.method,foreign,mine.keys[route.scope],body),
-            await request(base,route.method,missing,mine.keys[route.scope],body));
+          const key=c.idempotent&&'foreign-'+kind;
+          await sameRefusal(await request(base,route.method,foreign,mine.keys[route.scope],body,key),
+            await request(base,route.method,missing,mine.keys[route.scope],body,key));
         }
         if(kind==='createRequest'){
           await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],other.input('foreign-body'),'foreign-body'),
             await request(base,route.method,path,mine.keys[route.scope],{...mine.input('missing-body'),documentId:nonexistent(other.document.id)},'missing-body'));
         }
+        if(kind==='createRequestFromTemplate')for(const [theirs,nobodys] of [[{id:other.template.id},{id:nonexistent(other.template.id)}],[{reference:other.template.reference!},{reference:'missing'}],[{id:mine.template.id,version:99},{id:mine.template.id,version:98}]])
+          await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],mine.fromTemplate(theirs!),'foreign-'+JSON.stringify(theirs)),
+            await request(base,route.method,path,mine.keys[route.scope],mine.fromTemplate(nobodys!),'missing-'+JSON.stringify(nobodys)));
+        if(kind==='createTemplate')await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],other.templateInput('foreign'),'foreign-document'),
+          await request(base,route.method,path,mine.keys[route.scope],{...mine.templateInput('missing'),documentId:nonexistent(other.document.id)},'missing-document'));
         if(kind==='getRequest'){
           for(const record of [mine.draft,mine.sendDraft,mine.voidDraft,mine.active,mine.declined,mine.terminalDeclined,mine.expired,mine.completing,mine.voided]){
             const owned=await request(base,'GET',requestPath(record.id),mine.keys[route.scope]);
@@ -84,6 +98,8 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         if(route.status===204){expect(await good.text()).toBe('');continue;}
         const answer=await good.json();
         if(kind==='getDocument')expect(answer.id).toBe(mine.document.id);
+        if(kind==='getTemplate')expect(answer).toEqual(mine.template);
+        if(kind==='listTemplates')expect(answer.map((t:{reference:string|null})=>t.reference).filter(Boolean)).toEqual([mine.template.reference]);
         if(kind==='getRequest')expect(answer.id).toBe(mine.finished.id);
         if(kind==='listRequests')expect(answer.data.every((r:{title:string})=>r.title.startsWith(mine===a?'alpha':'beta'))).toBe(true);
         if(kind==='listWebhookEndpoints')expect(answer.every((e:{id:string})=>e.id!==(mine===a?b:a).endpoint.id)).toBe(true);

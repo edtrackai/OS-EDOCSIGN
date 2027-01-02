@@ -59,6 +59,10 @@ export const ERROR_DEFINITIONS = {
   },
   document_incomplete_appearance: { status: 422, message: 'A form value or annotation has no usable stored appearance. Print the document to a new PDF and upload that.' },
   field_out_of_bounds: { status: 422, message: 'A field does not fit on its page.' },
+  template_changed: { status: 409, message: 'Somebody else changed this template in the meantime. Open it again to see the newest version.' },
+  template_archived: { status: 409, message: 'This template was put away. It has to be taken back before it can be used or changed.' },
+  template_reference_used: { status: 409, message: 'This account already has a template with this reference. Change that one, or choose another reference.' },
+  template_limit: { status: 409, message: 'This account already has the largest allowed number of templates, with the ones that were put away. Take back one that is no longer needed and change it.' },
   webhook_endpoint_limit: { status: 409, message: 'This account already has the largest allowed number of webhook endpoints.' },
   webhook_url_not_allowed: { status: 422, message: 'This webhook address is not allowed.' },
 

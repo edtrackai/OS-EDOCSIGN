@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { serve } from '../../server.js';
 import { vi, type Mock } from 'vitest';
 import { LIMITS } from '../../contract/index.js';
-import type { FileDownload, AccountTx, ApiScope, Caller, CreateSignatureRequestInput, IdempotencyRecord, OfficeSessionService, RequestOrigin, SigningService, Store, StoredRequest, WebhookService, UploadAnswer } from '../../contract/index.js';
+import type { FileDownload, AccountTx, ApiScope, Caller, CreateSignatureRequestInput, IdempotencyRecord, OfficeSessionService, RequestOrigin, SigningService, Store, StoredRequest, TemplateService, WebhookService, UploadAnswer } from '../../contract/index.js';
 import { createProofSigner } from '../../keys/proof.js';
 import { createApiKeyService } from '../../keys/index.js';
 import { createOfficeSessionService } from '../../office/index.js';
@@ -179,7 +179,7 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     return result;
   }};
   const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost' });
-  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, store,
+  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, templates: {} as unknown as TemplateService, store,
     webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits,
     officeBodyLimits:serverOptions?.officeBodyLimits, officeAnswerLimits:serverOptions?.officeAnswerLimits, officeUploadLimits:serverOptions?.officeUploadLimits });
   const service = serverOptions && await serve(app, 0, { ping: async () => {}, close: async () => {serverOptions.storeClosed?.();} },

@@ -32,6 +32,18 @@ export const API_ROUTES = {
   /** `file` is `original`, `presented`, `sealed`, `certificate` or `proof`. */
   readFile: { method: 'GET', path: '/v1/signature-requests/:requestId/files/:file', scope: 'requests:read', status: 200 },
 
+  createTemplate: { method: 'POST', path: '/v1/templates', scope: 'templates:write', status: 201, idempotent: true },
+  /** Everything in the account, also what was put away, without the roles and boxes. */
+  listTemplates: { method: 'GET', path: '/v1/templates', scope: 'templates:read', status: 200 },
+  /** The newest version, or the one in `?version=`. */
+  getTemplate: { method: 'GET', path: '/v1/templates/:templateId', scope: 'templates:read', status: 200 },
+  /** A change is a new version. Earlier ones stay as they are. */
+  saveTemplate: { method: 'POST', path: '/v1/templates/:templateId/versions', scope: 'templates:write', status: 201, idempotent: true },
+  archiveTemplate: { method: 'POST', path: '/v1/templates/:templateId/archive', scope: 'templates:write', status: 200 },
+  restoreTemplate: { method: 'POST', path: '/v1/templates/:templateId/restore', scope: 'templates:write', status: 200 },
+  /** The same as `createRequest`, with the document, the roles and the boxes of a template. */
+  createRequestFromTemplate: { method: 'POST', path: '/v1/signature-requests/from-template', scope: 'requests:write', status: 201, idempotent: true },
+
   /** Makes the account of one customer, or gives it a new name. Only for a key that serves a whole product. */
   saveAccount: { method: 'PUT', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
 
@@ -88,6 +100,16 @@ export const OFFICE_ROUTES = {
   resendOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/resend', status: 200 },
   voidOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/void', status: 200 },
   listOfficeEvidence: { method: 'GET', path: '/office/requests/:requestId/evidence', status: 200 },
+  /** Everybody sees the templates that can be used. Only a manager can do the rest. */
+  listOfficeTemplates: { method: 'GET', path: '/office/templates', status: 200 },
+  getOfficeTemplate: { method: 'GET', path: '/office/templates/:templateId', status: 200 },
+  createOfficeTemplate: { method: 'POST', path: '/office/templates', status: 201 },
+  saveOfficeTemplate: { method: 'POST', path: '/office/templates/:templateId/versions', status: 201 },
+  archiveOfficeTemplate: { method: 'POST', path: '/office/templates/:templateId/archive', status: 200 },
+  restoreOfficeTemplate: { method: 'POST', path: '/office/templates/:templateId/restore', status: 200 },
+  createOfficeDraftFromTemplate: { method: 'POST', path: '/office/requests/from-template', status: 201 },
+  /** The PDF for placing the boxes of a template. Only for managers: everybody else reads files through their own requests. */
+  readOfficeDocument: { method: 'GET', path: '/office/documents/:documentId/file', status: 200 },
   readOfficeFile: { method: 'GET', path: '/office/requests/:requestId/files/:file', status: 200 },
 } as const;
 export type OfficeRouteName = keyof typeof OFFICE_ROUTES;
@@ -138,4 +160,5 @@ export const PATH_ID_KINDS = {
   documentId: 'document',
   requestId: 'request',
   endpointId: 'webhookEndpoint',
+  templateId: 'template',
 } as const satisfies Record<string, IdKind>;

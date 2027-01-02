@@ -12,6 +12,7 @@ interface Dependencies {
   signing: c.SigningService;
   keys: c.ApiKeyService;
   office: c.OfficeSessionService;
+  templates: c.TemplateService;
   webhooks: c.WebhookService;
   store: c.Store;
   clock: c.Clock;
@@ -329,7 +330,7 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, office, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, keys, office, templates, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -440,6 +441,10 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
     return caller;
   }
 
+  /** A call for one template names it in the address, so the same words for another template are something else. */
+  const fingerprintOf = (req: Request, route: { method: string; path: string }, body: unknown) =>
+    sha(canonical([route.method, route.path, body, ...(req.params.templateId === undefined ? [] : [req.params.templateId])]));
+
   /** `stillAllowed` runs when the whole file is here, which can be minutes after the caller was checked. */
   async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string,
     stillAllowed: () => Promise<void>) {
@@ -480,13 +485,13 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       const file = name === 'readFile'
         ? parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file }).file
         : undefined;
-      if (name !== 'uploadDocument' && name !== 'listRequests') parse(empty, req.query);
-      const endpointId = String(req.params.endpointId);
+      if (name !== 'uploadDocument' && name !== 'listRequests' && name !== 'getTemplate') parse(empty, req.query);
+      const endpointId = String(req.params.endpointId), templateId = String(req.params.templateId);
       if (name === 'uploadDocument') {
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
       }
-      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res);
           await stillAllowed();
@@ -501,7 +506,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       const work = async (): Promise<unknown> => {
         switch (name) {
           case 'getDocument': return signing.getDocument(caller, String(req.params.documentId));
-          case 'createRequest': throw new c.EsignError('internal_error');
+          case 'createRequest': case 'createRequestFromTemplate': case 'createTemplate': case 'saveTemplate': throw new c.EsignError('internal_error');
           case 'listRequests': return signing.listRequests(caller, parse(c.ListRequestsQuerySchema, req.query));
           case 'getRequest': return signing.getRequest(caller, requestId);
           case 'replacePlacement': return signing.replacePlacement(caller, requestId, parse(c.ReplacePlacementSchema, body).placement);
@@ -510,6 +515,10 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           case 'resendRequest': return signing.resendRequest(caller, requestId, network);
           case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
           case 'listEvidence': return signing.listEvidence(caller, requestId);
+          case 'listTemplates': return templates.list(caller);
+          case 'getTemplate': return templates.get(caller, templateId, parse(c.TemplateQuerySchema, req.query).version);
+          case 'archiveTemplate': return templates.setArchived(caller, templateId, true);
+          case 'restoreTemplate': return templates.setArchived(caller, templateId, false);
           case 'saveAccount': {
             const { accountReference } = parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference });
             return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
@@ -522,12 +531,18 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           case 'rotateWebhookSecret': return webhooks.rotateSecret(caller, endpointId, parse(c.RotateWebhookSecretSchema,body));
         }
       };
-      if (name === 'createRequest') {
-        const input = parse(c.CreateSignatureRequestSchema, body);
-        const key = idempotencyKey(req);
-        const fingerprint = sha(canonical([route.method, route.path, body]));
-        const answer = await createIdempotent(caller, key, fingerprint, route.status,
-          account => signing.createRequest(caller, input, network, account));
+      const creating = (): ((account: c.AccountTx) => Promise<unknown>) | undefined => {
+        switch (name) {
+          case 'createRequest': { const input = parse(c.CreateSignatureRequestSchema, body); return account => signing.createRequest(caller, input, network, account); }
+          case 'createRequestFromTemplate': { const input = parse(c.CreateRequestFromTemplateSchema, body); return account => signing.createRequestFromTemplate(caller, input, network, account); }
+          case 'createTemplate': { const input = parse(c.CreateTemplateSchema, body); return account => templates.create(caller, input, account); }
+          case 'saveTemplate': { const input = parse(c.SaveTemplateSchema, body); return account => templates.save(caller, templateId, input, account); }
+          default: return undefined;
+        }
+      };
+      const create = creating();
+      if (create) {
+        const answer = await createIdempotent(caller, idempotencyKey(req), fingerprintOf(req, route, body), route.status, create);
         send(res, answer.status, answer.body);
       } else send(res, route.status, await work());
     }));
@@ -562,7 +577,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       // A body can take minutes to arrive. Somebody who lost access in the meantime must not finish with it.
       const stillAllowed = async () => { if (!await office.authenticate(token)) throw await sessionEnded(); };
       validatePath(req);
-      const requestId = String(req.params.requestId);
+      const requestId = String(req.params.requestId), templateId = String(req.params.templateId);
       // Two people in one company may pick the same key and must never get each other's answer.
       const ownKey = () => 'office:' + sha(caller.person.id) + ':' + idempotencyKey(req);
       if (name === 'uploadOfficeDocument') {
@@ -570,7 +585,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
         return;
       }
       if (name !== 'listOfficeRequests') parse(empty, req.query);
-      if (name === 'createOfficeDraft' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
+      if (name === 'createOfficeDraft' || name === 'createOfficeDraftFromTemplate' || name === 'createOfficeTemplate' || name === 'saveOfficeTemplate' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
         await officeBody(req, res, officePlaces(caller, officeBodyLimits));
         await stillAllowed();
@@ -581,20 +596,38 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           downloadTimeouts, () => signing.readFile(caller, requestId, file), trackTask);
         return;
       }
-      if (name === 'createOfficeDraft') {
-        const input = parse(c.OfficeDraftSchema, req.body);
+      if (name === 'readOfficeDocument') {
+        await download(res, { kind: 'office', accountId: caller.accountId, linkId: personKey(caller)!, filename: downloadNames.presented },
+          downloadTimeouts, () => signing.readOfficeDocument(caller, String(req.params.documentId)), trackTask);
+        return;
+      }
+      const creating = (): ((account: c.AccountTx) => Promise<unknown>) | undefined => {
+        switch (name) {
+          case 'createOfficeDraft': { const input = parse(c.OfficeDraftSchema, req.body); return account => signing.createOfficeDraft(caller, input, caller.metadata, network, account); }
+          case 'createOfficeDraftFromTemplate': { const input = parse(c.OfficeTemplateDraftSchema, req.body); return account => signing.createOfficeDraftFromTemplate(caller, input, caller.metadata, network, account); }
+          case 'createOfficeTemplate': { const input = parse(c.OfficeTemplateSchema, req.body); return account => templates.create(caller, input, account); }
+          case 'saveOfficeTemplate': { const input = parse(c.SaveTemplateSchema, req.body); return account => templates.save(caller, templateId, input, account); }
+          default: return undefined;
+        }
+      };
+      const create = creating();
+      if (create) {
         await answerOffice(res, caller, async () => {
-          const answer = await createIdempotent(caller, ownKey(), sha(canonical([route.method, route.path, req.body])), route.status,
-            account => signing.createOfficeDraft(caller, input, caller.metadata, network, account));
+          const answer = await createIdempotent(caller, ownKey(), fingerprintOf(req, route, req.body), route.status, create);
           send(res, answer.status, answer.body);
         });
         return;
       }
       const work = async (): Promise<unknown> => {
         switch (name) {
+          case 'createOfficeDraft': case 'createOfficeDraftFromTemplate': case 'createOfficeTemplate': case 'saveOfficeTemplate': throw new c.EsignError('internal_error');
           case 'openOffice': return office.view(caller);
           case 'endOffice': return office.end(caller);
           case 'listOfficeRequests': return signing.listOfficeRequests(caller, parse(c.OfficeListQuerySchema, req.query));
+          case 'listOfficeTemplates': return templates.list(caller);
+          case 'getOfficeTemplate': return templates.getForOffice(caller, templateId);
+          case 'archiveOfficeTemplate': return templates.setArchived(caller, templateId, true);
+          case 'restoreOfficeTemplate': return templates.setArchived(caller, templateId, false);
           case 'getOfficeRequest': return signing.getOfficeRequest(caller, requestId);
           case 'openOfficePlacement': return signing.openOfficePlacement(caller, requestId);
           case 'saveOfficePlacement': return signing.saveOfficePlacement(caller, requestId, parse(c.SavePlacementSchema, req.body), network);

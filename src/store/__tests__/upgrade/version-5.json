@@ -1,0 +1,223 @@
+{
+ "note": "A database written by the published version 0.3.0 (schema 5). The keys were made for this test only.",
+ "keys": {
+  "LINK_KEY": "HyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fg=",
+  "WEBHOOK_ENCRYPTION_KEY": "PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBc=",
+  "PROOF_SIGNING_KEY": "XWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY="
+ },
+ "accountId": "acc_a5e87f9fd169a3aca79e04ce96",
+ "apiKey": "esk_53sM2JAMGybBl0yZebTfO3j4qqjaQCO-F0H0uvknLzo",
+ "completed": {
+  "id": "req_5be4cd763b1c0dc8b97831017a",
+  "title": "Finished before the upgrade",
+  "hashes": {
+   "proof": "e07829b27472becc6fd24ffc72c104f0cac0289aa44d9dbd666dbff4b011a293",
+   "sealed": "45f1f64a1a0d0ea3c55532e148de5aa14fc38b11f474986e1a2810bbe48445af",
+   "original": "dcf60674131d5c0971d4023f769b735427f24e6e35372010a0df74143ae49f93",
+   "presented": "957f2a67cdf8da6c77d93d30c26b70b3005f7c895bc45021a566ea5f455a673e",
+   "certificate": "7057f30b2c9ffe1e0dc10a7bfd381d202fa99f3b66d3d0896f34686687148678"
+  },
+  "sentAt": "2027-01-02T05:36:10.448Z",
+  "status": "completed",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_6cc4a890c1e12ba12088419c04",
+    "key": "s0",
+    "name": "Ada",
+    "email": "ada@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T05:36:10.867Z",
+    "viewedAt": "2027-01-02T05:36:10.802Z",
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T05:36:10.388Z",
+  "expiresAt": "2027-01-16T05:36:10.448Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_ab424147003eaf3f220239747e",
+  "senderName": "Old sender",
+  "completedAt": "2027-01-02T05:36:12.717Z"
+ },
+ "open": {
+  "id": "req_02603e265fc9f6e3af1d176a09",
+  "title": "Open during the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "dcf60674131d5c0971d4023f769b735427f24e6e35372010a0df74143ae49f93",
+   "presented": "957f2a67cdf8da6c77d93d30c26b70b3005f7c895bc45021a566ea5f455a673e",
+   "certificate": null
+  },
+  "sentAt": "2027-01-02T05:36:13.852Z",
+  "status": "in_progress",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_8e339ea833fd7c49f309fac1b9",
+    "key": "s0",
+    "name": "Ben",
+    "email": "ben@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T05:36:15.147Z",
+    "viewedAt": "2027-01-02T05:36:15.065Z",
+    "declinedAt": null
+   },
+   {
+    "id": "sgn_62164689eb73722384a1c7984e",
+    "key": "s1",
+    "name": "Cora",
+    "email": "cora@example.com",
+    "order": 2,
+    "status": "invited",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T05:36:13.821Z",
+  "expiresAt": "2027-01-16T05:36:13.852Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_ab424147003eaf3f220239747e",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "draft": {
+  "id": "req_55c0fcf4252c25e13ce6f51d05",
+  "documentId": "doc_ab424147003eaf3f220239747e",
+  "title": "Draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "s0",
+    "name": "Dan",
+    "email": "dan@example.com",
+    "order": 1,
+    "id": "sgn_63a8ed04815b7f35ba19fb84d2",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T05:36:15.861Z",
+  "createdAt": "2027-01-02T05:36:15.861Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "dcf60674131d5c0971d4023f769b735427f24e6e35372010a0df74143ae49f93",
+   "presented": "957f2a67cdf8da6c77d93d30c26b70b3005f7c895bc45021a566ea5f455a673e",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  }
+ },
+ "officeToken": "ost_YvpHsPuIXbBgVXUNb5KRLc9iRwwUXZcEBvHG3cttGdA",
+ "officeCode": "brQ-9wfhlecGsvOoS-nhAtS1sjCK6DDYkil9P9MEcmU",
+ "officeDraft": {
+  "id": "req_2d2230a0fbbd100b54881d6394",
+  "documentId": "doc_69a2d483a2f29dac3a598bcd7e",
+  "title": "Office draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "one",
+    "name": "Fay",
+    "email": "fay@example.com",
+    "order": 1,
+    "id": "sgn_e97b1ba3db14dbdbece03590a6",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T05:36:16.608Z",
+  "createdAt": "2027-01-02T05:36:16.608Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "dcf60674131d5c0971d4023f769b735427f24e6e35372010a0df74143ae49f93",
+   "presented": "957f2a67cdf8da6c77d93d30c26b70b3005f7c895bc45021a566ea5f455a673e",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  },
+  "mine": true,
+  "placementRevision": 0,
+  "ownerName": "Eve Office"
+ },
+ "productKey": "esk_fi7PHSgv2Wy5zXf9aVSDC09FvBKzcpL2tIjcT2A4BLY",
+ "customer": {
+  "id": "acc_d3702fc8377c5778bbc6df0004",
+  "reference": "customer-1",
+  "name": "First customer",
+  "createdAt": "2027-01-02T05:36:16.659Z"
+ },
+ "customerDraft": {
+  "id": "req_20755a0f5f159c66a6e71259a7",
+  "documentId": "doc_57491a4a37e3c444e304008466",
+  "title": "Customer draft before the upgrade",
+  "message": null,
+  "senderName": "First customer",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "one",
+    "name": "Gus",
+    "email": "gus@example.com",
+    "order": 1,
+    "id": "sgn_7eaafaa1d8c5ade266782c1c60",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T05:36:17.304Z",
+  "createdAt": "2027-01-02T05:36:17.304Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "dcf60674131d5c0971d4023f769b735427f24e6e35372010a0df74143ae49f93",
+   "presented": "957f2a67cdf8da6c77d93d30c26b70b3005f7c895bc45021a566ea5f455a673e",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  }
+ }
+}
