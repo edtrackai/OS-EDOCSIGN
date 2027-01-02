@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { english, ENGLISH, named, readTexts, readTranslation, refusal, sayEnglish } from '../index.js';
+import { english, ENGLISH, headerOf, named, nameOf, readTexts, readTranslation, refusal, sayEnglish } from '../index.js';
 import { speaker } from '../say.mjs';
 import { texts as madeTexts } from './made.js';
 
@@ -56,8 +56,12 @@ it.each([
   ['plural forms without a number', 'a.end\n  English: The end\n  one: a\n  few: b\n  many: c', 'a.end: it has no number, so it has only one form'],
   ['no English words', 'a.end\n  text: Koniec', 'a.end: the English words are missing that it was made from'],
   ['no translation', 'a.end\n  English: The end', 'a.end: the translation is missing'],
-  ...['zajrzyj na https://example.com', 'zajrzyj na example.com', 'zajrzyj na www.example', 'zajrzyj na t.me/abc', 'pisz do ada@example'].map(words => ['an address: ' + words, sender('{name}, ' + words), 'a.sender: it has something like a web or email address, or no space after a full stop']),
-  ...['\u200B', '\u00AD', '\u202E', '\u2066', '\u200F', '\u0007', '\uFE0F', '\u2060', '\uE000'].map(sign => ['a sign nobody sees: ' + sign.codePointAt(0)!.toString(16), sender('O' + sign + 'd {name}'), 'a.sender: it has a sign that nobody can see: U+' + sign.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')]),
+  ...['zajrzyj na https://example.com', 'zajrzyj na example.com', 'zajrzyj na www.example', 'zajrzyj na t.me/abc', 'pisz do ada@example',
+    'zajrzyj na x.com', 'zajrzyj na t.co', 'zajrzyj na t.me', 'zajrzyj na m.in', 'zajrzyj na 192.0.2.1', 'zajrzyj na example\u3002com', 'zajrzyj na example\uFF0Ecom', 'zajrzyj na example\uFF61com', 'zajrzyj na example\u2024com'].map(words => ['an address: ' + words, sender('{name}, ' + words), 'a.sender: it has something like a web or email address, or no space after a full stop']),
+  ...['\u200B', '\u00AD', '\u202E', '\u2066', '\u200F', '\u0007', '\uFE0F', '\u2060', '\uE000', '\u3164', '\u115F', '\u034F', '\u2800'].map(sign => ['a sign nobody sees: ' + sign.codePointAt(0)!.toString(16), sender('O' + sign + 'd {name}'), 'a.sender: it has a sign that nobody can see: U+' + sign.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')]),
+  ...['\u00A0', '\u2003', '\u3000'].map(space => ['another space: ' + space.codePointAt(0)!.toString(16), sender('Od' + space + '{name}'), 'a.sender: it has another space than the ordinary one: U+' + space.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')]),
+  ['many marks on one letter', sender('O' + '\u0323'.repeat(40) + 'd {name}'), 'a.sender: it has a letter with more than three marks'],
+  ['a very long text', sender('{name} ' + 'bardzo '.repeat(700)), 'a.sender: it is far longer than in English'],
   ['code for a page', sender('<b>Od</b> {name}'), 'a.sender: it has a sign that is not for texts: < or >'],
   ['a letter from two signs', sender('Os\u0301 {name}'), 'a.sender: it has letters that are put together from several signs'],
 ])('refuses %s', (_what, file, fault) => {
@@ -69,6 +73,15 @@ it.each([
 
 it('allows what ordinary sentences have', () => {
   for (const words of ['Od {name}, m.in. teraz. Koniec', 'Od {name} i/lub m.in./np.', 'Kwota 1250.50 „{name}”', 'Od {name}…', 'Plik (PDF): {name}']) expect(polish(sender(words)).faults).toEqual([]);
+});
+
+it('takes the name of a language and its state from the top only when each is there once and the name is nothing but a name', () => {
+  for (const name of ['Polski', 'Română', 'Українська', 'Português (Brasil)']) expect(nameOf(`name: ${name}\nstate: draft\na.end\n  text: x`)).toBe(name);
+  for (const name of ['English\u202Ekcilc x.com', 'x.com', 'Pol\u00A0ski', 'Pol\u3164ski', 'P', 'P'.repeat(41), 'Polski 1', 'Polski: click here']) expect(() => nameOf(`name: ${name}\nstate: draft`), name).toThrow('The line "name:" needs');
+  expect(() => nameOf('state: draft')).toThrow('The line "name:" needs');
+  expect(() => headerOf('state: draft\nstate: confirmed on 2027-01-02 by A')).toThrow('This line is there twice at the top: state');
+  expect(() => headerOf('name: Polski\nname: English')).toThrow('This line is there twice at the top: name');
+  expect(headerOf('state: draft\na.end\n  text: x\nstate: later')).toEqual({ state: 'draft' });
 });
 
 it.each([['  English: x\n', 'Line 1: These words have no name'], ['a.b\n  English: x\n  English: y', 'Line 3: These words are there twice'], ['a.b\n  English: x\n  English one: y', 'Line 3: These words are there twice'],

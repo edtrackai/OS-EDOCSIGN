@@ -7,7 +7,17 @@ const plurals = ['zero', 'one', 'two', 'few', 'many', 'other'];
 type Forms = Record<string, string>;
 const aboutFile = /^(name|state): (.*\S)\s*$/;
 /** What stands at the top of a file, before the first text: the name of the language in its own words, and whether people have confirmed it. */
-export const headerOf = (file: string): { name?: string; state?: string } => Object.fromEntries((file.split(/^[a-z]+\./m)[0]!).split(/\r?\n/).flatMap(line => { const [, what, value] = aboutFile.exec(line) ?? []; return what ? [[what, value]] : []; }));
+export function headerOf(file: string): { name?: string; state?: string } {
+  const lines = file.split(/^[a-z]+\./m)[0]!.split(/\r?\n/).flatMap(line => { const [, what, value] = aboutFile.exec(line) ?? []; return what ? [[what, value!] as const] : []; });
+  for (const [index, [what]] of lines.entries()) if (lines.findIndex(([each]) => each === what) !== index) throw new Error('This line is there twice at the top: ' + what);
+  return Object.fromEntries(lines);
+}
+/** It stands on a button of every page, so it has nothing but letters. */
+export function nameOf(file: string): string {
+  const { name = '' } = headerOf(file);
+  if (!/^\p{L}[\p{L}\p{M} ()’'-]{1,39}$/u.test(name) || unwanted(name)) throw new Error('The line "name:" needs the name of the language in its own words, with 2 to 40 letters');
+  return name;
+}
 
 /**
  * Reads a file with texts. Each has a name at the start of a line, and moved in below it its words, or one line for each
@@ -49,10 +59,14 @@ export function readTexts(file: string): Texts {
 
 /** What a translation has to keep out: signs nobody can see or that turn the direction of the writing, code for a page, and addresses. */
 export function unwanted(words: string): string | undefined {
-  const [sign] = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Variation_Selector}]/u.exec(words) ?? [];
+  const [sign] = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Variation_Selector}\p{Default_Ignorable_Code_Point}\u2800]/u.exec(words) ?? [], [space] = /(?! )\p{Zs}/u.exec(words) ?? [];
+  if (space) return 'another space than the ordinary one: U+' + space.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+  if (/\p{M}{4}/u.test(words)) return 'a letter with more than three marks';
   if (sign) return 'a sign that nobody can see: U+' + sign.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
   if (/[<>]/.test(words)) return 'a sign that is not for texts: < or >';
-  if (/:\/\/|@|\bwww\.|\.\p{L}+\/|[\p{L}\d-]{2,}\.\p{L}{2,}/iu.test(words)) return 'something like a web or email address, or no space after a full stop';
+  // Other signs that programs take for the point in an address. "m.in." is the one abbreviation that looks like an address.
+  const plain = words.replace(/(?<=[\p{Script=Latin}\d])[\u2024\u3002\uff0e\uff61](?=[\p{Script=Latin}\d])/gu, '.').replace(/(?<![\p{L}\d.-])m\.in\.(?![\p{L}\d])/giu, '');
+  if (/:\/\/|@|\bwww\.|[\p{L}\d-]\.\p{L}{2}|\d{1,3}(?:\.\d{1,3}){3}/iu.test(plain)) return 'something like a web or email address, or no space after a full stop';
   return words === words.normalize('NFC') ? undefined : 'letters that are put together from several signs';
 }
 /** In another language, this stands with the statements. */
@@ -87,6 +101,7 @@ export function readTranslation(language: string, file: string, from: Texts = en
     for (const [form, each] of Object.entries(given)) {
       const bad = unwanted(each), here = places(each);
       if (bad) fault(`it has ${bad}`);
+      if (each.length > 100 + 4 * Math.max(...sentences.map(({ length }) => length))) fault('it is far longer than in English');
       for (const place of here) if (!wanted.has(place)) fault(`{${place}} is not in the English text`);
       // "One page" may say the number in words, when the form is for this one number alone.
       for (const place of wanted) if (!changed && !here.has(place) && !(place === 'count' && needed.get(form)?.length === 1)) fault(`{${place}} is missing`);

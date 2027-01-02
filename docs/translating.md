@@ -33,7 +33,8 @@ step.read_more
 - `text:` has the translation. A text that depends on a number has one line for each form that your language needs. The checks tell you which ones are missing.
 - `{count}` and everything else in curly brackets is filled in later. Keep each one, and write it in the same way. They may stand in another order.
 - Write whole sentences, as short as in English: buttons and the bar at the bottom have little room on a phone.
-- Do not write web or email addresses, `<` or `>`.
+- Do not write web or email addresses, `<` or `>`. Use only ordinary spaces, and put one after every full stop.
+- A text may be longer than in English, but not many times as long.
 - Speak to everybody politely, and do not assume whether the reader is a man or a woman.
 - Say the same thing with the same word everywhere. "Sign document" in a sentence has to be the same as on the button.
 - In a language that writes `1250,50`, write amounts like that. The page takes both.
