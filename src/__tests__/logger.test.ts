@@ -53,3 +53,10 @@ it('accepts UUIDs only for job and HTTP correlation identifiers', () => {
   expect(parsed).toMatchObject({ jobId: uuid, httpRequestId: uuid });
   for (const field of ['accountId', 'requestId', 'endpointId', 'deliveryId']) expect(parsed[field]).toBeUndefined();
 });
+
+it('logs the purpose of a certificate only as numbers and dots', () => {
+  const lines: string[] = [], logger = createLogger(line => lines.push(line));
+  logger.warn('example', { purpose: '1.3.6.1.5.5.7.3.2' });
+  logger.warn('example', { purpose: 'secret' });
+  expect(lines.map(line => (JSON.parse(line) as { purpose?: string }).purpose)).toEqual(['1.3.6.1.5.5.7.3.2', undefined]);
+});

@@ -57,7 +57,7 @@ it('every production logger call has a recognised short label and retained field
     expect(JSON.parse(lines.at(-1)!).message).toBe(label);
   }
   const samples: Record<string, unknown> = {
-    attempt: 1, status: 503, durationMs: 20, count: 1, port: 3000,
+    attempt: 1, status: 503, durationMs: 20, count: 1, port: 3000, purpose: '1.3.6.1.5.5.7.3.2',
     code: 'unavailable', kind: 'invite_signer', reason: 'delivery_failed',
     route: '/healthz', method: 'GET', error: new EsignError('unavailable'),
   };
