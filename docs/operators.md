@@ -24,6 +24,8 @@ Everything is in one folder, `/opt/osedocsign` unless you chose another one with
 
 Whoever can use Docker on this computer, or read this folder, has all documents and keys.
 
+The script cannot take over a service that was set up in another way, such as with the Compose examples. That one stays as it is.
+
 ### Install without questions
 
 Put the answers into a file, one `KEY=value` on a line and without quotes, and keep it private (`chmod 600`):

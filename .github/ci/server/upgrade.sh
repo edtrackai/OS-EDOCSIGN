@@ -19,7 +19,17 @@ refuses "$version is installed, and 0.0.1 is older" server upgrade 0.0.1
 make_version 98.0.0
 refuses 'is not version 98.0.1' server upgrade 98.0.1 --from "$next"
 newer_database 1
-server upgrade 98.0.0 --from "$next"
+refuses 'Version 97.9.9 could not be downloaded. Nothing was changed' server upgrade 97.9.9
+# As GitHub gives the version of a tag: everything inside one folder. Only this address is answered here.
+tar -C "$space" --transform "s#^source-98.0.0#OS-EDOCSIGN-98.0.0#" -czf "$space/98.tar.gz" source-98.0.0
+cat >"$space/tools/curl" <<SH
+#!/bin/bash
+if [[ "\$*" != *' https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v98.0.0.tar.gz' ]]; then exec $(command -v curl) "\$@"; fi
+while [ "\$1" != --output ]; do shift; done
+cp "$space/98.tar.gz" "\$2"
+SH
+chmod 755 "$space/tools/curl"
+server upgrade 98.0.0
 server status | tee "$space/status"
 grep -q 'Version 98.0.0' "$space/status"
 client same first
