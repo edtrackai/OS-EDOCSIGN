@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- A client that queued several requests on one connection and then left could keep its places for uploads, downloads and answers until the service was restarted. They are now given back when the connection ends. This matters most when the service is reachable without a proxy in front of it. Nothing else changes, and no migration is needed.
+
 ## 0.2.0
 
 - Office screens that other software can show inside its own pages: upload a PDF, name the signers, place the boxes, check, send, follow progress, remind, cancel and download. The connected software signs its users in and opens a short session for each of them; senders see their own documents and managers see the whole account.

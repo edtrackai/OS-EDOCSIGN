@@ -185,7 +185,8 @@ function boundedAnswers(limits: OfficeLimits) {
     finally {
       working = false;
       if (answered) release();
-      else timer = setTimeout(() => res.destroy(), limits.ms);
+      // Not only this answer: it may be waiting behind another one that nobody reads.
+      else timer = setTimeout(() => res.req.socket.destroy(), limits.ms);
     }
   };
 }
@@ -349,6 +350,20 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
   app.disable('x-powered-by');
   app.disable('etag');
   app.set('trust proxy', trustProxy);
+  // Requests can queue on one connection. When it ends, Node only tells the answer whose turn it was. Tell the
+  // ones behind it too, because the places for uploads, downloads and answers are given back on `close`.
+  const unanswered = new WeakMap<Request['socket'], Set<Response>>();
+  app.use((req, res, next) => {
+    let answers = unanswered.get(req.socket);
+    if (!answers) {
+      const all = answers = new Set<Response>();
+      unanswered.set(req.socket, all);
+      req.socket.once('close', () => { for (const each of all) if (!each.socket && !each.writableFinished) { each.destroy(); each.emit('close'); } });
+    }
+    const mine = answers.add(res);
+    res.once('close', () => { mine.delete(res); });
+    next();
+  });
   app.use((_req, res, next) => {
     res.set({
       'Cache-Control': 'no-store',

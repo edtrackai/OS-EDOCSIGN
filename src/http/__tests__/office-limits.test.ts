@@ -127,6 +127,26 @@ it.skipIf(process.platform==='win32')('limits answers that nobody reads, and end
   }finally{for(const socket of sockets)socket.destroy();await f.close();}
 });
 
+it('gives every place back when a connection ends with requests still queued on it',async()=>{
+  const s=sessions(),f=await fixture(undefined,undefined,{office:s.office,officeAnswerLimits:{total:4,perAccount:3,perPerson:2,ms:60_000}});
+  f.signing.listOfficeRequests.mockImplementation(async(caller:OfficeCaller)=>({data:[{title:caller.person.id==='big'?'a'.repeat(20*1024*1024):'short'}],nextCursor:null}));
+  const ask=(person:string,method:string,path:string,extra='')=>`${method} ${path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${token(person)}\r\n${extra}\r\n`;
+  const file=`/office/requests/${id}/files/original`,upload='Content-Type: application/pdf\r\nIdempotency-Key: queued\r\nContent-Length: 3\r\n';
+  const status=(path:string,init:RequestInit={})=>f.call(path,{...init,headers:{authorization:'Bearer '+token('ann-own'),...init.headers}}).then(async response=>{await response.arrayBuffer();return response.status;});
+  const socket=stalledDownload(f.baseUrl,'/office/requests',token('big-other'));
+  try{
+    await until(()=>f.signing.listOfficeRequests.mock.calls.length===1);
+    socket.write(ask('ann-own','GET','/office/requests').repeat(2)+ask('ann-own','GET',file).repeat(3)+ask('ann-own','POST','/office/documents?filename=a.pdf',upload)+'pdf');
+    await until(()=>f.signing.uploadDocument.mock.calls.length===1&&f.signing.readFile.mock.calls.length===3);
+    await settle();
+    if(process.platform!=='win32')expect([await status('/office/requests'),await status(file)]).toEqual([503,503]);
+    socket.destroy();
+    await settle();
+    const answers=await Promise.all([status('/office/requests'),status(file),status('/office/documents?filename=a.pdf',{method:'POST',headers:{'content-type':'application/pdf','idempotency-key':'after'},body:'pdf'})]);
+    expect(answers).toEqual([200,200,201]);
+  }finally{socket.destroy();await f.close();}
+});
+
 it('gives the office list in small pages',async()=>{
   const s=sessions(),f=await fixture(undefined,undefined,{office:s.office});
   const list=(limit:number)=>f.call('/office/requests?limit='+limit,{headers:{authorization:'Bearer '+token('ann-own')}}).then(response=>response.status);
