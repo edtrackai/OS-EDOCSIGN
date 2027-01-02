@@ -92,7 +92,7 @@ export async function startService(config: Config, options: {
     const signIn = config.signIn ? { closed: options.holdOutgoing === true, baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
     const batches = createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey: config.linkKey, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay: config.accountEmailsPerDay });
     if (options.holdOutgoing) { const stopped = await batches.stopAll(); if (stopped) logger.warn('batches_stopped', { count: stopped }); }
-    const app = createHttpApp({ signIn, signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
+    const app = createHttpApp({ signIn, signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), languages, trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, batches, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
       { start: () => { if (options.runWorker !== false && !options.holdOutgoing) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);

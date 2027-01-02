@@ -7,6 +7,7 @@ import * as c from '../contract/index.js';
 import { BATCH_LIMITS } from '../batches/check.js';
 import { registerHttpDrain } from '../server.js';
 import { named } from '../languages/index.js';
+import type { Languages } from '../languages/languages.js';
 import { pageAssets } from './page-assets.js';
 import { openapi } from './openapi.js';
 import { download, defaultDownloadTimeouts, type DownloadTimeouts } from './downloads.js';
@@ -23,6 +24,8 @@ interface Dependencies {
   clock: c.Clock;
   logger: c.Logger;
   pages: Router;
+  /** Those that the pages for signing can be in. */
+  languages?: Languages;
   proofSigner: c.ProofSigner;
   /** Only when people sign in to the service itself. */
   signIn?: { service: c.SignInService; members: c.MemberService; baseUrl: string; closed: boolean };
@@ -386,7 +389,7 @@ function requireOwnPage(req: Request, own: string) {
   if (!req.is('application/json') || (site === undefined ? req.get('origin') !== own : site !== 'same-origin')) throw new c.EsignError('invalid_request');
 }
 
-export function createHttpApp({ signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, pages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, pages, languages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -1044,7 +1047,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
     res.type('application/json').send(descriptionBytes);
   }));
   app.get(c.SYSTEM_ROUTES.proofKeys,validateSystemRequest,(_req,res)=>res.type('application/json').send(keyDocument));
-  app.use(pageAssets(signIn !== undefined));
+  app.use(pageAssets(signIn !== undefined, languages));
   app.use(pages);
   app.use((_req, _res, next) => next(new c.EsignError('not_found')));
   app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
