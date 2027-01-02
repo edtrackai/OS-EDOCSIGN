@@ -70,6 +70,7 @@ server export --password-file "$space/password"
 
 step 'Operator commands'
 server operator retry-failed | grep 'Made 0 failed jobs'
+everything_sent
 id=$(jq -r .id "$space/first.json")
 account=$(docker exec "$(compose_id db)" psql -U postgres -d osedocsign -Atc "SELECT account_id FROM esign.requests WHERE id='$id'")
 refuses 'Deletion cancelled' server operator delete-request "$account" "$id" 'The test is over' --confirm wrong

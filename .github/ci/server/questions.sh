@@ -60,6 +60,7 @@ client status second not_found
 typing "$folder/osedocsign" send-waiting <<'TEXT'
 to go on|the old server is off
 TEXT
+everything_sent
 id=$(jq -r .id "$space/first.json")
 account=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT account_id FROM esign.requests WHERE id='$id'")
 typing "$folder/osedocsign" operator delete-request "$account" "$id" 'The test is over' <<TEXT

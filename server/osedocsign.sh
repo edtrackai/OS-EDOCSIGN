@@ -521,6 +521,8 @@ command_install() {
   say 'Starting the database.'
   start_database
   tools prepare-database
+  # Installing again meets a service that works already. It and the migration could wait for each other.
+  compose stop app
   tools migrate-database
   say 'Starting the service.'
   start_service || die "The service did not start. After correcting the cause run the installation again: $folder/osedocsign install"

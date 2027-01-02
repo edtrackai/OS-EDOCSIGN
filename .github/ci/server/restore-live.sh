@@ -12,6 +12,7 @@ step 'Life goes on after the backup'
 client sign after
 leaked=$(server products | grep -o 'key_[a-z0-9]*' | head -n 1)
 server revoke "$leaked"
+everything_sent
 id=$(jq -r .id "$space/first.json")
 account=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT account_id FROM esign.requests WHERE id='$id'")
 server operator delete-request "$account" "$id" 'Asked to be forgotten' --confirm "$id"

@@ -38,6 +38,14 @@ start_mail() {
 # How many emails there are, or how many for one address.
 mails() { curl --fail --silent http://127.0.0.1:8025/api/v1/messages?limit=500 | jq --arg to "${1:-}" '[.messages[].To[].Address|select($to=="" or .==$to)]|length'; }
 
+everything_sent() { # Waits until the service has nothing left to send
+  for _ in $(seq 1 60); do
+    if grep -q '^0 emails, 0 webhook messages' <<<"$(server status 2>&1)"; then return; fi
+    sleep 1
+  done
+  wrong 'emails are still waiting'
+}
+
 # What a host with a mail server of its own authority would add, and the way to the test server.
 override() { # FOLDER [usual-ports]
   mkdir -p "$1"
