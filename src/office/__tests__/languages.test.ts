@@ -51,3 +51,15 @@ test.skipIf(!databaseUrl)('the drafts can be tried on this computer up to the fi
     }
   } finally { await f.close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('the whole service uses no draft on a real address, and says so in the log', async () => {
+  const f = await integration({ BASE_URL: 'https://sign.example.com', TRUST_PROXY: 'false', SIGNING_LANGUAGES: 'pl,ro' });
+  try {
+    const service = await f.start(), { apiKey } = await f.account(service);
+    const read = async (path: string) => (await fetch(`http://127.0.0.1:${f.config.port}${path}`, { headers: { authorization: 'Bearer ' + apiKey } })).text();
+    expect(JSON.parse(await read('/v1/account/language'))).toEqual({ language: 'en-GB', available: ['en-GB'] });
+    // So the page for signing shows no list of languages.
+    expect(await read('/assets/languages.js')).toBe('export const languages = [];');
+    expect(f.logs.map(line => JSON.parse(line) as { level: string; message: string; kind?: string }).filter(({ message }) => message === 'signing_language_not_confirmed').map(({ level, kind }) => [level, kind])).toEqual([['warn', 'pl'], ['warn', 'ro']]);
+  } finally { await f.close(); }
+}, 30_000);
