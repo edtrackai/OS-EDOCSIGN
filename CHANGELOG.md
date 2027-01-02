@@ -2,6 +2,9 @@
 
 ## 0.10.0
 
+- The page for signing is made for phones first. The document comes first, and a bar at the bottom always says what is next and takes people there. It never signs and never ticks anything.
+- Pressing a box on the document opens its field, and "Show" goes back to the box. On a wide screen the document stands beside the form and stays there while the form is scrolled.
+- Turning pages takes one line, also in the office screens. Everything that is needed now and then is behind "More". What has to be read and agreed to before signing is the same as before.
 - The certificate is easier to read. The first page says what it is, who sent it, that everybody has signed and when the last signature was recorded. Then there is one block for each signer, with the signature as it was typed or drawn and what this person filled in, and then what the service recorded, step by step. Hashes, IDs, exact times, statements and everything else for checking come last.
 - Every page has its number and the ID of the request.
 - Names, email addresses and all other texts from people stand in quotation marks. Quotation marks inside them are printed as plain ones, and their further lines are moved in, so that no text can pass for a sentence of the service.
