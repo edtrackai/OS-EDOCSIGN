@@ -2,6 +2,7 @@ import { createServer, type Socket } from 'node:net';
 import pg from 'pg';
 import { expect, test } from 'vitest';
 import { integration, until } from '../../__tests__/integration-fixture.js';
+import { madeLanguages } from '../../languages/__tests__/made.js';
 import { createMailer, logoCid, mailOptions } from '../../mail/index.js';
 import { startService } from '../../index.js';
 import { signFromLink } from '../../../examples/outside-client/client.mjs';
@@ -21,6 +22,23 @@ test.skipIf(!databaseUrl)('an email without a look has no logo, no button and no
     expect(Object.keys(mail)).toEqual(['messageId', 'to', 'subject', 'text', 'html']);
     expect(mail.html).toBe(`<p style="overflow-wrap:anywhere;word-break:break-word">${words.replaceAll('\n', '<br>')}</p><p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
     expect(Object.keys(mailOptions('sender@example.com', mail))).toEqual(['from', 'to', 'subject', 'text', 'html', 'messageId', 'disableFileAccess', 'disableUrlAccess']);
+  } finally { await f.close(); }
+}, 30_000);
+
+test.skipIf(!databaseUrl)('the words on a link cannot bring code into an email, with a colour and without', async () => {
+  const bad = '</a><img src=x onerror="alert(1)">&', safe = '&lt;/a&gt;&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&amp;', polish = madeLanguages('pl').get('pl')!;
+  const say: typeof polish.say = (name, values) => name === 'email.open' ? bad : polish.say(name, values);
+  const f = await integration({}, new Map([['pl', { ...polish, say }]]));
+  try {
+    const service = await f.start(), { client } = await f.account(service);
+    await client.saveAccountLanguage('pl');
+    for (const colour of [null, '#FFD400']) {
+      if (colour) await client.saveLook(colour);
+      const email = (colour ? 'colour' : 'plain') + '@example.com';
+      await f.request(client, email); await until(() => f.mailbox(email));
+      const { html } = f.mail.find(({ to }) => to.email === email)!;
+      expect([html!.includes('background:#ffd400'), html!.includes('>' + safe + '</a>'), html!.includes('<img')]).toEqual([Boolean(colour), true, false]);
+    }
   } finally { await f.close(); }
 }, 30_000);
 
