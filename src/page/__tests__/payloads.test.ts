@@ -547,6 +547,23 @@ it('never has two watches, and does not wait for what takes days',async()=>{
     }
   }finally{vi.useRealTimers();}
 });
+it('ignores an answer that comes after the page was written again, and asks once at a time',async()=>{
+  vi.useFakeTimers();
+  try{
+    let release=()=>{},asked=0;
+    const slow=async()=>{if(++asked<2)return preparing;await new Promise<void>(resolve=>{release=resolve;});return {...preparing,requestStatus:'completed'};};
+    await signing(slow);
+    await vi.advanceTimersByTimeAsync(2_000);
+    await click('Check again');await click('Check again');
+    expect(asked).toBe(2);
+    const next=vi.fn(async()=>preparing);
+    await signing(next);
+    const drawn=ui.screen.mock.calls.length;
+    release();
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect([asked,next.mock.calls.length,ui.screen.mock.calls.length]).toEqual([2,10,drawn]);
+  }finally{vi.useRealTimers();}
+});
 it('offers the copy without signatures only until the signed files are ready',async()=>{
   for(const [requestStatus,copy] of [['in_progress',true],['completing',true],['completed',false]] as const){
     resetUI();ui.buttons.clear();
