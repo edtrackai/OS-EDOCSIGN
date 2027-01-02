@@ -20,10 +20,10 @@ export function drawing(seed: number, width = 600, height = 180): Uint8Array {
 }
 
 interface Person { name: string; email?: string; typed?: string; drawn?: Uint8Array; answers?: Record<string, string | boolean>; initials?: string }
-interface More { title?: string; sender?: string; person?: EvidenceEvent['person']; values?: Record<string, string>; inputs?: (Omit<InputField, 'signerId' | 'boxes' | 'size' | 'required'> & { signer: number })[] }
+interface More { title?: string; sender?: string; person?: EvidenceEvent['person']; values?: Record<string, string>; template?: true; sameTime?: true; inputs?: (Omit<InputField, 'signerId' | 'boxes' | 'size' | 'required'> & { signer: number })[] }
 
 /** A finished request with the evidence that the service records for it, each event with its own time, ID and IP address. */
-export async function finished(people: Person[], { title = 'Tenancy agreement for 4 Main Street', sender = 'Example Lettings Ltd', person, values, inputs }: More = {}): Promise<SealInput> {
+export async function finished(people: Person[], { title = 'Tenancy agreement for 4 Main Street', sender = 'Example Lettings Ltd', person, values, template, sameTime, inputs }: More = {}): Promise<SealInput> {
   const pdf = await PDFDocument.create({ updateMetadata: false });
   pdf.addPage([595, 842]);
   const input = await fixture(pdf), ids = people.map((_, n) => `sgn_${sha256('signer' + n).slice(0, 22)}`);
@@ -36,20 +36,32 @@ export async function finished(people: Person[], { title = 'Tenancy agreement fo
   const confirmedBy = person?.name ?? 'Ann Sender', statement = { version: SENDER_CONFIRMATION.version, text: SENDER_CONFIRMATION.statement, agreedBy: confirmedBy };
   const caller = { apiKeyId: `key_${sha256('key').slice(0, 22)}`, ip: '192.0.2.10', ...(person ? { person } : {}) };
   // The office makes a draft first, and the person who presses Send accepts the statement.
-  record('created', { ...caller, statement: person ? { ...statement, agreedBy: 'Software user' } : statement, ...(values ? { template: { id: 'tpl_' + sha256('template').slice(0, 22), version: 3, values } } : {}) });
+  record('created', { ...caller, statement: person ? { ...statement, agreedBy: 'Software user' } : statement, ...(values || template ? { template: { id: 'tpl_' + sha256('template').slice(0, 22), version: 3, ...(values ? { values } : {}) } } : {}) });
   record('sent', { ...caller, ...(person ? { statement } : {}) });
   for (const signerId of ids) record('invited', { signerId });
-  const signers = people.map(({ name, email, typed, drawn, answers, initials }, n): SealSigner => {
-    const from = { signerId: ids[n]!, ip: `198.51.100.${n + 1}`, userAgent: browser + ' Number/' + n };
-    record('link_opened', { ...from, reason: 'sign' });
+  const from = (n: number) => ({ signerId: ids[n]!, ip: `198.51.100.${n + 1}`, userAgent: browser + ' Number/' + n });
+  const open = (n: number) => {
+    record('link_opened', { ...from(n), reason: 'sign' });
     // The second one reads the document on the page only.
-    if (n !== 1) record('document_delivered', from);
-    const { occurredAt } = record('signed', { ...from, statement: { ...signerConsent(name, inputs !== undefined), agreedBy: name },
+    if (n !== 1) record('document_delivered', from(n));
+  };
+  const sign = (n: number): SealSigner => {
+    const { name, email, typed, drawn, answers, initials } = people[n]!;
+    const { occurredAt } = record('signed', { ...from(n), statement: { ...signerConsent(name, inputs !== undefined), agreedBy: name },
       signature: { method: drawn ? 'drawn' : 'typed', typedName: drawn ? null : typed ?? name, imageSha256: drawn ? sha256(drawn) : null, nameDifferenceStatement: typed && typed !== name ? nameDifferenceStatement(name) : null,
         ...(answers ? { answers } : {}), ...(initials ? { initials } : {}), ...(inputs && n ? { earlierAnswersSha256: sha256('answers' + n) } : {}) } });
-    return { signerId: ids[n]!, name, email: email ?? `signer${n + 1}@example.com`, signedAt: occurredAt, ip: from.ip, signature: drawn ? { method: 'drawn', imagePng: drawn } : { method: 'typed', typedName: typed ?? name } };
-  });
-  return { ...input, requestId: `req_${sha256('request').slice(0, 22)}`, title, senderName: sender, account: { id: `acc_${sha256('account').slice(0, 22)}`, name: 'Example Lettings' }, confirmedBy, evidence, signers, allSignedAt: signers.at(-1)!.signedAt,
+    return { signerId: ids[n]!, name, email: email ?? `signer${n + 1}@example.com`, signedAt: occurredAt, ip: from(n).ip, signature: drawn ? { method: 'drawn', imagePng: drawn } : { method: 'typed', typedName: typed ?? name } };
+  };
+  let signers: SealSigner[];
+  if (sameTime) {
+    // Everybody has the document at once, and the last one in the list signs first. Something went wrong on the way, too.
+    record('placement_changed', { reason: 'Placement link' });
+    record('invite_failed', { signerId: ids[0]!, reason: 'mail_refused' });
+    record('resent', { ...caller, signerId: ids[0]! });
+    people.forEach((_, n) => open(n));
+    signers = people.map((_, n) => sign(people.length - 1 - n)).reverse();
+  } else signers = people.map((_, n) => { open(n); return sign(n); });
+  return { ...input, requestId: `req_${sha256('request').slice(0, 22)}`, title, senderName: sender, account: { id: `acc_${sha256('account').slice(0, 22)}`, name: 'Example Lettings' }, confirmedBy, evidence, signers, allSignedAt: signers.map(({ signedAt }) => signedAt).sort().at(-1)!,
     placement: inputs ? { mode: 'fields', fields: people.flatMap(({ initials }, n) => initials ? [{ id: 'i' + n, signerId: ids[n]!, type: 'initials' as const, page: 1, x: 480, y: 20 + n * 30, width: 60, height: 20 }] : []),
       inputs: inputs.map(({ signer, ...rest }, n) => ({ ...rest, signerId: ids[signer]!, required: false, size: 8, boxes: [{ page: 1, x: 40, y: 20 + n * 50, width: rest.kind === 'checkbox' ? 12 : 400, height: rest.kind === 'checkbox' ? 12 : 45 }] })) } : { mode: 'signature_page' } };
 }
@@ -62,6 +74,8 @@ export const cases: Record<string, () => Promise<SealInput>> = {
   office: () => finished([{ name: 'Maya Example' }], { person: { id: 'user:42', name: 'Ann Sender', email: 'ann@example.com' } }),
   office_without_email: () => finished([{ name: 'Maya Example' }], { person: { id: 'user:42', name: 'Ann Sender' } }),
   template: () => finished([{ name: 'Maya Example' }, { name: 'Tom Sample', drawn: drawing(4) }], { values: { address: 'Flat 4\n4 Main Street\nExampletown', rent: '950', start: '2026-02-01' } }),
+  template_without_texts: () => finished([{ name: 'Maya Example' }], { template: true }),
+  same_time: () => finished([{ name: 'Maya Example', typed: 'M. Example' }, { name: 'Tom Sample', drawn: drawing(4) }, { name: 'Bea Third' }], { sameTime: true }),
   filled_in: () => finished([{ name: 'Maya Example', initials: 'ME', answers: { pets: 'Two cats\n\nand a dog 王', moving: '2026-02-01', deposit: '1250.5', rules: true, news: false, extra: '' } }, { name: 'Tom Sample', drawn: drawing(4), initials: 'TS', answers: { bank: 'Example Bank', rules: true } }, { name: 'Bea Third', answers: {} }], { inputs: [
     { signer: 0, key: 'pets', kind: 'lines', label: 'Which pets do you have?' }, { signer: 0, key: 'moving', kind: 'date', label: 'When do you move in?' }, { signer: 0, key: 'deposit', kind: 'money', symbol: '£', label: 'Deposit you have paid' },
     { signer: 0, key: 'rules', kind: 'checkbox', label: 'I have read the house rules' }, { signer: 0, key: 'news', kind: 'checkbox', label: 'I want the newsletter' }, { signer: 0, key: 'extra', kind: 'text', label: 'Anything else?' },

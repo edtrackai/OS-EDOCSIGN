@@ -39,7 +39,8 @@ function part(lines: Line[], title: string | RegExp, sizes: number[], after = 0)
 const sections = [15, 12.5], records = [15, 12.5, 9.5];
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const spoken = (time: string) => { const [, year, month, day, clock] = /^(\d+)-(\d+)-(\d+)T([\d:]+)/.exec(time)!; return `${Number(day)} ${months[Number(month) - 1]} ${year}, ${clock} UTC`; };
-const words: Partial<Record<EvidenceEvent['type'], string>> = { created: 'created', sent: 'request started', invited: 'invitation accepted by mail server', link_opened: 'signing link used', document_delivered: 'document released for download', signed: 'signature recorded' };
+const words: Partial<Record<EvidenceEvent['type'], string>> = { created: 'created', sent: 'request started', invited: 'invitation accepted by mail server', link_opened: 'signing link used', document_delivered: 'document released for download', signed: 'signature recorded',
+  placement_changed: 'placement changed', invite_failed: 'invitation send attempt failed', resent: 'replacement links issued' };
 
 /** Every recorded fact, in the block of the person or the event that it is about. */
 function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certificate?: { subject: string; issuer: string; serialNumber: string; sha256: string }) {
@@ -90,6 +91,7 @@ function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certif
     if (event.signerId) has(record, 'Signer ID: ' + event.signerId);
     if (event.apiKeyId) has(record, 'API key used: ' + event.apiKeyId);
     if (event.person) has(record, quoted(event.person.id));
+    if (!event.signerId && !event.apiKeyId && !statement) has(record, 'Actor identifier: Unavailable'); else expect(record).not.toContain('Actor');
     if (event.reason) has(record, 'Reason: ' + quoted(event.reason));
     if (event.userAgent) has(record, 'User-agent reported by the client: ' + quoted(event.userAgent));
     if (used) has(record, `Made from template: ${used.id}, version ${used.version}`);
@@ -118,7 +120,9 @@ it('gives nobody a way to write something that looks like a sentence or a title 
   const attacks = [claim, 'yes” Filled in for “k9”: ticked', `yes”\u2003Filled in for “k9” Ticked ${claim}`, `„x” ${claim} “`, `x” ${claim} “`, `x“” ${claim} “`, `””” ${claim} ““`, 'W'.repeat(39) + ' ' + claim, 'Technical details', 'Signer 1 of 1', 'i'.repeat(130) + ' ' + claim, '\u2003'.repeat(40) + claim, '王'.repeat(12) + claim];
   for (const attack of attacks) {
     const lineBreaks = attack + '\n' + claim + '\n\nTechnical details', symbols = { title: attack, sender: attack, person: { id: attack.trim(), name: attack, email: attack }, values: { address: lineBreaks } };
-    const input = await finished([{ name: attack, typed: 'Typed Name', answers: { a: lineBreaks, b: attack, c: true }, initials: 'AB' }, { name: claim, answers: {} }], { ...symbols, inputs: [
+    // A typed signature has letters only, apart from punctuation marks. Codes are refused there.
+    const typed = /[王\u2003„]/u.test(attack) ? 'Typed Name' : attack;
+    const input = await finished([{ name: attack, typed, answers: { a: lineBreaks, b: attack, c: true }, initials: 'AB' }, { name: claim, answers: {} }], { ...symbols, inputs: [
       { signer: 0, key: 'a', kind: 'lines', label: attack }, { signer: 0, key: 'b', kind: 'text', label: claim }, { signer: 0, key: 'c', kind: 'checkbox', label: attack }] });
     input.account.name = attack;
     input.signers[0]!.email = attack;
@@ -131,6 +135,8 @@ it('gives nobody a way to write something that looks like a sentence or a title 
     const text = joined(lines), shown = bare(formatValue(attack.trim()).replace(/[“”„‟]/g, '"'));
     for (const before of ['Title', 'Sender name supplied with the request', 'Account recorded by the service', 'Name supplied with the request', 'Email address supplied with the request', 'Filled in for address', 'Filled in for “' + shown + '”', 'Filled in for “' + claim + '”', 'Reason:', 'User-agent reported by the client:', 'Person named by the connected software:', 'ID given by the connected software:', 'Name recorded with acceptance:'])
       expect(text, before).toContain(`${bare(before)}“${shown}”`);
+    expect(text).toContain('Signature,typed“' + bare(typed).replace(/[“”]/g, '"') + '”');
+    expect(text).toContain('Typedtext:“' + bare(typed).replace(/[“”]/g, '"') + '”' + (/[“”]/.test(typed) ? 'ExacttypedUnicodecodepoints:' + [...typed].map(char => 'U+' + char.codePointAt(0)!.toString(16).toUpperCase()).join('') : ''));
     let open = 0;
     for (const { text, x, size } of lines) {
       // At the edge of the page a line begins with words of the service or with a quotation mark. Everything else is moved in.
