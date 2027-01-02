@@ -67,7 +67,7 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
   that the script knows stand in the settings, and only `root` can read these files. If you give the services `app` and `tools` a file of your own in `compose.override.yaml`, put
   it into `/opt/osedocsign`: the script lets the service read it there, and nobody else. Somewhere else, a certificate needs `sudo chmod 644 FILE`, and a private key
   `sudo chown 61071 FILE` and `sudo chmod 600 FILE`. **Never make a private key readable for everybody.**
-  **Versions 0.10.0 and 0.11.0 ran with the number 1000**, and so the first user of the server could read the keys: see
+  **Before 0.12.0 it had the number 1000 in every container**, and so the first user of the server could read the keys: see
   [When somebody may have read the keys](#when-somebody-may-have-read-the-keys).
 - **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
   but there is no signature to check. Read the change notes before you upgrade.
@@ -75,7 +75,7 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
 
 ### When somebody may have read the keys
 
-In the versions 0.10.0 and 0.11.0, a user with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
+Before 0.12.0, in every container of the service, also with the Compose examples, a user of the server with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
 On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. Look who has them:
 
 ```sh
@@ -96,6 +96,7 @@ everything that they could have read. They could also have read or changed the d
 | `PDF_SIGNING_KEY` or `PDF_SIGNING_TOKEN`, if you use them | Have the certificate revoked and [put in a new one](#when-the-certificate-ends), or change the token on both sides | Ask who issued the certificate what happens to PDFs that are signed already. |
 
 The keys of your products and the secret of Caddy need no change: the service keeps only a check value of the first, and makes the second one new with this upgrade.
+These commands are for a server made with the script. Without it, [change the keys in your environment file](#proof-verification-and-key-changes), and the passwords in the database with `ALTER ROLE`.
 Then run `sudo osedocsign backup`. Backups from before still have the old keys in them, and a restore brings those back, except for the passwords of the database.
 
 ### Products, addresses and settings
