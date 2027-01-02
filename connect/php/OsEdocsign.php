@@ -248,7 +248,7 @@ class Signing
             $most = $code === 'idempotency_in_progress' ? 10 : (in_array($status, [429, 502, 503, 504], true) ? 2 : 1);
             if (!$safe || $tries >= $most || $wait > self::LONGEST_WAIT) {
                 $requestId = $answer['x-request-id'] ?? null;
-                $words = ['The signing service answered', $status, $code, ...array_column($issues, 'path')];
+                $words = ['The signing service answered', $status, $code, ...array_filter(array_column($issues, 'path'), 'is_string')];
                 throw new SigningError(implode(' ', $words) . ($requestId ? " (request id $requestId)" : ''), $code, $status, $issues, $requestId, $retryAfter);
             }
             sleep($wait);

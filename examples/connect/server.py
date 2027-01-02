@@ -4,13 +4,13 @@
 #
 # The key needs the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.
 # Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
-# Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
+# Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
+# which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 import json
 import os
 import re
 import secrets
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -111,15 +111,36 @@ def signature_of(signer):
 
 
 # Stands for a table in your database: one small file for each event, with the id of the event as its name.
-signed_folder = Path(os.environ.get("SIGNED_FOLDER") or tempfile.gettempdir())
+signed_folder = Path(os.environ.get("SIGNED_FOLDER") or Path.home() / ".osedocsign-example")
+
+
+def check_private_folder():
+    """Only you can use it. In the folder for temporary files, other users of this computer could read the PDFs or add events."""
+    signed_folder.mkdir(mode=0o700, exist_ok=True)
+    found = signed_folder.stat()
+    # Windows has no getuid. There, the home folder is private already.
+    if hasattr(os, "getuid") and (found.st_uid != os.getuid() or found.st_mode & 0o022):
+        sys.exit(f"Other users of this computer can change the folder {signed_folder}. Remove it, or name another one in SIGNED_FOLDER.")
 
 
 def save_event(event, customer_id):
-    if (signed_folder / (event["id"] + ".done")).exists():
-        return  # the same event can come twice
-    new = signed_folder / (event["id"] + ".new")
-    new.write_text(json.dumps({"customer_id": customer_id, "request_id": event["data"]["requestId"], "record": event["data"]["metadata"].get("record")}))
-    new.replace(new.with_suffix(".json"))
+    def stored():
+        return any((signed_folder / (event["id"] + end)).exists() for end in (".json", ".done", ".failed"))
+    if stored():
+        return  # the same event can come twice, also at the same moment
+    try:
+        write_whole(signed_folder / (event["id"] + ".json"), {"customerId": customer_id, "requestId": event["data"]["requestId"],
+                    "record": event["data"]["metadata"].get("record"), "savedAt": time.time(), "tries": 0, "nextTry": 0})
+    except OSError:
+        if not stored():
+            raise
+
+
+def write_whole(path, value):
+    """So that nobody reads half a file."""
+    half = path.with_suffix(f".{uuid.uuid4()}.new")
+    half.write_text(json.dumps(value))
+    half.replace(path)
 
 
 def hear_webhook(headers, raw_body, customer_id):
@@ -131,19 +152,29 @@ def hear_webhook(headers, raw_body, customer_id):
 
 
 def fetch_signed():
-    """Your own work, for every event that is saved and not done. What goes wrong is tried again the next time."""
+    """Your own work, for every event that is saved and not done. After each failure it waits twice as long, and after three days it gives up."""
     for path in signed_folder.glob("evt_*.json"):
         try:
-            event = json.loads(path.read_text())
-            request_id, customer_id = event["request_id"], event["customer_id"]
-            # guide: fetch
-            sealed = signing.files(request_id, {"id": customer_id})["sealed"]
-            # guide: end
-            (signed_folder / (request_id + ".pdf")).write_bytes(sealed)
-            path.replace(path.with_suffix(".done"))
-            print(f"Signed: {event['record']}, {len(sealed)} bytes, {request_id}.pdf in {signed_folder}", flush=True)
+            event, now = json.loads(path.read_text()), time.time()
+            request_id, customer_id, wait = event["requestId"], event["customerId"], min(10 * 2 ** event["tries"], 3600)
+            if now < event["nextTry"]:
+                continue
+            if now - event["savedAt"] > 3 * 24 * 3600:
+                failed = path.replace(path.with_suffix(".failed"))
+                print(f"GIVEN UP after three days: {request_id} of {customer_id}. Look at {failed}", file=sys.stderr, flush=True)
+                continue
+            write_whole(path, {**event, "tries": event["tries"] + 1, "nextTry": now + wait})
+            try:
+                # guide: fetch
+                sealed = signing.files(request_id, {"id": customer_id})["sealed"]
+                # guide: end
+                (signed_folder / (request_id + ".pdf")).write_bytes(sealed)
+                path.replace(path.with_suffix(".done"))
+                print(f"Signed: {event['record']}, {len(sealed)} bytes, {request_id}.pdf in {signed_folder}", flush=True)
+            except Exception as error:
+                print(f"{request_id} is tried again in {wait} seconds: {error}", file=sys.stderr, flush=True)
         except Exception as error:
-            print(error, file=sys.stderr, flush=True)
+            print(f"{path.name}: {error}", file=sys.stderr, flush=True)
 
 
 def fetch_again_and_again():
@@ -235,7 +266,10 @@ class Software(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    print("Open http://localhost:4000/?key=" + start_key, flush=True)
+    os.umask(0o077)  # nobody else can read the files of this program
     if public_url:
+        if not os.environ.get("SIGNED_FOLDER"):
+            check_private_folder()
         threading.Thread(target=fetch_again_and_again, daemon=True).start()
+    print("Open http://localhost:4000/?key=" + start_key, flush=True)
     ThreadingHTTPServer(("127.0.0.1", 4000), Software).serve_forever()

@@ -11,7 +11,7 @@
 //   call, give     the call and what it is given. { "pdf": "text", "bytes": 18000000 } is a new PDF, a large one with bytes
 //   expect, error  what has to come back. Only what is named is compared. { "~": "..." } is a pattern, { "length": 1 } a length
 //   asks           the calls that the service was asked for, in this order
-//   trouble        what happens to the first, second ... of them: null for nothing, { "wait": 1 } for a second more
+//   trouble        what happens to the first, second ... of them: null for nothing, { "wait": 1 } for a second more, { "hints": true } for a 103 before the answer
 //   twice          the same call at the same moment, two times
 //   slowName       seconds until the name of the service is found (only python). later: seconds until asks is looked at
 //   took           seconds, at least and at most
@@ -50,6 +50,7 @@ const proxy = createServer(async (req, res) => {
   const now = trouble.shift();
   if (now === 'silent' || now === 'drop by drop') { left++; res.on('close', () => left--); }
   if (now === 'silent') return;
+  if (now?.hints) res.writeEarlyHints({ link: '</page.css>; rel=preload' });
   if (now?.wait) await pause(now.wait * 1000);
   if (now === 'letter by letter') { req.socket.write('HTTP/1.1 200 OK\r\nX-Slow: '); const timer = setInterval(() => req.socket.write('a'), 200); req.socket.on('close', () => clearInterval(timer)); return; }
   if (now === 'drop by drop') { res.writeHead(200, { 'content-length': 1000 }); const timer = setInterval(() => res.write(' '), 200); res.on('close', () => clearInterval(timer)); return; }

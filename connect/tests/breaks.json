@@ -104,6 +104,7 @@
     { "without": "the clock before anything is sent", "from": "if time.monotonic() > self._end:", "to": "if False:", "red": "a service that is not there, or too slow, is an error in time" },
     { "without": "more time for a file", "from": "60 if file or \"/files/\" in path else 10", "to": "10", "red": "a file has more time than another call" },
     { "without": "leaving out a proxy for this computer", "from": "[urllib.request.ProxyHandler({})] if url.startswith(\"http:\") else []", "to": "[]", "red": "the first link for a new customer makes the account" },
+    { "without": "skipping what comes before the answer", "from": "if not 100 < status < 200:", "to": "if True:", "red": "hints that come before the answer are skipped" },
     { "without": "the type of a logo", "from": "\"image/png\" if body.startswith(b\"\\x89\") else ", "to": "", "red": "reminders, a logo and a colour" },
     { "without": "keeping the person", "from": "{**(more or {}), \"person\": person}", "to": "{\"person\": person, **(more or {})}", "red": "a link can have the id of a record, a role that does not exist is refused, and nothing replaces the person" },
     { "without": "one registration at a time", "from": "with self._turns.setdefault(id, threading.Lock()):", "to": "if True:", "red": "two first links at the same moment register one webhook" },

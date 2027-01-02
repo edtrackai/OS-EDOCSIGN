@@ -111,7 +111,7 @@ software, so that another website cannot make your user's browser call it. The e
 framework's own protection against forged requests (CSRF) is fine too.
 
 When something goes wrong, every call throws a `SigningError` with the `status`, the `code` (in PHP: `errorCode`) and the `issues` of the service, and never with the key in it.
-A call waits ten seconds at most, and 60 for an upload and for each finished file. A `timeout` that you give holds for all of them. With the code `no_answer` the call may have arrived all the same. A busy service is asked once more when that cannot do anything twice.
+Each request waits ten seconds at most, and 60 for an upload and for each finished file. A `timeout` that you give holds for all of them. With the code `no_answer` the call may have arrived all the same. A busy service is asked once more when that cannot do anything twice.
 
 ## 3. Show the screens, in your page
 
@@ -220,7 +220,9 @@ if event["type"] == "request.completed":
     save_event(event, customer_id)  # in your database, by event["id"]
 ```
 
-Then a job of your own fetches the signed PDF for every event that you saved, and marks it as done. In PHP, let cron start a small script for it every minute:
+Then a job of your own fetches the signed PDF for every event that you saved, and marks it as done. In PHP, let cron start a small script for it every minute.
+When it fails, wait longer before each new try, up to an hour, and after three days mark the event as failed and tell somebody: a service that is asked too often answers 429.
+Keep the PDFs where only your software can read them. The example programs use the folder `SIGNED_FOLDER`, or a private one in the home folder.
 
 <!-- examples/connect/server.mjs: fetch -->
 ```js

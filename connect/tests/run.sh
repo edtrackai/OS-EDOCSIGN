@@ -24,3 +24,4 @@ export SIGNING_KEY SCREENS_KEY SINGLE_KEY HOOKS_TLS=dist/hooks
 node connect/tests/run.mjs "$1" "$2"
 node connect/tests/run.mjs --breaks "$1" "$2"
 node connect/tests/example.mjs "$1" "$2"
+node connect/tests/events.mjs "$1" "$2"

@@ -12,10 +12,10 @@ export async function until(what, read) {
   throw new Error('Waited a minute for ' + what);
 }
 
-/** Starts a program of another language, in its Docker image when one is named. */
+/** Starts a program of another language, in its Docker image when one is named. It can write into `folder`, as the user who runs this. */
 export function startProgram(image, run, settings, folder) {
   const named = Object.entries(settings).flatMap(([name, value]) => ['--env', `${name}=${value}`]);
-  const command = image ? ['docker', 'run', '--rm', '--interactive', '--init', '--network', 'host', '--volume', process.cwd() + ':/work:ro', ...(folder ? ['--volume', `${process.cwd()}/${folder}:/work/${folder}`] : []), '--workdir', '/work', ...named, image, ...run] : run;
+  const command = image ? ['docker', 'run', '--rm', '--interactive', '--init', '--network', 'host', '--volume', process.cwd() + ':/work:ro', ...(folder ? ['--user', `${process.getuid()}:${process.getgid()}`, '--volume', `${process.cwd()}/${folder}:/work/${folder}`] : []), '--workdir', '/work', ...named, image, ...run] : run;
   return spawn(command[0], command.slice(1), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, SIGNING_KEY: '', ...settings } });
 }
 

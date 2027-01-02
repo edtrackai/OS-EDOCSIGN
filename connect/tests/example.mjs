@@ -16,10 +16,10 @@ const run = {
   python: ['python', 'examples/connect/server.py'],
 }[language];
 const { SIGNING_KEY: key, SIGNING_URL: url = 'http://localhost:3000' } = process.env, software = 'http://localhost:4000';
-// The folder for the events is missing at first, so the program cannot save one.
+// events.mjs tests the folder and the events more closely, without the service. The folder for the events is missing at first, so the program cannot save one.
 const folder = 'dist/signed', signed = `${folder}/${Date.now()}`;
 mkdirSync(folder, { recursive: true });
-const program = startProgram(image, run, { SIGNING_URL: url, SIGNING_API_KEY: key, PUBLIC_URL: 'https://hooks.example.com', SIGNED_FOLDER: signed }, folder);
+const program = startProgram(image, run, { SIGNING_URL: url, SIGNING_API_KEY: key, PUBLIC_URL: 'https://hooks.example.com', SIGNED_FOLDER: signed, HOME: folder }, folder);
 let said = '', answers = [], delivered;
 for (const output of [program.stdout, program.stderr]) output.on('data', part => { said += part; });
 // The service sends to a public address. Here stands what would be your web server.

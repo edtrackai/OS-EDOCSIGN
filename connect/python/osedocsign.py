@@ -256,7 +256,19 @@ class Signing:
             return type(getattr(error, "reason", error)).__name__
 
 
+class _Answer(http.client.HTTPResponse):
+    def _read_status(self):
+        # Something in between can send hints such as "103 Early Hints" first. Python would take them for the answer.
+        while True:
+            version, status, reason = super()._read_status()
+            if not 100 < status < 200:
+                return version, status, reason
+            http.client.parse_headers(self.fp)
+
+
 class _Patient:
+    response_class = _Answer
+
     def __init__(self, *args, **more):
         super().__init__(*args, **more)
         self._end = time.monotonic() + self.timeout

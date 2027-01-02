@@ -3,12 +3,13 @@
 //   SIGNING_URL=http://localhost:3000 SIGNING_API_KEY=esk_... node examples/connect/server.mjs
 //
 // Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
-// Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
+// Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
+// which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { readFile, readdir, rename, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -75,7 +76,7 @@ function simplePdf(lines) {
 }
 
 /** `signedInUser` stands for your own login. It returns the person using your software and their company, or null. */
-export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exampleRecord(), publicUrl, startKey, signedFolder = tmpdir() }) {
+export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exampleRecord(), publicUrl, startKey, signedFolder }) {
   // guide: signing
   const secrets = new Map(); // Stands for your own database: a list for each customer.
   const webhook = publicUrl && {
@@ -114,10 +115,18 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
 
   /** Stands for a table in your database: one small file for each event, with the id of the event as its name. */
   async function saveEvent(event, customerId) {
-    const name = join(signedFolder, event.id);
-    if (existsSync(name + '.done')) return; // the same event can come twice
-    await writeFile(name + '.new', JSON.stringify({ customerId, requestId: event.data.requestId, record: event.data.metadata.record }));
-    await rename(name + '.new', name + '.json');
+    const name = join(signedFolder, event.id), stored = () => ['.json', '.done', '.failed'].some(end => existsSync(name + end));
+    if (stored()) return; // the same event can come twice, also at the same moment
+    const { requestId, metadata } = event.data;
+    await writeWhole(name + '.json', { customerId, requestId, record: metadata.record, savedAt: Date.now() / 1000, tries: 0, nextTry: 0 })
+      .catch(error => { if (!stored()) throw error; });
+  }
+
+  /** So that nobody reads half a file. */
+  async function writeWhole(path, value) {
+    const half = `${path}.${randomUUID()}.new`;
+    await writeFile(half, JSON.stringify(value));
+    await rename(half, path);
   }
 
   async function hearWebhook(req, customerId) {
@@ -127,17 +136,27 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
     // guide: end
   }
 
-  /** Your own work, for every event that is saved and not done. What goes wrong is tried again the next time. */
+  /** Your own work, for every event that is saved and not done. After each failure it waits twice as long, and after three days it gives up. */
   async function fetchSigned() {
     for (const file of (await readdir(signedFolder)).filter(file => /^evt_\w+\.json$/.test(file))) try {
-      const path = join(signedFolder, file), { customerId, requestId, record } = JSON.parse(await readFile(path, 'utf8'));
-      // guide: fetch
-      const { sealed } = await signing.files(requestId, { id: customerId });
-      // guide: end
-      await writeFile(join(signedFolder, requestId + '.pdf'), sealed);
-      await rename(path, path.replace('.json', '.done'));
-      console.log(`Signed: ${record}, ${sealed.length} bytes, ${requestId}.pdf in ${signedFolder}`);
-    } catch (error) { console.error(error.message); }
+      const path = join(signedFolder, file), event = JSON.parse(await readFile(path, 'utf8')), now = Date.now() / 1000;
+      const { customerId, requestId, record } = event, wait = Math.min(10 * 2 ** event.tries, 3600);
+      if (now < event.nextTry) continue;
+      if (now - event.savedAt > 3 * 24 * 3600) {
+        await rename(path, path.replace('.json', '.failed'));
+        console.error(`GIVEN UP after three days: ${requestId} of ${customerId}. Look at ${file.replace('.json', '.failed')} in ${signedFolder}`);
+        continue;
+      }
+      await writeWhole(path, { ...event, tries: event.tries + 1, nextTry: now + wait });
+      try {
+        // guide: fetch
+        const { sealed } = await signing.files(requestId, { id: customerId });
+        // guide: end
+        await writeFile(join(signedFolder, requestId + '.pdf'), sealed);
+        await rename(path, path.replace('.json', '.done'));
+        console.log(`Signed: ${record}, ${sealed.length} bytes, ${requestId}.pdf in ${signedFolder}`);
+      } catch (error) { console.error(`${requestId} is tried again in ${wait} seconds: ${error.message}`); }
+    } catch (error) { console.error(`${file}: ${error.message}`); }
   }
   // In your software: a job queue, or a job that runs every minute.
   if (publicUrl) void (async () => {
@@ -184,13 +203,27 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
   });
 }
 
+/** A folder that only you can use. In the folder for temporary files, other users of this computer could read the PDFs or add events. */
+function privateFolder() {
+  const folder = join(homedir(), '.osedocsign-example');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const { uid, mode } = statSync(folder);
+  // Windows has no getuid. There, the home folder is private already.
+  if (process.getuid && (uid !== process.getuid() || mode & 0o022)) {
+    console.error(`Other users of this computer can change the folder ${folder}. Remove it, or name another one in SIGNED_FOLDER.`);
+    process.exit(1);
+  }
+  return folder;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { SIGNING_URL = 'http://localhost:3000', SIGNING_API_KEY, PUBLIC_URL, SIGNED_FOLDER, PORT = '4000' } = process.env;
   if (!SIGNING_API_KEY) { console.error('Set SIGNING_API_KEY to a key with the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.'); process.exit(1); }
+  process.umask(0o077); // nobody else can read the files of this program
   // THIS STANDS IN FOR YOUR OWN SIGN-IN, and everybody who has it is "Example User". Replace it with the login that your software has.
   // Without it, whoever finds PUBLIC_URL could open the signing screens. Only the webhook works without signing in, because it checks the signature.
   const startKey = randomBytes(24).toString('base64url');
   const signedInUser = req => !req.headers.cookie?.split('; ').includes('example_key=' + startKey) ? null : ({ customer: { id: 'customer-1', name: 'Example Ltd' }, person: { id: 'user-1', name: 'Example User', email: 'user@example.com' } });
-  exampleSoftware({ signingUrl: SIGNING_URL, apiKey: SIGNING_API_KEY, signedInUser, publicUrl: PUBLIC_URL, startKey, signedFolder: SIGNED_FOLDER })
+  exampleSoftware({ signingUrl: SIGNING_URL, apiKey: SIGNING_API_KEY, signedInUser, publicUrl: PUBLIC_URL, startKey, signedFolder: SIGNED_FOLDER || (PUBLIC_URL && privateFolder()) })
     .listen(Number(PORT), '127.0.0.1', () => console.log(`Open http://localhost:${PORT}/?key=${startKey}`));
 }

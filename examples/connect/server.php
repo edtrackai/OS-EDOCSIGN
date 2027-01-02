@@ -5,10 +5,12 @@
 //
 // The key needs the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.
 // Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
-// Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
+// Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
+// which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 declare(strict_types=1);
 
 ini_set('display_errors', '0'); // errors belong in the log, not in an answer
+umask(0077); // nobody else can read the files of this program
 require_once __DIR__ . '/../../connect/php/OsEdocsign.php'; // yours lies next to your own files
 
 use OsEdocsign\{Signing, SigningError};
@@ -16,11 +18,28 @@ use OsEdocsign\{Signing, SigningError};
 $signingUrl = getenv('SIGNING_URL') ?: 'http://localhost:3000';
 $publicUrl = getenv('PUBLIC_URL');
 
+/** A folder that only you can use. In the folder for temporary files, other users of this computer could read the PDFs or add events. */
+function private_folder(): string
+{
+    $folder = (getenv('HOME') ?: getenv('USERPROFILE')) . '/.osedocsign-example';
+    is_dir($folder) || mkdir($folder, 0700);
+    // On Windows the home folder is private already. A new file shows who runs this program.
+    if (PHP_OS_FAMILY !== 'Windows' && (fileowner($folder) !== fstat(tmpfile())['uid'] || fileperms($folder) & 0022)) {
+        error_log("Other users of this computer can change the folder $folder. Remove it, or name another home folder in HOME.");
+        http_response_code(500);
+        exit(1);
+    }
+    return $folder;
+}
+
 /** Stands for your own database: one small file for each name. While $change works on a value, everybody else waits. */
 function stored(string $name, #[SensitiveParameter] ?callable $change = null): mixed
 {
-    umask(0077);
-    $file = fopen(sys_get_temp_dir() . '/osedocsign-example-' . hash('sha256', $name), 'c+') ?: throw new RuntimeException('Cannot open a file for ' . $name);
+    $path = private_folder() . '/' . hash('sha256', $name);
+    if (!$change && !is_file($path)) {
+        return null; // strangers can ask for any name, so that leaves nothing behind
+    }
+    $file = fopen($path, 'c+') ?: throw new RuntimeException('Cannot open a file for ' . $name);
     flock($file, LOCK_EX);
     $value = json_decode(stream_get_contents($file), true);
     if ($change) {
@@ -41,7 +60,7 @@ $webhook = $publicUrl ? [
 ] : null;
 $signing = new Signing($signingUrl, (string) getenv('SIGNING_API_KEY'), $webhook);
 // guide: end
-$signedFolder = getenv('SIGNED_FOLDER') ?: sys_get_temp_dir();
+$signedFolder = getenv('SIGNED_FOLDER') ?: private_folder();
 
 // THIS STANDS IN FOR YOUR OWN SIGN-IN, and everybody who has it is "Example User". Replace it with the login that your software has.
 // Without it, whoever finds PUBLIC_URL could open the signing screens. Only the webhook works without signing in, because it checks the signature.
@@ -143,12 +162,19 @@ function signature_of(string $signer): array
 function save_event(array $event, string $customerId, string $folder): void
 {
     $name = "$folder/{$event['id']}";
-    if (is_file("$name.done")) {
+    if (is_file("$name.json") || is_file("$name.done") || is_file("$name.failed")) {
         return; // the same event can come twice
     }
-    $text = json_encode(['customerId' => $customerId, 'requestId' => $event['data']['requestId'], 'record' => $event['data']['metadata']['record'] ?? '']);
-    if (file_put_contents("$name.new", $text) === false || !rename("$name.new", "$name.json")) {
-        throw new RuntimeException("Cannot save in $folder"); // PHP itself only warns
+    write_whole("$name.json", ['customerId' => $customerId, 'requestId' => $event['data']['requestId'], 'record' => $event['data']['metadata']['record'] ?? '',
+        'savedAt' => time(), 'tries' => 0, 'nextTry' => 0]);
+}
+
+/** So that nobody reads half a file. */
+function write_whole(string $path, array $value): void
+{
+    $half = $path . '.' . bin2hex(random_bytes(8)) . '.new';
+    if (file_put_contents($half, json_encode($value)) === false || !rename($half, $path)) {
+        throw new RuntimeException("Cannot write $path"); // PHP itself only warns
     }
 }
 
@@ -169,22 +195,38 @@ function hear_webhook(string $customerId, string $signedFolder): void
     // guide: end
 }
 
-/** Your own work, for every event that is saved and not done. What goes wrong is tried again the next time. */
+/** Your own work, for every event that is saved and not done. After each failure it waits twice as long, and after three days it gives up. */
 function fetch_signed(Signing $signing, string $folder): void
 {
     foreach (glob("$folder/evt_*.json") as $file) {
         try {
-            ['customerId' => $customerId, 'requestId' => $requestId, 'record' => $record] = json_decode(file_get_contents($file), true);
-            // guide: fetch
-            $sealed = $signing->files($requestId, ['id' => $customerId])['sealed'];
-            // guide: end
-            if (file_put_contents("$folder/$requestId.pdf", $sealed) === false) {
-                throw new RuntimeException("Cannot write $requestId.pdf");
+            $event = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
+            ['customerId' => $customerId, 'requestId' => $requestId, 'record' => $record] = $event;
+            $wait = min(10 * 2 ** $event['tries'], 3600);
+            if (time() < $event['nextTry']) {
+                continue;
             }
-            rename($file, str_replace('.json', '.done', $file));
-            echo "Signed: $record, " . strlen($sealed) . " bytes, $requestId.pdf in $folder\n";
+            if (time() - $event['savedAt'] > 3 * 24 * 3600) {
+                $failed = str_replace('.json', '.failed', $file);
+                rename($file, $failed);
+                error_log("GIVEN UP after three days: $requestId of $customerId. Look at $failed");
+                continue;
+            }
+            write_whole($file, [...$event, 'tries' => $event['tries'] + 1, 'nextTry' => time() + $wait]);
+            try {
+                // guide: fetch
+                $sealed = $signing->files($requestId, ['id' => $customerId])['sealed'];
+                // guide: end
+                if (file_put_contents("$folder/$requestId.pdf", $sealed) === false) {
+                    throw new RuntimeException("Cannot write $requestId.pdf");
+                }
+                rename($file, str_replace('.json', '.done', $file));
+                echo "Signed: $record, " . strlen($sealed) . " bytes, $requestId.pdf in $folder\n";
+            } catch (Throwable $error) {
+                error_log("$requestId is tried again in $wait seconds: " . $error->getMessage());
+            }
         } catch (Throwable $error) {
-            error_log($error->getMessage());
+            error_log(basename($file) . ': ' . $error->getMessage());
         }
     }
 }

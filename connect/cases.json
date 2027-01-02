@@ -171,6 +171,9 @@
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "wait": 12 }], "error": { "status": 0, "code": "no_answer" }, "took": [9.9, 12] },
       { "call": "uploadDocument", "give": [{ "pdf": "Slow" }, "{a}"], "trouble": [{ "wait": 12 }], "expect": { "id": { "~": "^doc_" } } }
     ] },
+    { "case": "hints that come before the answer are skipped", "steps": [
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "hints": true }, null, { "hints": true }], "expect": { "url": { "~": "^http" } } }
+    ] },
     { "case": "a redirect is refused, and the key never goes there", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 302, "headers": { "Location": "{elsewhere}" } }], "error": { "status": 302, "code": "redirect_refused" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 307, "headers": { "Location": "{elsewhere}" } }], "error": { "status": 307, "code": "redirect_refused" } },
@@ -187,6 +190,7 @@
       { "call": "call", "give": ["GET", "/v1/templates", { "customer": "{a}" }], "trouble": [{ "status": 200, "body": "5" }], "error": { "own": true, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 204 }], "error": { "own": true, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"odd\",\"issues\":[1,null]}}" }], "error": { "own": true, "status": 400, "code": "odd" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"odd\",\"issues\":[{\"path\":[\"a\",\"b\"]}]}}" }], "error": { "own": true, "status": 400, "code": "odd" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "{\"error\":\"Oops\"}" }], "error": { "own": true, "status": 500, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "[]" }], "error": { "own": true, "status": 500, "code": "unexpected_answer" } }
     ] },
