@@ -72,6 +72,8 @@ export const migrateDatabase = (name?: string) => withAdmin(async client => {
   const version = await schemaVersion(client);
   if (version !== null && version > SCHEMA_VERSION) throw new CommandError('This database was made by a newer version of the service');
   await migrate(client, serviceDatabaseRole(process.env.DATABASE_URL));
+  // A job that was being worked on when a backup was made would wait ten minutes for a worker that is not there any more.
+  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL');
 }, name);
 
 export const listDatabases = () => withSuperuser(async client => (await client.query<{ name: string; bytes: string }>(

@@ -102,6 +102,19 @@ it('puts a restored database in the place of the live one, both names or neither
   expect(await marks()).toEqual(['acc_old']);
 });
 
+it('goes on at once with the work that was under way when a backup was made, and leaves the live work alone', async () => {
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  const leased = async (name: string) => (await withAdmin(client => client.query("SELECT lease IS NOT NULL AS leased FROM esign.jobs WHERE id='job_leased'"), name)).rows;
+  for (const name of [live, incoming]) {
+    await withAdmin(client => client.query("INSERT INTO esign.jobs(account_id,id,data,due,lease,attempt) VALUES('acc_x','job_leased','{}',now(),now()+interval '10 minutes',1)"), name);
+    await migrateDatabase(name);
+  }
+  expect([await leased(live), await leased(incoming)]).toEqual([[{ leased: true }], [{ leased: false }]]);
+  await withAdmin(client => client.query("DELETE FROM esign.jobs WHERE id='job_leased'"));
+  await deleteDatabase(incoming);
+});
+
 it('keeps the live database when the restored one cannot take its name', async () => {
   await prepareDatabase(incoming, true);
   await migrateDatabase(incoming);
