@@ -45,8 +45,8 @@ test.skipIf(!databaseUrl)('people are added once for each address, and every cha
       ['added', again.memberId, 'sender', null, null], ['role_changed', again.memberId, 'manager', null, null], ['new_device', again.memberId, 'manager', null, null]]);
     // Nobody reaches the people of another account.
     const b = await f.account();
-    for (const attempt of [f.members.remove(b, again.memberId, server), f.members.changeRole(b, again.memberId, 'sender', server), f.members.newDevice(b, again.memberId, server)])
-      await expect(attempt).rejects.toMatchObject({ code: 'not_found' });
+    for (const attempt of [() => f.members.remove(b, again.memberId, server), () => f.members.changeRole(b, again.memberId, 'sender', server), () => f.members.newDevice(b, again.memberId, server)])
+      await expect(attempt()).rejects.toMatchObject({ code: 'not_found' });
     await expect(f.members.add(b, ben, { memberId: again.memberId, ip: null, userAgent: null })).rejects.toMatchObject({ code: 'insufficient_scope' });
     await expect(f.members.newDevice(a, (await f.members.add(a, { ...ben, email: 'cy@example.com' }, server)).memberId, server)).rejects.toMatchObject({ code: 'invalid_state' });
   } finally { await f.close(); }

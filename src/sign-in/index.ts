@@ -187,12 +187,12 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
     },
     async confirm(at, credential) {
       const passkey = await answered(credential, confirmPurpose(at));
-      if (!passkey || passkey.accountId !== at.accountId) throw new EsignError('device_refused');
+      if (!passkey) throw new EsignError('device_refused');
       await store.forAccount(at.accountId, async tx => {
         await tx.lockMembers();
         const { signIn, member } = await person(tx, at);
         if (!signInWorks(signIn, member, time())) throw new EsignError('office_session_ended');
-        // The device has to be one of the person who is signed in, and not of a colleague who sits next to them.
+        // The device has to be one of the person who is signed in, and not of a colleague who sits next to them, or of the same person in another company.
         if (!(await tx.listPasskeys(signIn.memberId)).some(({ id }) => id === passkey.id)) throw new EsignError('device_refused');
         await tx.confirmSignIn(at.id, now());
       });

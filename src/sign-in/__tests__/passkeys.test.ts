@@ -213,3 +213,31 @@ test.skipIf(!databaseUrl)('many people can set up a device at the same moment', 
     expect(saved).toHaveLength(30);
   } finally { await f.close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('one question saves one device, a device of another company confirms nothing, and a code from before another role is worth nothing', async () => {
+  const f = await setup();
+  try {
+    const ada = await f.ready(), other = await f.account('Other Ltd'), there = await f.ready('ada@other.example', other);
+    const devices = async () => (await f.members.list(f.a)).find(({ id }) => id === ada.memberId)!.devices;
+    // Two devices answer the same question, one after the other.
+    const options = await f.service.startDevice(ada.at);
+    await (await f.service.saveDevice(ada.at, softDevice(baseUrl).create(options), undefined, from)).told;
+    await expect(f.service.saveDevice(ada.at, softDevice(baseUrl).create(options), undefined, from)).rejects.toMatchObject(refused);
+    expect(await devices()).toBe(2);
+
+    f.advance(11 * MINUTE);
+    const question = await f.service.startConfirmation(ada.at);
+    await expect(f.service.confirm(ada.at, { ...there.device.get(question), userHandle: null })).rejects.toMatchObject(refused);
+    await expect(f.service.startDevice(ada.at)).rejects.toMatchObject({ code: 'confirmation_required' });
+    await f.service.confirm(ada.at, ada.device.get(await f.service.startConfirmation(ada.at)));
+    await f.service.startDevice(ada.at);
+
+    // A sender asks for a code and becomes a manager. That mailbox was not known to open the way to a manager when the code went out.
+    const { memberId } = await f.members.add(f.a, { name: 'Sen', email: 'sen@example.com', role: 'sender' }, server), code = (await f.mailed('sen@example.com'))!;
+    await f.members.changeRole(f.a, memberId, 'manager', server);
+    await expect(f.service.enter('sen@example.com', code)).rejects.toMatchObject({ code: 'sign_in_refused' });
+    await f.mailed('sen@example.com');
+    await f.members.remove(f.a, memberId, server);
+    expect((await f.admin.query("SELECT count(*)::int AS open FROM esign.sign_in_codes WHERE data->>'memberId'=$1 AND data->>'endedAt' IS NULL", [memberId])).rows[0].open).toBe(0);
+  } finally { await f.close(); }
+}, 30_000);

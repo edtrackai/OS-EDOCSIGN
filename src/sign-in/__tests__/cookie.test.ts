@@ -50,6 +50,10 @@ test.skipIf(!databaseUrl)('the cookie opens the screens from our own page only, 
     expect((await t.get('/sign-in/open', { cookie, 'sec-fetch-site': 'same-origin' })).status).toBe(404);
     // Somebody who sets a second one gets nowhere with it.
     for (const wrong of ['', 'osedocsign-sign-in=', 'osedocsign-sign-in=sit_' + 'a'.repeat(43), cookie + '; ' + cookie, cookie.slice(0, -1), 'x' + cookie]) expect((await t.post('/sign-in/open', {}, { cookie: wrong })).status, wrong).toBe(401);
+    // A page that asks all the time is stopped, and nobody else with it.
+    const other = await t.enter(), otherOpens = async () => (await t.post('/sign-in/open', {}, { cookie: other })).status, tries = [];
+    for (let n = 0; n < 60; n++) tries.push(await otherOpens());
+    expect([new Set(tries), await otherOpens()]).toEqual([new Set([201]), 429]);
     // A page that is loaded again goes on, with a token of its own.
     const again = await t.post('/sign-in/open', {}, { cookie: 'other=1; ' + cookie });
     expect(again.json.token).not.toBe(opened.json.token);
