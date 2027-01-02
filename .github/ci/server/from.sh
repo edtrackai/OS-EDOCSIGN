@@ -5,7 +5,7 @@
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 published=$1
-case $published in 0.7.0) before=6 ;; 0.9.0 | 0.10.0) before=7 ;; 0.11.0 | 0.12.0) before=8 ;; *) before=9 ;; esac
+case $published in 0.7.0) before=6 ;; 0.9.0 | 0.10.0) before=7 ;; 0.11.0 | 0.12.0) before=8 ;; 0.13.0) before=9 ;; *) before=10 ;; esac
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
 published_source() { # VERSION FOLDER
   local from=https://github.com/edtrackai/OS-EDOCSIGN.git
