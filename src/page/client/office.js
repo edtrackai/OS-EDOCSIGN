@@ -729,7 +729,7 @@ function leaveSession() {
   fetch(routes.endOffice.path, { method: routes.endOffice.method, keepalive: true, credentials: 'omit', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
   token = null;
 }
-window.addEventListener('pageshow', event => { if (!event.persisted) return; if (signInAgain) location.reload(); else ended(); });
+window.addEventListener('pageshow', event => { if (!event.persisted) return; if (document.documentElement.dataset.signIn === undefined) ended(); else location.reload(); });
 // A new link that only differs after the # does not load the page again by itself.
 window.addEventListener('hashchange', () => { if (location.hash) location.reload(); });
 // The page where people sign in by themselves opens the screens when it is ready.

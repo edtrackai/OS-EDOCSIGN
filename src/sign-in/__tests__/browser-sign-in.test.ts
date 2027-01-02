@@ -12,6 +12,9 @@ test.skipIf(!databaseUrl)('a sender signs in with the keyboard on a phone, comes
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
   await page.getByText('Did you get a document to sign? Open the link in that email.').waitFor();
   await b.shot(page, 'sign-in-360');
+  // Back to the page from another website. Some browsers show it as it was, and this page is loaded again.
+  await Promise.all([page.waitForEvent('load'), page.evaluate("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")]);
+  await page.getByText('Did you get a document to sign? Open the link in that email.').waitFor();
   // A browser that cannot do it says so, instead of doing nothing.
   await page.evaluate('delete window.PublicKeyCredential');
   await page.getByRole('button', { name: 'Sign in with this device' }).click();
