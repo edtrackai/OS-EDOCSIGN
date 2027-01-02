@@ -2,7 +2,7 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { carryBoxes, describeBoxes, describeEvent, describeReminders, describeSigner, endsBefore, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeReminders, describeSigner, endsBefore, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, signersFrom, signersLine, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
 import { asksSomething, openBoxes } from './inputs.js';
 import { templateScreens } from './office-templates.js';
 import { batchScreens } from './office-batches.js';
@@ -176,7 +176,10 @@ async function documents() {
     if (!cursor && !found.data.length) element('p', filter ? 'No documents with this status.' : 'No documents yet. Choose New document to send your first one.', more);
     for (const request of found.data) {
       const item = element('li', undefined, list);
-      button(request.title, item, () => details(request.id));
+      const open = button(request.title, item, () => details(request.id));
+      const who = element('p', signersLine(request.signers), item); who.id = 'who-' + request.id;
+      // Several documents can have the same title.
+      open.setAttribute('aria-describedby', who.id);
       const signed = request.signers.filter(signer => signer.status === 'signed').length;
       element('p', statusOf(request) + ' · ' + signed + ' of ' + request.signers.length + ' signed · ' + localTime(request.sentAt ?? request.createdAt) +
         (me.role === 'manager' ? ' · ' + (request.ownerName ?? 'made by other software') : ''), item);

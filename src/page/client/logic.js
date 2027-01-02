@@ -77,15 +77,18 @@ export function freeBox(box, page, fields, visible) {
   if(page.widthPt<minimum.width||page.heightPt<minimum.height)return null;
   const candidate = fitBox(box,page);
   const others = fields.filter(field => field.page === box.page);
-  const region=visible;
-  const xs = [Math.max(0,region.x+12), ...others.map(o=>o.x+o.width+4), Math.max(0,region.x)];
-  const ys = [Math.max(0,region.y+12), ...others.map(o=>o.y+o.height+4), Math.max(0,region.y)];
+  const region=visible,middle={x:Math.round(region.x+(region.width-candidate.width)/2),y:Math.round(region.y+(region.height-candidate.height)/2)};
+  // In the middle, where it is seen. Otherwise the free place that is nearest to that.
+  const far = box => Math.hypot(box.x-middle.x,box.y-middle.y);
+  let best = null;
+  const xs = [middle.x, Math.max(0,region.x+12), ...others.map(o=>o.x-candidate.width-4), ...others.map(o=>o.x+o.width+4), Math.max(0,region.x)];
+  const ys = [middle.y, Math.max(0,region.y+12), ...others.map(o=>o.y-candidate.height-4), ...others.map(o=>o.y+o.height+4), Math.max(0,region.y)];
   for (const y of ys) for (const x of xs) {
     const proposed = fitBox({...candidate,x,y},page);
     if (proposed.x < region.x || proposed.y < region.y || proposed.x+proposed.width>region.x+region.width || proposed.y+proposed.height>region.y+region.height) continue;
-    if (!others.some(other=>proposed.x<other.x+other.width&&other.x<proposed.x+proposed.width&&proposed.y<other.y+other.height&&other.y<proposed.y+proposed.height)) return proposed;
+    if (!others.some(other=>proposed.x<other.x+other.width&&other.x<proposed.x+proposed.width&&proposed.y<other.y+other.height&&other.y<proposed.y+proposed.height) && (!best || far(proposed)<far(best))) best = proposed;
   }
-  return null;
+  return best;
 }
 
 export function sameName(a,b) {

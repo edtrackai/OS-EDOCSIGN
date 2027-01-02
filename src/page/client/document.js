@@ -351,11 +351,12 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
       else if(unread!==null)void show(unread);
       section.scrollIntoView({block:'start'});
     },get current(){return current;},
-    visible() {
+    /** The part of the page that the frame shows. With `bottom`, only what is on the screen above that line. */
+    visible(bottom) {
       const area=page.getBoundingClientRect(),clip=frame.getBoundingClientRect(),info=pages[current-1],scale=cssScale();
-      const x=Math.max(0,clip.left-area.left)/scale,y=Math.max(0,clip.top-area.top)/scale;
+      const x=Math.max(0,clip.left-area.left)/scale,y=Math.max(0,(bottom===undefined?clip.top:Math.max(0,clip.top))-area.top)/scale;
       const layoutZoom=area.width/page.clientWidth;
-      return {x,y,width:Math.min(info.widthPt-x,frame.clientWidth*layoutZoom/scale),height:Math.min(info.heightPt-y,frame.clientHeight*layoutZoom/scale)};
+      return {x,y,width:Math.min(info.widthPt-x,frame.clientWidth*layoutZoom/scale),height:Math.min(info.heightPt-y,bottom===undefined?frame.clientHeight*layoutZoom/scale:(Math.min(clip.top+frame.clientHeight*layoutZoom,window.innerHeight,bottom)-area.top)/scale-y)};
     },
     dispose(){disposed=true;observer.disconnect();clearTimeout(timer);clearCanvas(tile);clearCanvas(preview);source?.cleanup();},
   };

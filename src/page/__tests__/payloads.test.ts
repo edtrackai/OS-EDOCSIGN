@@ -168,7 +168,7 @@ it('parses the body the placement Save boxes action sends', async () => {
   expect(SavePlacementSchema.parse(sent[0]!.body)).toEqual({
     revision:3,
     placement: { mode: 'fields', fields: [
-      { signer: 'first', type: 'signature', page: 1, x: 12, y: 12, width: 120, height: 36 },
+      { signer: 'first', type: 'signature', page: 1, x: 140, y: 132, width: 120, height: 36 },
     ] },
   });
   expect(ui.screen).toHaveBeenLastCalledWith('Boxes saved', expect.any(String));
@@ -243,7 +243,19 @@ it.each([0,1])('confirms the selected box width before dragging box %s',async(in
   await ui.surface.fire('pointermove',{pointerId:1,clientX:30,clientY:15});await ui.surface.fire('pointerup',{pointerId:1});
   await click('Save boxes');const saved=SavePlacementSchema.parse(sent[0]!.body).placement;
   expect(saved.mode==='fields'&&saved.fields[0]!.width).toBe(100);
-  if(index===0)expect(saved.mode==='fields'&&saved.fields[0]!.x).toBe(22);
+  if(index===0)expect(saved.mode==='fields'&&saved.fields[0]!.x).toBe(150);
+});
+it('makes a box where the page is pressed, and none after a press on a box that is there',async()=>{
+  const {call,sent}=fakeLink();await placement(call);
+  control('Signer').value='first';control('Box type').value='signature';
+  const pressed=async(box:string|null,x:number,y:number)=>{
+    const event={button:0,isPrimary:true,pointerId:1,clientX:x,clientY:y,target:{closest:(selector:string)=>selector==='[data-box]'&&box!==null?{dataset:{box}}:null}};
+    await ui.surface.fire('pointerdown',event);await ui.surface.fire('pointerup',event);await ui.surface.fire('click',event);
+  };
+  // The page is 400 by 300 points and is shown 600 by 180 pixels large.
+  await pressed(null,300,120);await pressed('0',300,110);
+  await click('Save boxes');
+  expect(SavePlacementSchema.parse(sent[0]!.body).placement).toEqual({mode:'fields',fields:[{signer:'first',type:'signature',page:1,x:140,y:164,width:120,height:36}]});
 });
 it('confirms an edited position before adding another box',async()=>{
   const {call,sent}=fakeLink();await placement(call);
@@ -252,7 +264,7 @@ it('confirms an edited position before adding another box',async()=>{
   await click('Save boxes');const saved=SavePlacementSchema.parse(sent[0]!.body).placement;
   expect(saved.mode==='fields'&&saved.fields[0]!.x).toBe(54);
 });
-it.each([['72',72],['',12]] as const)('restores the valid pending position on pagehide (%s)',async(typed,expected)=>{
+it.each([['72',72],['',140]] as const)('restores the valid pending position on pagehide (%s)',async(typed,expected)=>{
   const {call,sent}=fakeLink();await placement(call);
   control('Signer').value='first';control('Box type').value='signature';await click('Add box to this page');
   const left=control('Left (points)');left.value=typed;await left.fire('input');ui.windowEvents.get('pagehide')!();
@@ -618,7 +630,7 @@ it('keeps a stale placement draft until the sender chooses which version to save
   expect(ui.elements.some(n=>n.textContent.includes('Your unsaved boxes'))).toBe(true);
   await click('Keep mine and save over the new revision');
   expect(SavePlacementSchema.parse(sends[1]).revision).toBe(4);
-  expect(SavePlacementSchema.parse(sends[1]).placement).toEqual({mode:'fields',fields:[{signer:'first',type:'signature',page:1,x:12,y:12,width:120,height:36}]});
+  expect(SavePlacementSchema.parse(sends[1]).placement).toEqual({mode:'fields',fields:[{signer:'first',type:'signature',page:1,x:140,y:132,width:120,height:36}]});
 });
 
 it('shows the notes that belong to a statement in another language right above it, and sends its language back',async()=>{

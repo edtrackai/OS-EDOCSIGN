@@ -155,3 +155,29 @@ html.signing-page { scroll-padding-bottom: 6rem; }
 #languages p { flex: 1 1 100%; margin: 0; text-align: end; }
 #languages p:empty { display: none; }
 #languages .draft { text-align: start; padding: .5rem .75rem; border: 2px solid #c5372c; border-radius: .25rem; font-weight: 600; }
+
+/* Placing boxes. What is needed for each box stays in sight: below the document on a narrow screen, beside it on a wide one. */
+.placing .page-frame { max-height: max(12rem, calc(100vh - 15rem)); }
+.placing-tools { position: sticky; bottom: 0; z-index: 5; }
+.placing-tools .transcript { margin: 0; max-height: 7rem; overflow: auto; }
+.placing-tools .transcript:empty, .placing-tools > p:empty { display: none; }
+@media (max-width: 59.99rem) {
+  .placing-tools { margin-inline: calc(-1 * clamp(.75rem, 3vw, 2rem)); padding: .25rem clamp(.75rem, 3vw, 2rem); border-inline: 0; border-radius: 0; }
+  .placing-tools h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+  .placing-tools .grid { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+  .placing-tools label, .placing-tools .actions, .placing-tools p { margin-block: .25rem; }
+  /* What gets the focus never stops behind the bar. */
+  .placing > section:first-child :is(button, input, summary, .page-frame, .transcript) { scroll-margin-bottom: 14rem; }
+}
+@media (min-width: 60rem) {
+  .placing { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto 1fr; gap: 0 1rem; align-items: start; }
+  .placing > section:first-child { grid-row: 1 / 3; position: sticky; top: 0; }
+  .placing .page-frame { max-height: max(20rem, calc(100vh - 20rem)); }
+  .placing-tools { position: static; }
+  .placing > section + section + section { margin-top: 0; }
+}
+@media (min-width: 60rem) and (min-height: 50rem) {
+  .placing-tools { position: sticky; top: 0; bottom: auto; }
+  .placing-tools + section :is(button, input, select) { scroll-margin-top: 32rem; }
+}
+@media (max-height: 30rem) { .placing-tools, .placing > section:first-child { position: static; } .placing .page-frame { max-height: 70vh; } }
