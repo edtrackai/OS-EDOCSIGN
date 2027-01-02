@@ -88,6 +88,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const declineToken=createHmac('sha256',f.config.linkKey).update(decline.id+'.'+decline.signers[0].id+'.1').digest('base64url');
     await call('decline',{requestId:decline.id},{reason:'Test decline'},declineToken);
     const draft=await call('createRequest',{},input);
+    await call('changeReminders',{requestId:draft.id},{everyDays:3});
     await call('voidRequest',{requestId:draft.id},{reason:'Test cancellation'});
     const opened=await call('createOfficeSession',{},{person:{id:'user-1',name:'Office user',email:'office@example.com'}});
     expect(new URL(opened.url).pathname).toBe('/office');

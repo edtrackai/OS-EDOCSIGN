@@ -13,6 +13,7 @@ const bodies = {
   saveOfficePlacement: () => ({ revision: 0, placement }),
   sendOfficeRequest: (r, seen) => seen(r),
   resendOfficeRequest: () => undefined,
+  changeOfficeReminders: () => ({ everyDays: 3 }),
   voidOfficeRequest: () => ({ reason: 'Not needed' }),
   listOfficeEvidence: () => undefined,
   readOfficeFile: () => undefined,

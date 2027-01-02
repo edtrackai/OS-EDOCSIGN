@@ -919,7 +919,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         planReminder(r,s,1);
         const linkWorks=matches(sec.tokenHash,token(r,s.id,j.linkGeneration));
         if(!linkWorks)logger.warn('reminder_link_key_changed',{requestId:r.request.id});
-        const ready=linkWorks&&timeToRemind(r,now())&&await roomForReminder(tx,s);
+        const ready=linkWorks&&sec.sentGeneration>=sec.linkGeneration&&timeToRemind(r,now())&&await roomForReminder(tx,s);
         await tx.updateRequest(r);
         return ready?{r,s}:null;
       });
