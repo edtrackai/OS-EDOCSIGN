@@ -128,11 +128,10 @@ test.skipIf(!databaseUrl)('takes only a small PNG, and only from a key that stil
     expect(await put(picture(1))).toEqual([200, { accentColor: null, logo: { width: 40, height: 20 } }]);
     const before = await t.kept(accountId);
     for (const [body, type, path, headers] of [[picture(2), 'image/jpeg', 'Content-Type'], ['<svg/>', 'image/svg+xml', 'Content-Type'], ['<svg/>', 'image/png', 'logo'], [Buffer.alloc(200_001), 'image/png', 'logo'], [Buffer.alloc(0), 'image/png', 'logo'],
-      [drawPng(601, 2, () => [0, 0, 0, 255]), 'image/png', 'logo']] as [Uint8Array | string, string, string, Record<string, string>?][]) {
+      [drawPng(601, 2, () => [0, 0, 0, 255]), 'image/png', 'logo'], [picture(2), 'image/png', 'Content-Encoding', { 'content-encoding': 'gzip' }]] as [Uint8Array | string, string, string, Record<string, string>?][]) {
       const [status, answer] = await put(body, type, headers);
       expect([status, answer.error.code, answer.error.issues[0].path]).toEqual([400, 'invalid_request', path]);
     }
-    expect((await put(picture(2), 'image/png', { 'content-encoding': 'gzip' }))[0]).toBe(415);
     for (const accentColor of ['red', '#fff', '#12345g', 'url(x)', '#174a80;', 1, undefined]) {
       const response = await fetch(t.f.config.baseUrl + '/v1/account/look', { method: 'PUT', headers: { authorization: 'Bearer ' + key.plaintext, 'content-type': 'application/json' }, body: JSON.stringify({ accentColor }) });
       expect(response.status, String(accentColor)).toBe(400);

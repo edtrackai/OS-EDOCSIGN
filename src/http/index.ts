@@ -566,6 +566,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
       }
       if (name === 'saveLogo') {
         if (!req.is('image/png')) throw new c.EsignError('invalid_request', { issues: [{ path: 'Content-Type', message: 'Send a PNG picture with Content-Type image/png.' }] });
+        if (![undefined, 'identity'].includes(req.get('content-encoding'))) throw new c.EsignError('invalid_request', { issues: [{ path: 'Content-Encoding', message: 'Send the picture as it is, without compressing it.' }] });
         await withUploadSlot(req, res, caller, officeUploadLimits, async () => {
           const bytes = await readFile(req, res, LOGO_UPLOAD, c.LIMITS.logoBytes, logoTooLarge);
           await stillAllowed();
