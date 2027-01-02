@@ -207,6 +207,8 @@ export const AccountStandingSchema = z.object({
   closedAt: IsoInstantSchema.nullable(),
   /** What happens to requests that were out for signing when it was closed. */
   requests: z.enum(['finish', 'cancel']).nullable(),
+  /** How many were cancelled because it was closed. Also in the answer that opens it again. Otherwise null while it is open. */
+  cancelled: z.number().int().nullable(),
   /** From then on it is erased and cannot be opened again. Null while nobody asked for that. */
   eraseAt: IsoInstantSchema.nullable(),
   erasedAt: IsoInstantSchema.nullable(),

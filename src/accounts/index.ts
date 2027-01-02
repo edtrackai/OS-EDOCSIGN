@@ -1,5 +1,5 @@
 import { EsignError, idSchema } from '../contract/index.js';
-import type { AccountService, AccountStanding, BatchService, Caller, Clock, Logger, SigningService, Store, StoredClosure } from '../contract/index.js';
+import type { AccountService, AccountStanding, AccountSummary, BatchService, Caller, Clock, Logger, SigningService, Store, StoredClosure } from '../contract/index.js';
 import { productOf } from '../keys/index.js';
 
 /** Requests of one account that are cancelled, and steps of one erase, before the next account gets its turn. */
@@ -11,23 +11,43 @@ export function createAccountService({ store, signing, batches, clock, logger, e
 }): AccountService {
   const refuse = (code: 'invalid_state' | 'invalid_request', path: string, message: string) => new EsignError(code, { issues: [{ path, message }] });
   const statusOf = (closure: StoredClosure | null): AccountStanding['status'] => !closure ? 'open' : closure.erasedAt ? 'erased' : closure.eraseStarted ? 'erasing' : 'closed';
+  const counted = new Map<string, { closedAt: string | null; until: number; summary: Promise<AccountSummary> }>();
+  let last: Promise<unknown> = Promise.resolve();
+  /** A large account takes seconds, and whoever waits for an erase asks again and again. So one is counted at a time, on one connection, and the numbers are kept for ten times as long as it took. */
+  const summarise = (id: string, closedAt: string | null): Promise<AccountSummary> => {
+    for (const [key, { until }] of counted) if (until <= performance.now()) counted.delete(key);
+    const known = counted.get(id);
+    if (known?.closedAt === closedAt) return known.summary;
+    const summary = last.then(async () => {
+      const start = performance.now();
+      try { return await store.forAccount(id, tx => tx.summariseAccount()); }
+      finally { entry.until = performance.now() + 10 * (performance.now() - start); }
+    });
+    const entry = { closedAt, until: Infinity, summary };
+    counted.set(id, entry);
+    last = summary.catch(() => { if (counted.get(id) === entry) counted.delete(id); });
+    return summary;
+  };
   /** The numbers are worked out from every request, so only for an account that is closed, or when the operator asks. */
-  const standing = (id: string, reference: string | null, count = false) => store.forAccount(id, async (tx): Promise<AccountStanding> => {
-    const closure = await tx.getClosure(), status = statusOf(closure);
-    const { closedAt = null, requests = null, eraseAt = null, erasedAt = null } = closure ?? {};
-    if (status === 'erased') return { id, reference: null, name: null, status, closedAt, requests, eraseAt, erasedAt, documents: closure!.documents ?? 0, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
-    const { name } = await tx.getAccount();
-    const summary = closure || count ? await tx.summariseAccount() : { documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
+  const standing = async (id: string, reference: string | null, count = false): Promise<AccountStanding> => {
+    const { closure, name } = await store.forAccount(id, async tx => {
+      const closure = await tx.getClosure();
+      return { closure, name: closure?.erasedAt ? null : (await tx.getAccount()).name };
+    });
+    const status = statusOf(closure), { closedAt = null, requests = null, cancelled = null, eraseAt = null, erasedAt = null } = closure ?? {};
+    if (status === 'erased') return { id, reference: null, name, status, closedAt, requests, cancelled, eraseAt, erasedAt, documents: closure!.documents ?? 0, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
+    const summary = closure || count ? await summarise(id, closedAt) : { documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
     // While it is being erased the numbers get smaller. This one was counted at the beginning.
-    return { id, reference, name, status, closedAt, requests, eraseAt, erasedAt, ...summary, documents: closure?.documents ?? summary.documents };
-  });
+    return { id, reference, name, status, closedAt, requests, cancelled, eraseAt, erasedAt, ...summary, documents: closure?.documents ?? summary.documents };
+  };
   const resolve = async (caller: Caller, reference: string) => {
     const id = await store.forAccount(productOf(caller), tx => tx.findCustomer(reference));
     if (id === null) throw new EsignError('account_unknown');
     return id;
   };
   const endAccess = async (id: string) => {
-    await store.forAccount(id, tx => tx.endAllAccess(clock.now().toISOString()));
+    // Somebody may have opened it again in the meantime. Then whatever began since stays.
+    await store.forAccount(id, async tx => { if (!await tx.isOpen()) await tx.endAllAccess(clock.now().toISOString()); });
     await batches.stopAccount(id);
   };
   const close = async (id: string, requests: 'finish' | 'cancel', by: string) => {
@@ -39,10 +59,12 @@ export function createAccountService({ store, signing, batches, clock, logger, e
   };
   const reopen = async (id: string, evenErased: boolean) => {
     // Otherwise a session or a batch that did not end yet would go on.
-    if (!await store.forAccount(id, tx => tx.getClosure())) return;
+    if (!await store.forAccount(id, tx => tx.getClosure())) return null;
     await endAccess(id);
-    if (!await store.forAccount(id, tx => tx.reopenAccount(evenErased)) && await store.forAccount(id, tx => tx.getClosure()))
+    const cancelled = await store.forAccount(id, tx => tx.reopenAccount(evenErased));
+    if (cancelled === null && await store.forAccount(id, tx => tx.getClosure()))
       throw refuse('invalid_state', 'account', 'The erase of this account has begun, so it cannot be opened again.');
+    return cancelled;
   };
   const erase = async (id: string, input: { name: string; by: string; days: number; endFileLinks: boolean }) => {
     switch (await store.forAccount(id, tx => tx.planErase(input))) {
@@ -60,12 +82,12 @@ export function createAccountService({ store, signing, batches, clock, logger, e
     let failed = false;
     for (const requestId of open) {
       if (signal?.aborted) return false;
-      try { await signing.cancelForClosure(accountId, requestId, closure.closedBy); }
+      try { await signing.cancelForClosure(accountId, requestId); }
       catch (error) { failed = true; logger.error('account_not_settled', { accountId, requestId, error }); }
     }
     if (failed) return false;
     if (open.length === TURN.requests) return true;
-    await store.forAccount(accountId, tx => tx.settleClosure(closure.requests));
+    await store.forAccount(accountId, tx => tx.settleClosure(closure));
     return false;
   };
 
@@ -86,8 +108,8 @@ export function createAccountService({ store, signing, batches, clock, logger, e
     },
     async reopen(caller, reference) {
       const id = await resolve(caller, reference);
-      await reopen(id, false);
-      return standing(id, reference);
+      const cancelled = await reopen(id, false);
+      return { ...await standing(id, reference), cancelled };
     },
     async erase(caller, reference, { accountId, name, endFileLinks }) {
       const id = await resolve(caller, reference);
@@ -99,7 +121,7 @@ export function createAccountService({ store, signing, batches, clock, logger, e
     forOperator: {
       find: id => standing(id, null, true),
       async close(id, { requests }) { await close(id, requests, 'operator'); return standing(id, null); },
-      async reopen(id) { await reopen(id, true); return standing(id, null); },
+      async reopen(id) { const cancelled = await reopen(id, true); return { ...await standing(id, null), cancelled }; },
       async erase(id, { name, days, endFileLinks }) { await erase(id, { name, by: 'operator', days, endFileLinks }); return standing(id, null); },
     },
     async work(signal) {

@@ -467,6 +467,8 @@ export interface StoredClosure {
   requests: CloseAccountInput['requests'];
   /** Batches and sessions ended, and with `cancel` every request that was out. */
   settled: boolean;
+  /** Requests that were cancelled because of it. */
+  cancelled: number;
   eraseAt: string | null;
   eraseStarted: boolean;
   documents: number | null;
@@ -480,10 +482,15 @@ export interface ClosureTx {
   /** Stays true until the transaction ends. */
   isOpen(): Promise<boolean>;
   closeAccount(requests: CloseAccountInput['requests'], by: string): Promise<'closed' | 'product' | 'missing'>;
-  /** False when it is not closed, or when its erase has begun. */
-  reopenAccount(evenErased: boolean): Promise<boolean>;
+  /** How many requests the closure had cancelled. Null when it is not closed, or when its erase has begun. Nothing is cancelled any more after it. */
+  reopenAccount(evenErased: boolean): Promise<number | null>;
+  /** One more request was cancelled because of the closure. */
+  countCancelled(): Promise<void>;
   planErase(input: { name: string; by: string; days: number; endFileLinks: boolean }): Promise<'planned' | 'open' | 'erased' | 'name' | 'product' | 'requests'>;
-  settleClosure(requests: CloseAccountInput['requests']): Promise<void>;
+  /** Only this closure, not one that came after it. */
+  settleClosure(closure: Pick<StoredClosure, 'requests' | 'closedAt'>): Promise<void>;
+  /** Emails about the end of a document that nobody got yet. */
+  countNotices(): Promise<number>;
   summariseAccount(): Promise<AccountSummary>;
   /** Every office session, sign-in and code of the account. */
   endAllAccess(now: string): Promise<void>;
@@ -689,7 +696,7 @@ export interface SystemStore {
   listClosures(limit: number): Promise<{ accountId: string; erase: boolean }[]>;
   /** One small step of an erase whose time has come. False when there is nothing to do for now. Can be repeated after a crash. */
   eraseStep(accountId: string): Promise<boolean>;
-  /** At each start: whether anything goes out. When it does not, as after a restore, every planned erase has to be asked for again. Returns how many there were. */
+  /** At each start, and again and again while it sends: whether anything goes out. When it does not, as after a restore, every planned erase has to be asked for again. Returns how many there were. */
   beginService(held: boolean): Promise<number>;
   /** Deletes rate-limit windows, office sessions, sign-ins and their codes older than a day and idempotency records older than 30 days. */
   cleanUp(now: string): Promise<void>;
@@ -924,8 +931,8 @@ export interface SigningService {
   runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal, tries?: number): Promise<void>;
   runFinalise(job: FinaliseJob, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
-  /** Cancels one request that is out for signing, because its account was closed. */
-  cancelForClosure(accountId: string, requestId: string, by: string): Promise<void>;
+  /** Cancels one request that is out for signing, because its account was closed, if it still is. */
+  cancelForClosure(accountId: string, requestId: string): Promise<void>;
   /** Puts due reminders into the queue. Returns how many. */
   remindDue(limit: number): Promise<number>;
 }

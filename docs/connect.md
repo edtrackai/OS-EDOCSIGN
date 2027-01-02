@@ -435,7 +435,7 @@ first needed. Office screens are closed, nobody can sign in, tables to many peop
   A document that everybody has signed already is still finished. To change from `finish` to `cancel`, close the account again.
 
 Finished files stay available through the links that people received, for the 90 days they were promised. Your webhooks for this customer still arrive, and your server can read everything.
-`POST /v1/accounts/customer-7/reopen` opens the account again. What was cancelled, stopped or signed out stays so.
+`POST /v1/accounts/customer-7/reopen` opens the account again. What was cancelled, stopped or signed out stays so, and `cancelled` in the answer says how many documents that were. After the answer nothing more is cancelled.
 
 **3. Fetch what you or your customer have to keep.** The calls for reading are enough, each with the customer beside it. Your key needs `requests:read`, and for the templates
 `templates:read` and `documents:read`, which the usual key of a product does not have:
@@ -457,7 +457,7 @@ It is refused while documents are still out for signing. Otherwise it happens 30
 download link that somebody was promised; with `endFileLinks: true` it does not. Asking again never makes it later. Until `eraseAt` you can still open the account, and then nothing is erased.
 
 Once the account is closed, `GET /v1/accounts/customer-7` shows what would go: how many documents were sent (`documents`), how many of them are `finished` and still `open`,
-when the last one was sent (`lastSentAt`), and until when people were promised their links (`fileLinksUntil`). While the account is open, these are `null`.
+when the last one was sent (`lastSentAt`), and until when people were promised their links (`fileLinksUntil`). `cancelled` is how many were cancelled because you closed it. While the account is open, these are `null`. In an account with very many documents these numbers can be a few minutes old.
 
 When the time has come, everything of this customer is erased: documents, certificates, evidence, templates, logo, people, tables, webhooks and whatever waits to be sent. From the first moment of that
 no email and no webhook goes out any more, and it cannot be taken back. Only one row stays, without anything about a person: the id of the account, when and by which key it was closed and erased, and the number of documents.

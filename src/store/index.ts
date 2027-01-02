@@ -604,7 +604,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async failClaim(id,attempt,error,retryDelaySeconds) { return (await call('fail_owned_claim',[id,attempt,error,retryDelaySeconds])).rows[0]?.fail_owned_claim; },
     async retryFailedJobs() { return (await call('retry_failed_jobs',[])).rows[0]?.retry_failed_jobs; },
     async listClosures(limit) { return (await call('closures_to_do',[limit])).rows.map(r=>({accountId:r.account_id as string,erase:r.erase as boolean})); },
-    eraseStep: account => transaction(pool,account,async c => { await query(c,LONG.statement); return (await query(c,'SELECT esign.erase_step($1) AS more',[account],LONG.answer)).rows[0]!.more as boolean; }),
+    eraseStep: account => transaction(pool,account,async c => { await query(c,LONG.statement+"; SET LOCAL lock_timeout='60s'"); return (await query(c,'SELECT esign.erase_step($1) AS more',[account],LONG.answer)).rows[0]!.more as boolean; }),
     async beginService(held) { return (await call('begin_service',[held])).rows[0]?.begin_service; },
     async cleanUp(now) { await call('clean_up',[now]); },
     async hitRateLimit(key,limit,windowSeconds,now) { return (await call('rate',[key,limit,windowSeconds,now])).rows[0]?.rate; },

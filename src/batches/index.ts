@@ -287,7 +287,8 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     async stopAccount(accountId) {
       for (const id of await store.forAccount(accountId, tx => tx.listRunning())) await store.forAccount(accountId, async tx => {
         const batch = await tx.lockBatch(id);
-        if (batch?.state === 'running') await halt(tx, batch, 'account_closed');
+        // It can have been opened again since then.
+        if (batch?.state === 'running' && !await tx.isOpen()) await halt(tx, batch, 'account_closed');
       });
     },
     async wakeIdle(limit) {

@@ -1220,10 +1220,15 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       }
       return count;
     },
-    cancelForClosure:(accountId,id,by)=>store.forAccount(accountId,async tx=>{
+    cancelForClosure:(accountId,id)=>store.forAccount(accountId,async tx=>{
       const r=await tx.lockRequest(id);
+      // Opened again, or closed again in another way, while the ones before it were cancelled.
+      if(await tx.isOpen())return;
+      const closure=await tx.getClosure();
+      if(closure?.requests!=='cancel')return;
       if(r?.request.status!=='in_progress'||await expireLocked(tx,r))return;
-      await terminate(tx,r,'voided',{apiKeyId:by==='operator'?null:by,reason:'The account of the sender was closed'});
+      await terminate(tx,r,'voided',{apiKeyId:closure.closedBy==='operator'?null:closure.closedBy,reason:'The account of the sender was closed'});
+      await tx.countCancelled();
     }),
     async expireDue(limit){
       let count=0;

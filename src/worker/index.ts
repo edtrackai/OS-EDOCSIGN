@@ -5,7 +5,7 @@ import { describeError } from '../config/logger.js';
 type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal: AbortSignal, tries?: number) => Promise<void>;
 
 export interface WorkerDependencies {
-  system: Pick<Store['system'], 'claimJobs' | 'extendClaim' | 'completeClaim' | 'failClaim' | 'releaseClaim' | 'cleanUp'>;
+  system: Pick<Store['system'], 'claimJobs' | 'extendClaim' | 'completeClaim' | 'failClaim' | 'releaseClaim' | 'cleanUp'> & Partial<Pick<Store['system'], 'beginService'>>;
   signing: Pick<SigningService, 'expireDue' | 'remindDue'> & {
     runInviteSigner: JobHandler<'invite_signer'>;
     runRemindSigner: JobHandler<'remind_signer'>;
@@ -267,6 +267,17 @@ export function createWorker(deps: WorkerDependencies) {
     }
   }
 
+  /** Another instance that was started without sending may have written down that nothing goes out. That is not true while this one works. */
+  async function saySending() {
+    while (!controller.signal.aborted) {
+      const operation={kind:'say_sending'};activeOperations.add(operation);
+      try { await system.beginService!(false); }
+      catch (error) { logger.warn('sending_not_saved', { error }); }
+      finally {activeOperations.delete(operation);}
+      await sleep(10_000);
+    }
+  }
+
   async function cleanUp() {
     while (!controller.signal.aborted) {
       const operation={kind:'clean_up'};activeOperations.add(operation);
@@ -292,6 +303,7 @@ export function createWorker(deps: WorkerDependencies) {
         ...Array.from({ length: 4 }, () => lane(deliveryKinds)),
         expiry(),
         ...(deps.accounts ? [accounts()] : []),
+        ...(system.beginService ? [saySending()] : []),
         cleanUp(),
       ]).then(() => {});
     },

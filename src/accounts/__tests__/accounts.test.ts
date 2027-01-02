@@ -9,6 +9,7 @@ import { realIds } from '../../lifecycle/index.js';
 import { createOfficeSessionService } from '../../office/index.js';
 import { deleteRecord } from '../../store/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
+import { createWorker } from '../../worker/index.js';
 import { createAccountService } from '../index.js';
 
 const logger = { info() {}, warn() {}, error(label: string, fields?: object) { throw new Error(label + JSON.stringify(fields)); } };
@@ -76,7 +77,7 @@ test.skipIf(!databaseUrl)('a closed account takes nothing new, whoever asks and 
     const other = await f.customer(f.two, 'customer-1', 'Somebody else');
     expect(await f.accounts.isClosed(other.id)).toBe(false);
     expect((await f.draft(other.caller)).status).toBe('in_progress');
-    expect(await f.accounts.reopen(f.one, 'customer-1')).toMatchObject({ status: 'open', closedAt: null, documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null });
+    expect(await f.accounts.reopen(f.one, 'customer-1')).toMatchObject({ status: 'open', closedAt: null, cancelled: 0, documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null });
     expect((await f.signing.sendRequest(caller, waiting.id, origin)).status).toBe('in_progress');
   } finally { await f.close(); }
 }, 60_000);
@@ -146,7 +147,7 @@ test.skipIf(!databaseUrl)('finish lets the next person sign, and cancel ends eve
     await f.store.forAccount(id, tx => tx.closeAccount('cancel', f.one.apiKeyId!));
     await expect(f.signing.openSigning(...link, origin)).rejects.toMatchObject({ code: 'link_invalid' });
     // First one cancelled and then a crash: the next round takes the rest.
-    await f.signing.cancelForClosure(id, many[0]!.id, f.one.apiKeyId!);
+    await f.signing.cancelForClosure(id, many[0]!.id);
     await f.make().work();
     expect((await statuses(f, id)).sort()).toEqual(['completing', 'voided', 'voided', 'voided']);
     expect((await f.signing.signingOutcome(...link)).requestStatus).toBe('voided');
@@ -157,6 +158,76 @@ test.skipIf(!databaseUrl)('finish lets the next person sign, and cancel ends eve
     expect((await f.query("SELECT count(*)::int AS n FROM esign.jobs WHERE account_id=$1 AND data->'event'->>'type'='request.voided'", [id]))[0].n).toBe(3);
     // Finish never takes cancel back.
     expect((await f.accounts.close(f.one, 'c', { requests: 'finish' })).requests).toBe('cancel');
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('whoever opens an account again at once keeps everything that was not cancelled yet', async () => {
+  const f = await fixture();
+  try {
+    const { caller, id } = await f.customer(f.one, 'c', 'Lettings');
+    for (let n = 0; n < 4; n++) await f.draft(caller);
+    const voided = async () => (await statuses(f, id)).filter(status => status === 'voided').length;
+    for (const again of [null, 'finish'] as const) {
+      const before = await voided();
+      await f.accounts.close(f.one, 'c', { requests: 'cancel' });
+      let calls = 0;
+      const signing = { cancelForClosure: async (account: string, request: string) => {
+        if (calls++ === 1) { expect((await f.accounts.reopen(f.one, 'c')).cancelled).toBe(1); expect((await f.accounts.find(f.one, 'c')).cancelled).toBeNull(); if (again) await f.accounts.close(f.one, 'c', { requests: again }); }
+        await f.signing.cancelForClosure(account, request);
+      } };
+      await createAccountService({ store: f.store, signing, batches: f.batches, clock: f.clock, logger, eraseAfterDays: 30 }).work();
+      expect([calls > 1, await voided() - before]).toEqual([true, 1]);
+      await f.accounts.reopen(f.one, 'c');
+    }
+    // What began after it was opened again is not ended by what was left of the closure, and the next closure is not taken for done.
+    const session = (at: string) => f.query("INSERT INTO esign.office_sessions VALUES($1,$2,'{\"endedAt\":null}')", [id, at]), ended = async () => (await f.query("SELECT 1 FROM esign.office_sessions WHERE data->>'endedAt' IS NOT NULL")).length;
+    await f.accounts.close(f.one, 'c', { requests: 'cancel' });
+    const late = await f.store.forAccount(id, tx => tx.getClosure());
+    await f.accounts.reopen(f.one, 'c');
+    await session('new');
+    const store = { ...f.store, system: { ...f.store.system, listClosures: async () => [{ accountId: id, erase: false }] }, forAccount: (async (account: string, work: (tx: never) => Promise<unknown>) => f.store.forAccount(account, tx => work({ ...tx, getClosure: async () => late } as never))) as typeof f.store.forAccount };
+    await createAccountService({ store, signing: f.signing, batches: f.batches, clock: f.clock, logger, eraseAfterDays: 30 }).work();
+    expect([await ended(), await voided()]).toEqual([0, 2]);
+    await f.store.forAccount(id, tx => tx.closeAccount('cancel', 'operator'));
+    await f.store.forAccount(id, tx => tx.settleClosure(late!));
+    expect((await f.store.forAccount(id, tx => tx.getClosure()))!.settled).toBe(false);
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('many questions about a large closed account count it once and hold up nobody', async () => {
+  const f = await fixture();
+  try {
+    const { caller, id } = await f.customer(f.one, 'c', 'Lettings'), { id: other } = await f.customer(f.one, 'd', 'Sales');
+    await f.draft(caller);
+    for (const one of ['c', 'd']) await f.accounts.close(f.one, one, { requests: 'finish' });
+    let counts = 0, running = 0, most = 0, fails = false;
+    const store = { ...f.store, forAccount: ((account: string, work: (tx: never) => Promise<unknown>) => f.store.forAccount(account, tx => work({ ...tx, summariseAccount: async () => {
+      counts++; most = Math.max(most, ++running);
+      try { await new Promise(resolve => setTimeout(resolve, 300)); if (fails) throw new Error('No connection'); return await tx.summariseAccount(); } finally { running--; }
+    } } as never))) as typeof f.store.forAccount };
+    const accounts = createAccountService({ store, signing: f.signing, batches: f.batches, clock: f.clock, logger, eraseAfterDays: 30 });
+    const answers = await Promise.all([...Array.from({ length: 30 }, () => accounts.find(f.one, 'c')), accounts.find(f.one, 'd')]);
+    expect(answers.map(answer => [answer.id, answer.documents])).toEqual([...Array(30).fill([id, 1]), [other, 0]]);
+    await accounts.find(f.one, 'c');
+    expect([counts, most]).toEqual([2, 1]);
+    // Closed once more it is counted again, and what went wrong is not kept.
+    await f.accounts.reopen(f.one, 'c');
+    await f.accounts.close(f.one, 'c', { requests: 'finish' });
+    fails = true;
+    await expect(accounts.find(f.one, 'c')).rejects.toThrow('No connection');
+    fails = false;
+    expect((await accounts.find(f.one, 'c')).documents).toBe(1);
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('the evidence names the one who cancelled, not the one who had closed before', async () => {
+  const f = await fixture();
+  try {
+    const { caller, id } = await f.customer(f.one, 'c', 'Lettings'), sent = await f.draft(caller);
+    await f.accounts.close(f.one, 'c', { requests: 'finish' });
+    await f.accounts.forOperator.close(id, { requests: 'cancel' });
+    await f.accounts.work();
+    expect((await f.signing.listEvidence(caller, sent.id)).at(-1)).toMatchObject({ type: 'voided', apiKeyId: null });
   } finally { await f.close(); }
 }, 60_000);
 
@@ -352,6 +423,12 @@ test.skipIf(!databaseUrl)('the operator sees what will go before the name is ask
     await expect(run(['erase-account', id, '0'])).rejects.toThrow('still out for signing');
     await f.accounts.work();
     lines.length = 0;
+    await f.query('UPDATE esign.jobs SET due=now()');
+    await f.store.forAccount(id, async () => f.query("INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,'told',$2,now())", [id, JSON.stringify({ kind: 'notify_outcome', accountId: id })]));
+    await expect(run(['erase-account', id, '0'], 'Other')).rejects.toThrow('not the name');
+    const told = lines.findIndex(line => line.includes('about the end of a document did not go out yet'));
+    expect([told >= 0, told < lines.indexOf('ASKED')]).toEqual([true, true]);
+    lines.length = 0;
     await expect(run(['erase-account', id, '0'], 'Other')).rejects.toThrow('not the name');
     expect(lines.findIndex(line => line.includes('Documents that were sent: 1'))).toBeLessThan(lines.indexOf('ASKED'));
     await run(['erase-account', id]);
@@ -371,10 +448,19 @@ test.skipIf(!databaseUrl)('the operator sees what will go before the name is ask
     lines.length = 0;
     await expect(run(['erase-account', back.id, '--again'], 'Came back')).rejects.toThrow(`close-account ${back.id} cancel`);
     expect(lines).not.toContain('ASKED');
-    await f.store.system.beginService(true);
+    const hold = async () => { await f.store.system.beginService(true); await f.query("UPDATE esign.schema_version SET held_since=held_since-interval '31 seconds'"); };
+    await hold();
     await expect(runAccountCommand(['erase-account', back.id, '--again'], { store: f.store, adminUrl: f.db.adminUrl, clock: f.clock, eraseAfterDays: 30, pause: 10, write() {}, ask: async () => { await f.store.system.beginService(false); return 'Came back'; } })).rejects.toThrow('only after a restore');
     expect((await f.accounts.find(f.one, 'back')).status).toBe('open');
+    // A second instance was started without sending, and the first one still sends. It says so before the half minute is over.
     await f.store.system.beginService(true);
+    lines.length = 0;
+    const asked = run(['erase-account', back.id, '--again'], 'Came back');
+    const worker = createWorker({ system: f.store.system, signing: f.signing as never, accounts: f.accounts, webhooks: {} as never, clock: f.clock, logger: { info() {}, warn() {}, error() {} }, retryDelaySeconds: () => 60 });
+    setTimeout(() => worker.start(), 300);
+    try { await expect(asked).rejects.toThrow('only after a restore'); } finally { await worker.stop(); }
+    expect([lines.filter(line => line.startsWith('Making sure')).length, lines.includes('ASKED')]).toEqual([1, false]);
+    await hold();
     await expect(run(['erase-account', back.id, '--again'], 'Wrong')).rejects.toThrow('not the name');
     expect((await f.accounts.find(f.one, 'back')).status).toBe('open');
     const mails = f.mail.length;

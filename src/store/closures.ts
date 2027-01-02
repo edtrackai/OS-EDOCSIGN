@@ -10,9 +10,9 @@ import type { AccountSummary, ClosureTx, StoredClosure } from '../contract/index
 export const closureTables = `
   CREATE TABLE IF NOT EXISTS esign.closures (account_id text PRIMARY KEY, product_id text, closed_at timestamptz NOT NULL, closed_by text NOT NULL,
     requests text NOT NULL CHECK(requests IN ('finish','cancel')), settled boolean NOT NULL DEFAULT false, erase_at timestamptz, erase_asked_by text, erase_started timestamptz,
-    documents integer, erased_at timestamptz, held text CHECK(held IN ('planned','erased')));
-  -- Whether the service was started without sending, as after a restore. Each start writes it down.
-  ALTER TABLE esign.schema_version ADD COLUMN IF NOT EXISTS held boolean NOT NULL DEFAULT false;
+    cancelled integer NOT NULL DEFAULT 0, documents integer, erased_at timestamptz, held text CHECK(held IN ('planned','erased')));
+  -- Since when nothing is sent, as after a restore. Each start writes it down, and an instance that sends takes it back every ten seconds.
+  ALTER TABLE esign.schema_version ADD COLUMN IF NOT EXISTS held_since timestamptz;
   CREATE INDEX IF NOT EXISTS customers_account_idx ON esign.customers ((data->>'customerId'));
 `;
 /** Nothing new can come into a closed account through these. The rest only follows from them. */
@@ -42,14 +42,17 @@ export async function addClosures(admin: pg.ClientBase, role: string): Promise<v
       IF EXISTS(SELECT 1 FROM esign.customers WHERE account_id=${mine}) THEN RETURN 'product'; END IF;
       IF NOT EXISTS(SELECT 1 FROM esign.accounts WHERE account_id=${mine}) THEN RETURN 'missing'; END IF;
       INSERT INTO esign.closures(account_id,product_id,closed_at,closed_by,requests) VALUES(${mine},(SELECT account_id FROM esign.customers WHERE data->>'customerId'=${mine}),date_trunc('milliseconds',clock_timestamp()),b,r)
-        ON CONFLICT(account_id) DO UPDATE SET requests='cancel',settled=false WHERE closures.requests='finish' AND excluded.requests='cancel' AND closures.erase_started IS NULL AND closures.held IS DISTINCT FROM 'erased';
+        ON CONFLICT(account_id) DO UPDATE SET requests='cancel',closed_by=b,settled=false WHERE closures.requests='finish' AND excluded.requests='cancel' AND closures.erase_started IS NULL AND closures.held IS DISTINCT FROM 'erased';
       RETURN 'closed';
     END`],
     // Somebody who got the wrong customer erased can fetch them from a backup, but only the operator.
-    ['reopen_account', 'even_erased boolean', 'boolean', `BEGIN
-      DELETE FROM esign.closures WHERE account_id=${mine} AND erase_started IS NULL AND erased_at IS NULL AND (even_erased OR held IS DISTINCT FROM 'erased');
-      RETURN FOUND;
+    ['reopen_account', 'even_erased boolean', 'integer', `DECLARE n integer; BEGIN
+      -- Waits for whatever is being cancelled or ended because of the closure. Nothing of that happens after it.
+      ${lock('', mine)};
+      DELETE FROM esign.closures WHERE account_id=${mine} AND erase_started IS NULL AND erased_at IS NULL AND (even_erased OR held IS DISTINCT FROM 'erased') RETURNING cancelled INTO n;
+      RETURN n;
     END`],
+    ['count_cancelled', '', 'void', `BEGIN UPDATE esign.closures SET cancelled=cancelled+1 WHERE account_id=${mine}; END`],
     ['plan_erase', 'n text, b text, d integer, links boolean', 'text', `DECLARE c esign.closures; at timestamptz; BEGIN
       SELECT * INTO c FROM esign.closures WHERE account_id=${mine} FOR UPDATE;
       IF NOT FOUND THEN RETURN 'open'; END IF;
@@ -63,7 +66,7 @@ export async function addClosures(admin: pg.ClientBase, role: string): Promise<v
       UPDATE esign.closures SET erase_at=least(erase_at,at),erase_asked_by=CASE WHEN erase_at IS NULL OR at<erase_at THEN b ELSE erase_asked_by END,held=nullif(held,'planned') WHERE account_id=${mine};
       RETURN 'planned';
     END`],
-    ['settle_closure', 'r text', 'void', `BEGIN UPDATE esign.closures SET settled=true WHERE account_id=${mine} AND requests=r; END`],
+    ['settle_closure', 'r text, c timestamptz', 'void', `BEGIN UPDATE esign.closures SET settled=true WHERE account_id=${mine} AND requests=r AND closed_at=c; END`],
     /**
      * One small step of one erase. There is no counter: each step takes away some of what is still there, so after a crash the next one just goes on.
      * False when there is nothing to do for now.
@@ -107,7 +110,7 @@ export async function addClosures(admin: pg.ClientBase, role: string): Promise<v
     END`],
     ['closures_to_do', 'l integer', 'TABLE(account_id text,erase boolean)', `BEGIN RETURN QUERY SELECT c.account_id,coalesce(c.erase_at<=clock_timestamp(),false) FROM esign.closures c
       WHERE c.erased_at IS NULL AND (NOT c.settled OR c.erase_at<=clock_timestamp()) ORDER BY c.closed_at LIMIT l; END`],
-    ['begin_service', 'h boolean', 'integer', `DECLARE k integer := 0; BEGIN UPDATE esign.schema_version SET held=h; IF h THEN ${HOLD_ERASURES}; GET DIAGNOSTICS k=ROW_COUNT; END IF; RETURN k; END`],
+    ['begin_service', 'h boolean', 'integer', `DECLARE k integer := 0; BEGIN UPDATE esign.schema_version SET held_since=CASE WHEN h THEN clock_timestamp() END WHERE (held_since IS NOT NULL)<>h; IF h THEN ${HOLD_ERASURES}; GET DIAGNOSTICS k=ROW_COUNT; END IF; RETURN k; END`],
   ];
   await admin.query(`
     ALTER TABLE esign.closures ENABLE ROW LEVEL SECURITY;
@@ -138,7 +141,7 @@ export function closureTx(q: Ask, patient: Ask, account: string): ClosureTx {
   const call = async (sql: string, args: unknown[]) => (await q(`SELECT esign.${sql} AS value`, args)).rows[0]!.value;
   const getClosure = async (): Promise<StoredClosure | null> => {
     const row = (await q('SELECT * FROM esign.closures WHERE account_id=$1', [account])).rows[0];
-    return row ? { accountId: account, productId: row.product_id, closedAt: instant(row.closed_at)!, closedBy: row.closed_by, requests: row.requests, settled: row.settled, eraseAt: instant(row.erase_at),
+    return row ? { accountId: account, productId: row.product_id, closedAt: instant(row.closed_at)!, closedBy: row.closed_by, requests: row.requests, settled: row.settled, cancelled: row.cancelled, eraseAt: instant(row.erase_at),
       eraseStarted: row.erase_started !== null, documents: row.documents, erasedAt: instant(row.erased_at), held: row.held } : null;
   };
   return {
@@ -152,12 +155,17 @@ export function closureTx(q: Ask, patient: Ask, account: string): ClosureTx {
       await q("SET LOCAL lock_timeout='9s'");
       return call('close_account($1,$2)', [requests, by]);
     },
-    reopenAccount: evenErased => call('reopen_account($1)', [evenErased]),
+    async reopenAccount(evenErased) {
+      await q("SET LOCAL lock_timeout='9s'");
+      return call('reopen_account($1)', [evenErased]);
+    },
     async planErase({ name, by, days, endFileLinks }) {
       await q(LONG.statement);
       return (await patient('SELECT esign.plan_erase($1,$2,$3,$4) AS value', [name, by, days, endFileLinks])).rows[0]!.value;
     },
-    async settleClosure(requests) { await call('settle_closure($1)', [requests]); },
+    async settleClosure({ requests, closedAt }) { await call('settle_closure($1,$2)', [requests, closedAt]); },
+    async countCancelled() { await call('count_cancelled()', []); },
+    async countNotices() { return (await q("SELECT count(*)::int AS n FROM esign.jobs WHERE data->>'kind'='notify_outcome'")).rows[0]!.n; },
     async summariseAccount() {
       await q(LONG.statement);
       const row = (await patient(`SELECT count(*) FILTER(WHERE data->'request'->>'sentAt' IS NOT NULL)::int AS documents,count(*) FILTER(WHERE data->'request'->>'status'='completed')::int AS finished,
