@@ -61,15 +61,18 @@ The second or third line of each file says its state:
 
 ```
 state: draft, written by a machine, nobody has confirmed it
-state: confirmed on 2027-03-01 by Anna Example, Jan Example
+state: confirmed on 2027-03-01 by Anna Example, Jan Example, fingerprint 0000…
 ```
 
-A statement also needs its fingerprint, so that no letter changes afterwards. Put 64 zeros there, run
-`pnpm exec vitest run src/languages`, and the check says which fingerprint is right. Write it there and in the list in `src/languages/__tests__/statements.test.ts`:
+The fingerprint stands for exactly the words that were confirmed. After any change of the file it no longer fits, and the file is a draft again until
+somebody confirms the new words. To get the right one, put 64 zeros there and run
 
+```sh
+pnpm exec vitest run src/languages
 ```
-state: confirmed on 2027-03-01 by Anna Example, Jan Example, Law Office Example, fingerprint 0000…
-```
+
+The check names the file and its fingerprint. On GitHub the checks of your pull request say the same. Write it into the file, and for a statement also into
+the list in `src/languages/__tests__/statements.test.ts`. When only an English text changes, the file stays confirmed: people see that one text in English.
 
 - Write a name only when that person agrees that it is public. A name on GitHub is enough.
 - Never confirm what a machine has written without people who checked every line.

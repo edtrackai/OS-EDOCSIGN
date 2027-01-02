@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { ANSWERS_CONSENT_VERSION, NAME_DIFFERENCE_VERSION, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION } from '../../contract/index.js';
 import { readTexts } from '../index.js';
-import { createLanguages, englishStatements, languageCodes, readLanguage, readStatements, stateOf, statementIn } from '../languages.js';
+import { createLanguages, englishStatements, languageCodes, readLanguage, readPage, readStatements, stateOf, statementIn } from '../languages.js';
 import { madeLanguages, makeFolder, statements, texts } from './made.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 32);
@@ -70,6 +70,17 @@ it('is a draft until people have confirmed the page and the statements, and agai
   expect(read(texts('pl'), statements('pl').replace(/, fingerprint .*/, ''))!.draft).toBe(true);
   // A note is as important as the statement.
   expect(read(texts('pl'), statements('pl').replace('ż-pl The document itself', 'ż-pl This document itself'))!.draft).toBe(true);
+});
+
+it('makes a page a draft again after any change, and not when only the English words of today change', () => {
+  const page = texts('pl'), read = (file: string) => readLanguage('pl', makeFolder({ 'pl.txt': file, 'statements/pl.1.txt': statements('pl') }))!;
+  const swapped = page.replace('text: ż-pl Decline', 'text: ż-pl Sign document');
+  expect(swapped).not.toBe(page);
+  for (const file of [swapped, page.replace('English: Decline', 'English: Refuse'), page.replace('name: Polski', 'name: Polska'), page.replace(/, fingerprint .*/, ''), page + 'refused.old\n  English: x\n  text: y\n']) expect(read(file).draft).toBe(true);
+  expect(read(page.replace('\n\n', '\n').replace('state:', '# A remark\nstate:')).draft).toBe(false);
+  // Somebody has changed an English text since: that one is shown in English, and everything else is still confirmed.
+  const older = (state: string) => texts('pl', state).replace('English: Decline\n', 'English: Refuse\n'), file = older(`confirmed on 2027-01-02 by A, fingerprint ${readPage('pl', older('draft')).fingerprint}`);
+  expect([read(file).draft, readPage('pl', file).outdated]).toEqual([false, ['signing.decline']]);
 });
 
 it('uses nothing when one of the statements is missing, outdated or wrong', () => {

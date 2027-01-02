@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Texts } from '../say.mjs';
 import { english } from '../index.js';
-import { englishStatements, readLanguage, readStatements, type Languages } from '../languages.js';
+import { englishStatements, readLanguage, readPage, readStatements, type Languages } from '../languages.js';
 
 /** Every text with a mark in front, so that a test sees at once which language it is from. */
 export const entries = (texts: Texts, mark: string, forms: string[]) => Object.entries(texts).filter(([name]) => name !== 'signing.certificate_records').map(([name, words]) =>
@@ -15,7 +15,10 @@ export const statements = (code: Made, state?: string, mark = `ż-${code}`) => {
   const file = (line: string) => `state: ${line}\n` + entries(englishStatements, mark, []);
   return file(state ?? `confirmed on 2027-01-02 by A, B, fingerprint ${readStatements(code, file('draft')).fingerprint}`);
 };
-export const texts = (code: Made, state = 'confirmed on 2027-01-02 by A') => `name: ${made[code].name}\nstate: ${state}\n` + entries(english, `ż-${code}`, made[code].forms);
+export const texts = (code: Made, state?: string) => {
+  const file = (line: string) => `name: ${made[code].name}\nstate: ${line}\n` + entries(english, `ż-${code}`, made[code].forms);
+  return file(state ?? `confirmed on 2027-01-02 by A, fingerprint ${readPage(code, file('draft')).fingerprint}`);
+};
 
 export function makeFolder(files: Record<string, string>) {
   const folder = mkdtempSync(join(tmpdir(), 'languages-'));

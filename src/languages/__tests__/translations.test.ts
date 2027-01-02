@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { english, ENGLISH, headerOf, named, nameOf, readTexts, readTranslation, refusal, sayEnglish } from '../index.js';
+import { readPage, stateOf } from '../languages.js';
 import { speaker } from '../say.mjs';
 import { texts as madeTexts } from './made.js';
 
@@ -10,10 +11,11 @@ const pages = 'a.pages\n  English one: {count} page of {name}\n  English other: 
 const polish = (file: string) => readTranslation('pl', file, small);
 
 it.each(readdirSync(folder).filter(name => name.endsWith('.txt') && name !== ENGLISH + '.txt'))('has no mistake in %s', name => {
-  const { faults, outdated, missing } = readTranslation(name.slice(0, -4), readFileSync(new URL(name, folder), 'utf8'));
+  const file = readFileSync(new URL(name, folder), 'utf8'), { faults, outdated, missing, confirmed, fingerprint } = readPage(name.slice(0, -4), file);
   // Nobody has to wait for a translation: these texts are shown in English until somebody translates them.
   if (outdated.length + missing.length) console.info(`${name}: outdated ${outdated.join(', ') || 'none'}; missing ${missing.join(', ') || 'none'}`);
   expect(faults).toEqual([]);
+  expect(stateOf(file).confirmed, `${name} says it is confirmed, but its fingerprint is ${fingerprint}`).toBe(confirmed);
 });
 
 it('takes every text of today in languages with other plural forms, also where the number itself is not said', () => {

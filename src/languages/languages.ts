@@ -22,12 +22,20 @@ export function readStatements(language: string, file: string) {
   const { texts, faults, missing, outdated, written } = readTranslation(language, file, englishStatements);
   for (const [name, words] of Object.entries(texts)) if (!printsExactly(String(words), formatValue)) faults.push(`${name}: the certificate cannot print this letter for letter`);
   // Only from the file itself, so that a confirmed edition stays as it is when the English words get a new version.
-  const fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
-  const { confirmed, fingerprint: kept } = stateOf(file);
-  return { texts, faults, missing, outdated, fingerprint, complete: !faults.length && !missing.length && !outdated.length, confirmed: confirmed && kept === fingerprint };
+  return { texts, faults, missing, outdated, complete: !faults.length && !missing.length && !outdated.length, ...confirmationOf(file, written) };
+}
+/** Reads the texts of the page and the emails. What is missing or outdated is shown in English, and that does not touch the confirmation. */
+export function readPage(language: string, file: string) {
+  const { written, ...read } = readTranslation(language, file), name = nameOf(file);
+  return { ...read, name, ...confirmationOf(file, [name, written]) };
+}
+/** People confirm exactly these words. After any change the fingerprint no longer fits, and the file is a draft again. */
+function confirmationOf(file: string, words: unknown) {
+  const fingerprint = createHash('sha256').update(JSON.stringify(words)).digest('hex'), { confirmed, fingerprint: kept } = stateOf(file);
+  return { fingerprint, confirmed: confirmed && kept === fingerprint };
 }
 
-/** The first line says whether people have confirmed a file. A statement has its fingerprint there too, so that no letter changes after that. */
+/** A line at the top says whether people have confirmed a file, and has the fingerprint of what they confirmed. */
 export function stateOf(file: string): { confirmed: boolean; fingerprint?: string } {
   const state = headerOf(file).state ?? '', [found, , fingerprint] = /^confirmed on \d{4}-\d\d-\d\d by [^,]+(?:, [^,]+)*?(, fingerprint ([0-9a-f]{64}))?$/.exec(state) ?? [];
   if (!found && !/^draft\b/.test(state)) throw new Error('The state has to begin with "draft", or say "confirmed on <day> by <who>"');
@@ -55,7 +63,7 @@ export const languageCodes = (at = folder) => readdirSync(at).filter(name => /^[
 
 /** Reads a language. It is a draft until the page and the newest statements are both confirmed, and undefined when the statements are not complete. */
 export function readLanguage(code: string, at = folder, drafts = false): Language | undefined {
-  const file = readFileSync(new URL(code + '.txt', at), 'utf8'), { texts } = readTranslation(code, file), statements = new URL('statements/', at);
+  const file = readFileSync(new URL(code + '.txt', at), 'utf8'), { texts, name, confirmed } = readPage(code, file), statements = new URL('statements/', at);
   const editions = readdirSync(statements).flatMap(name => { const [, edition] = new RegExp(`^${code}\\.(\\d+)\\.txt$`).exec(name) ?? []; return edition ? [Number(edition)] : []; }).sort((a, b) => b - a)
     .map(edition => ({ edition, ...readStatements(code, readFileSync(new URL(`${code}.${edition}.txt`, statements), 'utf8')) })).filter(({ complete }) => complete);
   // While somebody works on a new edition, the last confirmed one stays in use.
@@ -63,7 +71,7 @@ export function readLanguage(code: string, at = folder, drafts = false): Languag
   if (!used) return undefined;
   const words = speaker(used.texts, code);
   return {
-    code, name: nameOf(file), draft: !stateOf(file).confirmed || !used.confirmed, texts, say: speaker(texts, code, sayEnglish),
+    code, name, draft: !confirmed || !used.confirmed, texts, say: speaker(texts, code, sayEnglish),
     notes: { notTranslated: words('note.not_translated'), records: words('note.records') },
     statement: (kind, signerName) => ({ version: `${versions[kind]}/${code}.${used.edition}`, text: words('statement.' + kind, { name: signerName.trim() }), language: code, english: { version: versions[kind], text: speaker(englishStatements, ENGLISH)('statement.' + kind, { name: signerName.trim() }) } }),
   };
