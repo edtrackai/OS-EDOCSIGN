@@ -123,8 +123,10 @@ start_others() {
   local number
   # Each of them must be able to read a container of its own number, or else finding nothing would mean nothing.
   for number in "${other_numbers[@]}"; do docker run -d --name "test-user-$number" --user "$number:$number" caddy:2 sleep 86400 >/dev/null; done
+  # A program of the system with number 999 that may open ports below 1024, and a container that only such a program can read.
+  docker run -d --name test-user-999b --entrypoint setpriv postgres:16-trixie --reuid=999 --regid=999 --clear-groups --inh-caps=-all,+net_bind_service --ambient-caps=-all,+net_bind_service sleep 86400 >/dev/null
   # shellcheck disable=SC2024
-  sudo -b python3 -I "$here/others.py" "$space/others" "$space/stop-others" "${other_numbers[@]}" >"$space/others.log" 2>&1
+  sudo -b python3 -I "$here/others.py" "$space/others" "$space/stop-others" "${other_numbers[@]}" 999b >"$space/others.log" 2>&1
   timeout 10 bash -c "until [ -s '$space/others' ]; do sleep 0.1; done"
 }
 end_others() { # [WORDS of a command that it must have seen]...
@@ -134,14 +136,15 @@ end_others() { # [WORDS of a command that it must have seen]...
   timeout 60 bash -c "until [ -e '$space/others.complete' ]; do sleep 0.2; done" || { cat "$space/others.log"; wrong 'looking as other users stopped'; }
   [ "$(<"$space/others.complete")" = good ] || { cat "$space/others.log"; wrong 'looking as other users stopped'; }
   cp "$space/others" "$space/others.rest"
-  for number in "${other_numbers[@]}"; do
+  for number in "${other_numbers[@]}" 999b; do
     id=$(docker inspect --format '{{slice .Id 0 12}}' "test-user-$number")
     for words in environ root cwd fd; do grep -q "^$number $words $id " "$space/others" || wrong "user $number could not even read its own container ($words)"; done
-    sed -i "/^[0-9]* [a-z]* $id /d" "$space/others.rest"
+    sed -i "/^[0-9b]* [a-z]* $id /d" "$space/others.rest"
   done
+  if grep "^999 [a-z]* $id " "$space/others" | grep -v ' seen '; then wrong 'the right of a program makes no difference, so this shows nothing'; fi
   for words in 'dist/index.js serve' 'postgres' 'caddy run' '/backup.sh daily' "$@"; do grep -q "^1000 seen .*$words" "$space/others" || wrong "no process with $words was seen"; done
   grep -q "^$service_number environ .*dist/index.js serve" "$space/others" || wrong 'the service does not run with its own number'
-  if grep -v -e '^[0-9]* seen ' -e "^$service_number " "$space/others.rest"; then wrong 'another user of this computer can read a container'; fi
+  if grep -v -e '^[0-9b]* seen ' -e "^$service_number " "$space/others.rest"; then wrong 'another user of this computer can read a container'; fi
   if grep "^$service_number " "$space/others.rest" | grep -v ' seen ' | grep -v ' node '; then wrong 'something else runs with the number of the service'; fi
   if getent passwd "$service_number" || getent group "$service_number"; then wrong 'somebody has this number here'; fi
   # And the folder, for everybody who is not its owner.

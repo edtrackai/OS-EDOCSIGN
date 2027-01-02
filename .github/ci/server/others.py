@@ -1,13 +1,16 @@
 """Looks all the time, as other users of this computer, at every process that runs in a container. Writes down what each of them could read.
 
-others.py TARGET STOP NUMBER...: one process for each number, with no other group and no rights. Needs root to become them."""
+others.py TARGET STOP NUMBER...: one process for each number, with no other group and no rights. Needs root to become them.
+A number with a "b" behind it has the right to open ports below 1024, as web servers of a system often do."""
+import ctypes
 import glob
 import os
 import re
+import struct
 import sys
 import time
 
-target, stop, numbers = sys.argv[1], sys.argv[2], [int(number) for number in sys.argv[3:]]
+target, stop, numbers = sys.argv[1], sys.argv[2], sys.argv[3:]
 out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 container = re.compile(r"docker[-/]([0-9a-f]{64})")
 
@@ -35,10 +38,18 @@ looks = {
 }
 
 
-def look(number):
+def look(name):
+    number = int(name.rstrip("b"))
+    libc = ctypes.CDLL(None, use_errno=True)
     os.setgroups([])
+    if name.endswith("b"):
+        libc.prctl(8, 1, 0, 0, 0)  # PR_SET_KEEPCAPS
     os.setresgid(number, number, number)
     os.setresuid(number, number, number)
+    if name.endswith("b"):
+        only = 1 << 10  # CAP_NET_BIND_SERVICE
+        if libc.capset(struct.pack("Ii", 0x20080522, 0), struct.pack("6I", only, only, 0, 0, 0, 0)):
+            raise OSError(ctypes.get_errno(), "capset")
     known = set()
     while True:
         last = os.path.exists(stop)
@@ -53,14 +64,14 @@ def look(number):
             if not where:
                 continue
             found = ["seen"]
-            for name, read in looks.items():
+            for what, read in looks.items():
                 try:
                     if read(place):
-                        found.append(name)
+                        found.append(what)
                 except OSError:
                     pass
-            for name in found:
-                line = f"{number} {name} {where[1][:12]} {words}\n"
+            for what in found:
+                line = f"{name} {what} {where[1][:12]} {words}\n"
                 if line not in known:
                     known.add(line)
                     os.write(out, line.encode())
