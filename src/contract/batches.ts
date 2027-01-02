@@ -32,7 +32,7 @@ export interface StoredBatch {
   /** Who started, stopped and continued it. The evidence of a request cannot hold that, because it is not about one request. */
   history: ({ action: 'confirmed' | 'stopped' | 'continued' | 'finished'; at: string } & Partial<BatchActor>)[];
 }
-export type BatchStopReason = ErrorCode | 'key_ended' | 'person_removed';
+export type BatchStopReason = ErrorCode | 'key_ended' | 'person_removed' | 'restored';
 export interface BatchActor {
   apiKeyId: string | null;
   /** As in `Caller`. */
@@ -165,6 +165,11 @@ export interface BatchService {
   look(caller: Caller, id: string, row: number, tx: AccountTx): Promise<() => Promise<Uint8Array>>;
 
   runRow(job: Extract<Job, { kind: 'send_batch_row' }>, signal?: AbortSignal, tries?: number): Promise<void>;
+  /**
+   * For a start that sends nothing, as after a restore. The database cannot know what went out after the backup, so nothing may go on by itself:
+   * every running batch stops, and a person decides. Gives how many there were.
+   */
+  stopAll(): Promise<number>;
   /** Goes on with running batches that lost their job. Returns how many. */
   wakeIdle(limit: number): Promise<number>;
 }

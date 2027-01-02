@@ -610,6 +610,7 @@ export interface SystemStore {
   listRemindersDue(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
 
   /** Running batches without a job that could go on with them. */
+  listRunningBatches(limit: number): Promise<{ accountId: string; batchId: string }[]>;
   listIdleBatches(limit: number): Promise<{ accountId: string; batchId: string }[]>;
 
   /** Leases due jobs using database time. Expired leases may be reclaimed; only the current claim may record a result. `kinds` limits it to those kinds, so slow webhooks cannot hold up emails. Accounts with the fewest live leases of those kinds come first, then the oldest job, so one busy account cannot hold up the others. */

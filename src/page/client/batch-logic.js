@@ -133,6 +133,7 @@ const reasons = {
   invalid_request: 'What the table says does not fit into the document', interrupted: 'The service stopped three times while it made this document', erased: 'The texts were erased, because 30 days had passed',
   unavailable: 'The document could not be made within an hour', email_limit: 'The emails for the day are used up', storage_limit: 'The account has no more room for documents. Ask whoever runs this service',
   signing_certificate_invalid: 'The certificate that signs the finished documents is not valid. Ask whoever runs this service',
+  restored: 'It was restored from a backup, or its sending was held. Documents that were sent after that backup are missing here, and their links do not work any more. If you go on, the ones that wait are sent, and some of these people may get a second email',
   key_ended: 'The connection between your software and this service was ended or renewed', person_removed: 'The person who sent it has no access any more',
 };
 export const reasonText = code => reasons[code] ?? 'Something went wrong in the service';

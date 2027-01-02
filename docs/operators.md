@@ -209,7 +209,8 @@ sudo osedocsign send-waiting
 
 Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
 
-`send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
+`send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Tables that were being sent to many people are
+stopped and never go on by themselves, because this database cannot know which of their documents went out after the backup. They are in the list too, and whoever sent them can press the button to send the rest. Some of them may have been sent by the old server after the backup was made; those people get them again.
 If people sign in here, it also lists who can. **Anybody you removed after the backup was made is back.** If somebody is in the list who should not be, type
 `no`, remove them with `person remove` and start again. The only manager who has a device cannot be removed like that: use `person new-device` first, which takes the device away, then `person remove`, and add another manager. Everybody is signed out by a restore, and setup codes that were not used yet no longer work.
 
@@ -259,6 +260,7 @@ sudo osedocsign operator retry-failed
 sudo osedocsign operator end-failed ACCOUNT_ID REQUEST_ID "Reason"
 sudo osedocsign operator delete-request ACCOUNT_ID REQUEST_ID "Reason"
 sudo osedocsign operator delete-document ACCOUNT_ID DOCUMENT_ID "Reason"
+sudo osedocsign operator delete-batch ACCOUNT_ID BATCH_ID "Reason"
 sudo osedocsign operator reissue-links
 ```
 
@@ -615,6 +617,7 @@ Review retention obligations and ensure you have any necessary backup first.
 ```sh
 node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-request "$account_id" "$request_id" "Reason for deletion"
 node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-document "$account_id" "$document_id" "Reason for deletion"
+node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-batch "$account_id" "$batch_id" "Reason for deletion"
 ```
 
 Deletion refuses while outcome notices are waiting or failed. Wait for delivery or retry failed jobs. To override, append `--without-notices` and review the count of people who may miss a notice before confirming. Type the exact record ID when each command prompts you. The request deletion
@@ -628,6 +631,9 @@ erased when the draft is made or the session is ended, and otherwise with the wh
 in the account at that moment; whoever has such a link open gets the list of documents, and can press the button again.
 `delete-document` refuses while a request uses the PDF, and for good once any version of a template uses it, also when that
 template was put away: versions of a template are permanent.
+A table that was sent to many people holds names, addresses and texts of its rows until 30 days after each was sent, and of the ones that did not go out until 30 days after it ended.
+`delete-request` also takes them out of the row it came from. `delete-batch` deletes a whole table that is not being sent any more; the documents that were made from it
+stay, and each can be deleted by itself. For those 30 days each row also has a fingerprint, by which the service notices that somebody sends the same again. It can only be compared with the link key of this service.
 Copies already delivered to third parties or held in backups remain subject
 to your retention and erasure processes.
 
@@ -674,8 +680,11 @@ Set a different `PORT` and matching loopback `BASE_URL` in `.env.restore` for th
 ```sh
 node --env-file=.env.restore --env-file=.env.restore.admin dist/index.js migrate
 node --env-file=.env.restore --env-file=.env.restore.admin dist/cli/index.js end-sign-ins
-node --env-file=.env.restore dist/index.js serve
+node --env-file=.env.restore dist/index.js serve --outgoing-work=hold
 ```
+
+With `--outgoing-work=hold` the service answers and sends nothing. It also stops every table that was being sent to many people when the backup was made, and that start must come first:
+otherwise the rest of them goes out at once, also what was sent after the backup. Without the option the service then works as usual.
 
 `end-sign-ins` ends everything that was open when the backup was made: office screens, sign-ins and codes. People who were removed since then, and devices that were lost, are back; see
 them with `person list` and remove them again before you let anybody in.
@@ -690,12 +699,13 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, versions 0.11.0 and 0.12.0 use version 8, and versions from 0.13.0 on use version 9. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, versions 0.11.0 and 0.12.0 use version 8, version 0.13.0 uses version 9, and versions from 0.14.0 on use version 10. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
-No version before 0.13.0 starts with its database, because they do not know the people who sign in here. Nothing else changes for anybody who does not switch that on.
+No version before 0.14.0 starts with its database, because they do not know which documents of a table are still to be sent.
+No version before 0.13.0 starts with the database of 0.13.0, because they do not know the people who sign in here. Nothing else changes for anybody who does not switch that on.
 No version before 0.11.0 starts with the database of 0.11.0, because they know neither reminders nor logos: a new link from them would leave the time of the next reminder as it was.
 Documents that were sent before get no reminders until somebody asks for them.
 No version before 0.8.0 starts with the database of 0.8.0. They would let somebody sign without the answers they were asked for. That is only checked when

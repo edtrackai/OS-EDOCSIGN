@@ -32,6 +32,7 @@ export const batchFunctions = [
     FROM esign.batches x WHERE x.account_id=current_setting('esign.account_id',true) AND x.id=b`],
   ['idle_batches', 'l integer', 'TABLE(account_id text,batch_id text)', `SELECT x.account_id,x.id FROM esign.batches x WHERE x.data->>'state'='running'
     AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='send_batch_row' AND j.account_id=x.account_id AND j.data->>'batchId'=x.id) ORDER BY x.account_id,x.id LIMIT l`],
+  ['running_batches', 'l integer', 'TABLE(account_id text,batch_id text)', `SELECT x.account_id,x.id FROM esign.batches x WHERE x.data->>'state'='running' ORDER BY x.account_id,x.id LIMIT l`],
 ] as const;
 /**
  * Part of the daily clean-up. What nobody confirmed goes after a day, with its rows. After 30 days no row keeps names, addresses and texts or

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.0
+
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 9 to 10. Everything that exists is kept. Earlier versions do not start with it any more, because they do not know what is still to be sent. With the script, `sudo osedocsign upgrade 0.14.0` does all of it.
+- One template to many people. Under **Send to many** in the office screens, somebody gives a table as a CSV file or pastes it, says which column is which, sees everything that is wrong with the row numbers of the spreadsheet, looks at any of the finished documents and confirms once. Afterwards they see what became of each row, can stop, send the rest again, and save the list or only the rows that did not go out.
+- Dates and amounts are never guessed. When a column does not show whether the day or the month comes first, or which sign stands before the pennies, the page asks.
+- In the API `POST /v1/batches`, with up to 500 rows, an optional check beforehand, and calls to follow, stop and continue. Every row becomes an ordinary request, which names its batch and row. New webhook `batch.finished`.
+- Batches use at most half of the daily email allowance of the account, and together with reminders three quarters. A reminder can therefore wait a day longer than before when both are busy.
+- New operator command `delete-batch`. After a restore nothing that was being sent to many people goes on by itself, and `send-waiting` names it.
+- Without the new screens and calls nothing changes, and no existing key gets new rights.
+
 ## 0.13.0
 
 - **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 8 to 9. Everything that exists is kept. Earlier versions do not start with it any more, because they do not know who may sign in. With the script, `sudo osedocsign upgrade 0.13.0` does all of it.

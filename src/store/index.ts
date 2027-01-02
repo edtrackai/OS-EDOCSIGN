@@ -587,6 +587,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async findAccountForRequest(id) { return (await call('find_account',[id])).rows[0]?.find_account ?? null; },
     async listExpired(now,limit) { return (await call('expired',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
     async listRemindersDue(now,limit) { return (await call('reminders_due',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
+    async listRunningBatches(limit) { return (await call('running_batches',[limit])).rows.map(r=>({accountId:r.account_id,batchId:r.batch_id})); },
     async listIdleBatches(limit) { return (await call('idle_batches',[limit])).rows.map(r=>({accountId:r.account_id,batchId:r.batch_id})); },
     async claimJobs(limit,leaseSeconds,kinds) { return (await call('claim_jobs',[limit,leaseSeconds,kinds ?? null])).rows as Awaited<ReturnType<SystemStore['claimJobs']>>; },
     async extendClaim(id,attempt,leaseSeconds) { return (await call('extend_claim',[id,attempt,leaseSeconds])).rows[0]?.extend_claim; },

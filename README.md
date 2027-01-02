@@ -14,6 +14,7 @@ An open-source, self-hosted service that adds simple electronic signatures to yo
 - **A signing page made for phones.** People open a private link from an email, read, and [type or draw](#limits) their signature. No account.
 - **[Things to fill in](#what-signers-fill-in)**: ticks, texts, dates, amounts and initials.
 - **[Templates](#templates)** with [blanks](#blanks) that your records fill in, behind [a button of your own](#a-button-on-a-record-of-your-software).
+- **[One template to many people](#one-template-to-many-people)**: a table with up to 500 rows, checked first and confirmed once.
 - **[Reminders](#reminders)** by email, signing in an order you choose, and a [logo and colour](#logo-and-colour) for each customer.
 - **Finished files**: the signed PDF, a certificate of what was recorded, and a [proof file](#verify-completed-files) to check later that they are unchanged.
 - **Your own [digital signature](docs/operators.md#a-digital-signature-inside-the-finished-pdfs)** inside those PDFs, if you have a certificate for it.
@@ -50,7 +51,7 @@ Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Screens for operators, who use the command line. Registration by oneself, or sign-in with Microsoft or Google. [People can sign in here](#people-who-sign-in-here) with an email address that somebody added, or your software signs them in.
-- Bulk sending, and reminders by text message. Reminders go out by email.
+- Reminders by text message. They go out by email.
 - Languages other than English.
 - The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
@@ -206,7 +207,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.13.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.14.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install
@@ -517,6 +518,29 @@ the version of a template `blanks`, and everybody who uses it gives the `values`
 - A box may cover dots and underscores, but a version is refused when a box covers words. The service cannot read words in a picture, such as a scan, and it lets a line pass that has both dots and words in it. Look at the first document yourself.
 - The request and its evidence keep the texts, and the certificate prints them. The template never does. In the office screens a correction fills the form in again, in the version that the draft was made from.
 
+### One template to many people
+
+A yearly letter to 300 tenants is one table: each of up to 500 rows becomes one ordinary request, with its own links,
+evidence, certificate and webhooks. In the office screens it is behind **Send to many**: give a CSV file or paste the rows, say which column
+is which, correct what is wrong, look at any of the finished documents and confirm once. Software calls `POST /v1/batches`
+with the scope `requests:write`:
+
+```json
+{ "template": { "reference": "rent-letter" }, "senderName": "Example Ltd", "expiresInDays": 14,
+  "rows": [
+    { "people": [{ "role": "tenant", "name": "Ada Example", "email": "ada@example.com" }], "values": { "rent": "1250.50" }, "metadata": { "flat": "17" } },
+    { "people": [{ "role": "tenant", "name": "Ben Example", "email": "ben@example.com" }], "values": { "rent": "980" } }],
+  "senderConfirmation": { "version": "…", "accepted": true, "confirmedBy": "Ann Example" } }
+```
+
+- Every row is checked before anything is sent, and one mistake refuses all of them. The answer names the first 200, for example `rows.13.values.rent`, and `issueCount` says how many there are. Rows are counted from 0 there, and from 1 everywhere else. `"check": true` only checks, and needs no confirmation.
+- The sender confirmation speaks of many documents and has a version of its own. Both are in `GET /openapi.json`.
+- The documents go out one after another, also after a restart. `GET /v1/batches/{batchId}` shows how far it is and `/rows` what became of each row. The webhook `batch.finished` comes once, when nothing is left to do. Every request names its batch and its row.
+- Batches use at most half of the account's daily email allowance, and together with reminders three quarters, so there is always room for a document that somebody sends by hand. The answer has `days`: how many documents go out on which day. A batch that needs more than 7 days is refused.
+- `POST /v1/batches/{batchId}/stop` stops it. What was sent before can still be signed. `/continue` needs the confirmation again, and sends only what did not go out: never a second document for a row.
+- A batch stops by itself when the key it was made with ends, when the person who confirmed it is removed here, or after 3 days in which nothing could be sent. A row that cannot be made is marked as failed with its reason, and the others go on.
+- `sentBefore` names the rows that were sent with the same texts in the last 30 days. Names, addresses and texts of a row are kept in the batch until 30 days after it was sent, or after the batch ended. The requests stay as always.
+
 ### A button on a record of your software
 
 `POST /v1/office-sessions` takes an optional `start`, which names one document: a template with what your record knows, or a
@@ -641,6 +665,7 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 - SMTP and webhook delivery may be repeated after a retry. Webhook consumers must verify signatures
   and deduplicate by event ID. Deliveries may arrive out of order. Keep the computer’s clock synchronised, because backwards clock adjustments preserve evidence order and may affect recorded signing dates. If the webhook encryption key is lost, replace it and rotate each endpoint’s secret with `revokePrevious: true`. Distribute the new secret securely. An already initiated webhook HTTP request cannot be recalled.
 - A JSON body can have at most 256 kB and 5,000 values, in UTF-8. Submitting a signature takes 1.1 MB because of the drawing. The largest request that the other limits allow fits. Send a very large body without indentation, because spaces and line breaks count too.
+- A batch has up to 500 rows in at most 2 MB and 50,000 values. An account can have 10 that are sending, and check or send 60 tables in an hour through the API. Each person in the office screens can check 20 in an hour.
 - Webhook targets must be public HTTPS addresses, with at most 20 endpoints per account.
 - `GET /openapi.json` allows 60 calls per minute for each address. Send back its `ETag` in `If-None-Match` to ask only whether it changed.
 - Per minute, API authentication allows 3000 calls per address, 120 per key and 30 failed key checks per address. A product's key (`accounts:manage`) may make 120 calls for each customer and 600 in total, and have five uploads at a time. Confirming office sessions has limits of its own: 600 calls for each customer and 1200 for a key. Link routes allow 120 calls per address and 60 per address and request pair. Logos do not count there and have a limit of their own of 120 per address. IPv6 addresses are grouped by /64.
@@ -700,7 +725,7 @@ of importance for your own use case:
    on one computer, with HTTPS and a daily backup on that same computer. Operators must copy backups to another
    computer, and arrange monitoring, disk capacity and recovery. Without the script they
    must also configure TLS and database backups.
-6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
+6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no delegation, and there are no approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 

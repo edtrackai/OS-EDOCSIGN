@@ -15,6 +15,7 @@ const cases={
   expired:'cross-account expiry worker',
   reminders_due:'cross-account reminder worker',
   idle_batches:'cross-account batch worker',
+  running_batches:'cross-account stop of every batch in a restored service',
   batch_standing:'account-bound check of the key and person behind a batch',
   claim_jobs:'cross-account job worker',
   lock_failed_finalise:'account-bound failure recovery',
@@ -67,6 +68,7 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     });
     expect((await result('SELECT * FROM esign.expired($1,100)',[new Date().toISOString()])).map(r=>r.request_id).sort()).toEqual(accounts.map(x=>x+'-expired').sort());
     expect(await result('SELECT * FROM esign.idle_batches(100)')).toEqual(accounts.map(x=>({account_id:x,batch_id:x+'-batch'})));
+    expect(await result('SELECT * FROM esign.running_batches(100)')).toEqual(accounts.map(x=>({account_id:x,batch_id:x+'-batch'})));
     // Only whether they still count, and only for a batch of the account itself.
     await asAccount(sql,a,async()=>{
       expect((await result('SELECT esign.batch_standing($1) AS value',[a+'-batch']))[0].value).toEqual({key:null,member:{removedAt:null}});

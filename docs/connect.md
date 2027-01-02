@@ -278,6 +278,16 @@ template: the sender fills it in on the screen, and it is printed on the PDF. Th
 Your server can also make [templates](../README.md#templates), for example for each new customer, as the example programs do. That needs the
 scope `templates:write`. Give each template a `reference`, so that you can name it in the same way for every customer.
 
+## One letter to many people
+
+Under **Send to many** people send one template to everybody in a table, for example a yearly letter to all tenants. This works without any change in
+your software too. To do the same from your server, or to be told when such a table is through, see
+[One template to many people](../README.md#one-template-to-many-people).
+
+Ending somebody's sessions does not stop what they have already sent off, because most software ends sessions at every sign-out.
+When somebody loses access while a table is going out, a manager can stop it in the screens, and your server with a key that has
+`requests:write`: `POST /v1/batches/{batchId}/stop`. Revoking the key stops everything that was sent with it.
+
 ## A button on your own record
 
 Your software already knows who the tenant is and what the rent is. With a button **Send for signing** on a record, the

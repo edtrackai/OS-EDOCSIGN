@@ -163,8 +163,14 @@ export async function waiting(database?: string): Promise<string[]> {
       CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
       WHERE ${DUE_REMINDERS} AND person->>'id'=s->>'signerId'
       ) waiting ORDER BY due,id,email LIMIT 21`)).rows;
+    // They were stopped when the service started without sending. Only the person who sent them can let them go on.
+    const batches = (await client.query<{ name: string; person: string | null; rows: number; waiting: number }>(`SELECT v.data->>'name' AS name,coalesce(b.data->'confirmed'->>'agreedBy',b.data->'confirmed'->'person'->>'name') AS person,(b.data->>'rows')::int AS rows,
+      (SELECT count(*)::int FROM esign.batch_rows r WHERE r.account_id=b.account_id AND r.batch_id=b.id AND r.state='waiting') AS waiting
+      FROM esign.batches b LEFT JOIN esign.template_versions v ON v.account_id=b.account_id AND v.template_id=b.data->'template'->>'id' AND v.version=(b.data->'template'->>'version')::int
+      WHERE b.data->>'state'='stopped' AND b.data->>'stoppedFor'='restored' ORDER BY b.data->>'createdAt',b.id`)).rows;
     for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${{ invite_signer: 'invitation', remind_signer: 'reminder' }[kind] ?? 'result'} to ${printable(email)}: ${printable(title)}`);
     if (people.length > 20) lines.push('  and more');
+    for (const { name, person, rows, waiting } of batches) lines.push(`  stopped: ${printable(name)} to many people, by ${printable(person)}: ${waiting} of ${plural(rows, 'document')} not sent. Only this person or software can send the rest.`);
     return lines;
   }, database);
 }

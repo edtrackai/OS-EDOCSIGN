@@ -253,6 +253,14 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
         await leaveOut(code);
       }
     },
+    async stopAll() {
+      let count = 0;
+      for (let found; (found = await store.system.listRunningBatches(100)).length;) for (const { accountId, batchId } of found) await store.forAccount(accountId, async tx => {
+        const batch = await tx.lockBatch(batchId);
+        if (batch?.state === 'running') { await halt(tx, batch, 'restored'); count++; }
+      });
+      return count;
+    },
     async wakeIdle(limit) {
       let count = 0;
       for (const { accountId, batchId } of await store.system.listIdleBatches(limit)) {
