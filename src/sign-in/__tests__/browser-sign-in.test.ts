@@ -73,7 +73,13 @@ test.skipIf(!databaseUrl)('the page does not show inside another one, and somebo
   expect(await page.getByRole('button', { name: 'Sign out' }).count()).toBe(1);
   const outside = await page.context().newPage();
   await outside.route('http://app.example.com/', route => route.fulfill({ contentType: 'text/html', body: `<iframe src="${b.f.config.baseUrl}/"></iframe>` }));
+  const asked: string[] = [];
+  outside.on('request', request => { asked.push(new URL(request.url()).pathname); });
   await outside.goto('http://app.example.com/');
   await outside.waitForTimeout(1000);
-  expect(await outside.frames()[1]!.getByText('Sign in').count().catch(() => 0)).toBe(0);
+  // The browser refused the page, so nothing of it was loaded.
+  expect(asked.filter(path => path.startsWith('/assets/'))).toEqual([]);
+  await outside.goto(b.f.config.baseUrl + '/');
+  await outside.getByRole('button', { name: 'New document' }).waitFor();
+  expect(asked.filter(path => path.startsWith('/assets/')).length).toBeGreaterThan(0);
 }, 50_000);
