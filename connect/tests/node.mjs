@@ -10,13 +10,15 @@ const plain = value => value instanceof Uint8Array ? { $bytes: Buffer.from(value
 let saved = {}, signing, kept, keptFor;
 const text = id => { if (typeof id !== 'string') throw new Error('The id of the customer came back as ' + typeof id); return id; };
 
-async function answer({ call, give, settings, headers, body, parsed, secrets, customer }) {
+async function answer({ call, give, settings, headers, body, parsed, secrets, customer, twice }) {
   if (call === 'forget') { saved = {}; kept = null; return null; }
   if (call === 'readWebhook') return readWebhook(headers, parsed ? JSON.parse(bytes(body)) : bytes(body), secrets.flatMap(secret => secret === 'saved' ? saved[customer] : [secret]));
   const webhook = settings.webhook && { url: settings.webhook, secrets: async id => saved[text(id)] ?? [], save: async (id, secret) => { (saved[text(id)] ??= []).push(secret); } };
   // One object for the same settings, as in a program that goes on running.
   if (!kept || keptFor !== JSON.stringify(settings)) { keptFor = JSON.stringify(settings); kept = null; }
   signing = kept ??= new Signing({ url: settings.url, key: settings.key ?? undefined, timeout: settings.timeout, webhook });
+  if (give[2]?.body?.$bytes) give[2].body = bytes(give[2].body);
+  if (twice) return Promise.all([1, 2].map(() => signing[call](...give.map(bytes))));
   return signing[call](...give.map(bytes));
 }
 for await (const line of createInterface({ input: process.stdin })) {

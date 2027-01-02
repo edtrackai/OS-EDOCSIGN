@@ -86,8 +86,8 @@ class Signing:
         """
         Sends a document without the screens. `document` has "documentId" or "template", "title", "senderName" and "senderConfirmation",
         and `signers` are the people: {"key", "name", "email", "order"}, or {"role", "name", "email"} for a template.
-        With the same `idempotency_key`, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
-        cancelled it, give a new key.
+        With the same `idempotency_key`, for example the id of your record, a request is made once, also when you try again.
+        This works for 30 days. To send again on purpose, also after you cancelled it, give a new key.
         """
         if not idempotency_key:
             raise _wrong_input("create_and_send needs an idempotency key")
@@ -103,9 +103,10 @@ class Signing:
         """The finished files as bytes: {"sealed", "certificate", "proof"}. "sealed" is the signed PDF. Error `not_ready` before everybody signed.
         Each of them can take 60 seconds, or your `timeout`."""
         files = {name: self._send("GET", f"{_request_path(id)}/files/{name}", customer) for name in ("sealed", "certificate", "proof")}
-        hashes = self.request(id, customer).get("hashes") or {}
+        request = self.request(id, customer)
+        hashes = request.get("hashes") if isinstance(request, dict) else None
         for name, file in files.items():
-            if hashlib.sha256(file).hexdigest() != hashes.get(name):
+            if hashlib.sha256(file).hexdigest() != (hashes or {}).get(name):
                 raise SigningError("A file arrived damaged: " + name, "file_damaged")
         return files
 
@@ -207,7 +208,7 @@ class Signing:
             except (ValueError, LookupError, TypeError):  # for example a page of a proxy in front of the service
                 code = issues = None
             code = code if isinstance(code, str) else "unexpected_answer"
-            issues = issues if isinstance(issues, list) else []
+            issues = [issue for issue in issues if isinstance(issue, dict) and "path" in issue] if isinstance(issues, list) else []
             given = answer.get("Retry-After")
             retry_after = int(given) if _fits(given, "[0-9]{1,9}") else None
             wait = 1 if given is None else LONGEST_WAIT + 1 if retry_after is None else retry_after
@@ -215,7 +216,7 @@ class Signing:
             most = 10 if code == "idempotency_in_progress" else 2 if status in (429, 502, 503, 504) else 1
             if not safe or tries >= most or wait > LONGEST_WAIT:
                 request_id = answer.get("X-Request-Id")
-                words = ["The signing service answered", str(status), code, *(issue["path"] for issue in issues)]
+                words = ["The signing service answered", str(status), code, *(str(issue["path"]) for issue in issues)]
                 raise SigningError(" ".join(words) + (f" (request id {request_id})" if request_id else ""), code, status, issues, request_id, retry_after)
             time.sleep(wait)
 
@@ -260,15 +261,17 @@ class _Patient:
         super().__init__(*args, **more)
         self._end = time.monotonic() + self.timeout
 
-    def request(self, *args, **more):
+    def request(self, method, path, body, headers, **more):
         self.connect()
         # Nothing may be sent any more when your software was told that the time was up.
         if time.monotonic() > self._end:
             raise TimeoutError
+        # The service can refuse a large file before it has read all of it. Python would send "Connection: close", and then
+        # the service hangs up at once and the answer can be lost. Like this it waits until everything is sent.
         try:
-            super().request(*args, **more)
+            super().request(method, path, body, {**headers, "Connection": "keep-alive"}, **more)
         except OSError:
-            pass  # The service can refuse a large file before it has read all of it. Its answer is there to read.
+            pass  # Something in between hung up all the same. Its answer may be there to read.
 
 
 class _Http(_Patient, http.client.HTTPConnection):

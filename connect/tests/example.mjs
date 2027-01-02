@@ -93,7 +93,9 @@ try {
   await pause(11_000);
   assert.equal(said.match(/Signed: flat-4, \d{3,} bytes/g)?.length, 1, said);
   // A stranger sends too much, or says a wrong length.
-  assert.equal((await fetch(software + hook, { method: 'POST', body: new Uint8Array(3_000_000) })).status, 413);
+  // With so much left to send, the answer can get lost with the connection. Later calls show that the program goes on.
+  const tooMuch = await fetch(software + hook, { method: 'POST', body: new Uint8Array(3_000_000) }).then(each => each.status, () => 'cut');
+  assert.ok([413, 'cut'].includes(tooMuch), tooMuch);
   const wrongLength = await new Promise((resolve, reject) => {
     const socket = connect(4000, 'localhost', () => socket.write('POST /signing-webhook/customer-1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: -1\r\n\r\n'));
     let got = '';

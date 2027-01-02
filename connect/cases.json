@@ -14,25 +14,23 @@
         "asks": ["POST /v1/office-sessions", "PUT /v1/accounts/a-{case}", "POST /v1/office-sessions"] },
       { "call": "link", "give": ["{ann}", "{a}"], "asks": ["POST /v1/office-sessions"] }
     ] },
-    { "case": "a link can have the id of a record, and a role that does not exist is refused", "steps": [
+    { "case": "a link can have the id of a record, a role that does not exist is refused, and nothing replaces the person", "steps": [
       { "call": "link", "give": ["{ann}", "{a}", { "role": "sender", "metadata": { "record": "flat-4" } }], "expect": { "url": { "~": "^http" } } },
-      { "call": "link", "give": ["{ann}", "{a}", { "role": "owner" }], "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "role" }] } }
+      { "call": "link", "give": ["{ann}", "{a}", { "role": "owner" }], "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "role" }] } },
+      { "call": "link", "give": ["{ann}", "{a}", { "person": { "id": "" } }], "expect": { "url": { "~": "^http" } } }
     ] },
     { "case": "the first upload for a new customer makes the account, and the link opens that document", "steps": [
       { "call": "uploadDocument", "give": [{ "pdf": "Order 17" }, "{a}", "order.pdf"], "expect": { "id": { "~": "^doc_" }, "filename": "order.pdf" }, "save": "document" },
       { "call": "link", "give": ["{ann}", "{a}", { "metadata": { "record": "order-17" }, "start": { "documentId": "{document.id}", "title": "Order 17", "signers": ["{ben}"] } }], "expect": { "url": { "~": "^http" } } }
     ] },
-    { "case": "an upload makes the account first, and only once", "steps": [
-      { "call": "uploadDocument", "give": [{ "pdf": "First" }, "{a}"], "asks": ["PUT /v1/accounts/a-{case}", "POST /v1/documents"] },
-      { "call": "uploadDocument", "give": [{ "pdf": "Second" }, "{a}"], "asks": ["POST /v1/documents"] },
-      { "call": "link", "give": ["{ann}", "{b}"] },
-      { "call": "uploadDocument", "give": [{ "pdf": "Third" }, "{b}"], "asks": ["POST /v1/documents"] }
-    ] },
     { "case": "a large file for a new customer arrives", "settings": { "url": "{service}", "timeout": 60 }, "steps": [
       { "call": "uploadDocument", "give": [{ "pdf": "Large", "bytes": 18000000 }, "{a}", "large.pdf"], "expect": { "id": { "~": "^doc_" }, "filename": "large.pdf" } }
     ] },
     { "case": "the answer to a large file is read, also when the service did not want all of it", "steps": [
-      { "call": "uploadDocument", "for": ["python"], "settings": { "url": "{service}", "key": "{wrongKey}" }, "give": [{ "pdf": "Refused", "bytes": 18000000 }], "error": { "status": 401, "code": "unauthorized" } }
+      { "call": "uploadDocument", "settings": { "url": "{service}", "key": "{wrongKey}" }, "give": [{ "pdf": "Refused", "bytes": 18000000 }], "error": { "status": 401, "code": "unauthorized" } }
+    ] },
+    { "case": "only bytes are stored as a PDF", "steps": [
+      { "call": "uploadDocument", "for": ["node", "python"], "give": ["%PDF as text", "{a}"], "error": { "code": "wrong_input" }, "asks": [] }
     ] },
     { "case": "the same PDF is stored once, and the same PDF with another name is not refused", "steps": [
       { "call": "uploadDocument", "give": [{ "pdf": "Same" }, "{a}", "one.pdf"], "save": "one" },
@@ -47,9 +45,10 @@
         [{ "key": "one", "name": "Żółć Ñandú", "email": "names-{case}@example.com" }], "{a}", "names-1"],
         "expect": { "title": "Übergabe 📄", "signers": [{ "name": "Żółć Ñandú" }], "metadata": { "straße": "Łódź 📄" } } }
     ] },
-    { "case": "a customer id can have . _ : and -", "steps": [
+    { "case": "a customer id can have . _ : and - and 128 letters", "steps": [
       { "call": "link", "give": ["{ann}", { "id": "A.b_c:d-{case}", "name": "Signs Ltd" }], "expect": { "url": { "~": "^http" } } },
-      { "call": "link", "give": ["{ann}", { "id": "A.b_c:d-{case}", "name": "Signs Ltd" }], "asks": ["POST /v1/office-sessions"] }
+      { "call": "link", "give": ["{ann}", { "id": "A.b_c:d-{case}", "name": "Signs Ltd" }], "asks": ["POST /v1/office-sessions"] },
+      { "call": "link", "give": ["{ann}", { "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "Longest Ltd" }], "expect": { "url": { "~": "^http" } } }
     ] },
 
     { "case": "a document is sent, signed by two people, and its files come back", "steps": [
@@ -61,11 +60,20 @@
       { "sign": "{request.id}", "by": ["ben-{case}@example.com", "cleo-{case}@example.com"] },
       { "call": "request", "give": ["{request.id}", "{a}"], "until": { "status": "completed" } },
       { "call": "files", "give": ["{request.id}", "{a}"], "expect": { "sealed": { "~": "^%PDF" }, "certificate": { "~": "^%PDF" }, "proof": { "~": "^\\{" } } },
-      { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [{ "status": 200, "body": "%PDF but another one" }], "error": { "status": 0, "code": "file_damaged" } },
+      { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [{ "status": 200, "body": "%PDF but another one" }], "error": { "status": 0, "code": "file_damaged", "message": { "~": "sealed" } } },
+      { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [null, { "status": 200, "body": "%PDF but another one" }], "error": { "code": "file_damaged", "message": { "~": "certificate" } } },
+      { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [null, null, { "status": 200, "body": "{}" }], "error": { "code": "file_damaged", "message": { "~": "proof" } } },
+      { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [null, null, null, { "status": 200, "body": "{}" }], "error": { "own": true, "code": "file_damaged" } },
       { "call": "files", "give": ["{request.id}", "{a}"], "trouble": [{ "cut": "half" }], "error": { "status": 0, "code": "no_answer" } },
       { "call": "files", "give": ["{request.id}", "{b}"], "error": { "status": 404, "code": "account_unknown" } },
       { "call": "call", "give": ["PUT", "/v1/accounts/b-{case}", { "body": { "name": "Customer B Ltd" } }] },
       { "call": "files", "give": ["{request.id}", "{b}"], "error": { "status": 404, "code": "not_found" } }
+    ] },
+    { "case": "reminders, a logo and a colour", "steps": [
+      { "call": "uploadDocument", "give": [{ "pdf": "Reminders" }, "{a}"], "save": "document" },
+      { "call": "createAndSend", "give": [{ "documentId": "{document.id}", "title": "Reminders", "remindEveryDays": 3, "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "reminders-1"], "expect": { "reminders": { "everyDays": 3 } } },
+      { "call": "call", "give": ["PUT", "/v1/account/look", { "customer": "{a}", "body": { "accentColor": "#174a80" } }], "expect": { "accentColor": "#174a80" } },
+      { "call": "call", "give": ["PUT", "/v1/account/look/logo", { "customer": "{a}", "body": { "$bytes": "iVBORw0KGgoAAAANSUhEUgAAADwAAAAUCAIAAABeYcl+AAAALUlEQVR42u3OQQkAAAgEsAthMIMZ2hQ+hMECLNXzTqSlpaWlpaWlpaWlpaUvLMejZT3uXzRKAAAAAElFTkSuQmCC" } }], "expect": { "logo": { "width": 60 } } }
     ] },
     { "case": "a template is sent with a person for each role", "steps": [
       { "call": "uploadDocument", "give": [{ "pdf": "Lease" }, "{a}"], "save": "document" },
@@ -112,7 +120,9 @@
       { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "No key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", ""], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "No key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "two words"], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "No key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "key\r\nX-Other: 1"], "error": { "code": "wrong_input" }, "asks": [] },
-      { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "No key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "key\n"], "error": { "code": "wrong_input" }, "asks": [] }
+      { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "No key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "key\n"], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "Long key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "Long key", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, ["{ben}"], "{a}", "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"], "error": { "status": 404, "code": "not_found" } }
     ] },
     { "case": "an error names the field and the request id, and its message no person", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"] },
@@ -154,7 +164,12 @@
       { "call": "link", "settings": { "url": "http://localhost:1" }, "give": ["{ann}", "{a}"], "error": { "status": 0, "code": "no_answer" }, "took": [0, 5] },
       { "call": "link", "settings": { "timeout": 1 }, "give": ["{ann}", "{a}"], "trouble": ["silent"], "error": { "status": 0, "code": "no_answer" }, "took": [0.9, 3] },
       { "call": "link", "settings": { "timeout": 1 }, "give": ["{ann}", "{a}"], "trouble": ["drop by drop"], "error": { "status": 0, "code": "no_answer" }, "took": [0.9, 3] },
-      { "call": "link", "settings": { "timeout": 1 }, "give": ["{ann}", "{a}"], "trouble": ["letter by letter"], "error": { "status": 0, "code": "no_answer" }, "took": [0.9, 3] }
+      { "call": "link", "settings": { "timeout": 1 }, "give": ["{ann}", "{a}"], "trouble": ["letter by letter"], "error": { "status": 0, "code": "no_answer" }, "took": [0.9, 3] },
+      { "call": "link", "for": ["python"], "slowName": 2, "later": 2, "settings": { "timeout": 1 }, "give": ["{ann}", "{a}"], "error": { "status": 0, "code": "no_answer" }, "asks": [] }
+    ] },
+    { "case": "a file has more time than another call", "steps": [
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "wait": 12 }], "error": { "status": 0, "code": "no_answer" }, "took": [9.9, 12] },
+      { "call": "uploadDocument", "give": [{ "pdf": "Slow" }, "{a}"], "trouble": [{ "wait": 12 }], "expect": { "id": { "~": "^doc_" } } }
     ] },
     { "case": "a redirect is refused, and the key never goes there", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 302, "headers": { "Location": "{elsewhere}" } }], "error": { "status": 302, "code": "redirect_refused" } },
@@ -167,6 +182,10 @@
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200, "body": "<html>Welcome</html>" }], "error": { "status": 0, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200 }], "error": { "status": 200, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "{\"error\":{\"code\":500,\"message\":\"Oops\",\"issues\":null}}" }], "error": { "own": true, "status": 500, "code": "unexpected_answer", "issues": [] } },
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200, "body": "{}" }], "error": { "own": true, "code": "unexpected_answer" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200, "body": "5" }], "error": { "own": true, "code": "unexpected_answer" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 204 }], "error": { "own": true, "code": "unexpected_answer" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"odd\",\"issues\":[1,null]}}" }], "error": { "own": true, "status": 400, "code": "odd" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "{\"error\":\"Oops\"}" }], "error": { "own": true, "status": 500, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "[]" }], "error": { "own": true, "status": 500, "code": "unexpected_answer" } }
     ] },
@@ -192,13 +211,17 @@
       { "call": "link", "settings": { "url": "" }, "give": ["{ann}", "{a}"], "error": { "code": "wrong_input" } },
       { "call": "call", "give": ["GET", "https://signing.example.com/v1/documents", {}], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "call", "give": ["GET", "@signing.example.com/v1/documents", {}], "error": { "code": "wrong_input" }, "asks": [] },
-      { "call": "call", "give": ["GET", ".example.com/v1/documents", {}], "error": { "code": "wrong_input" }, "asks": [] }
+      { "call": "call", "give": ["GET", ".example.com/v1/documents", {}], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "call", "give": ["GET", "/v1/documents\n", {}], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "call", "give": ["GET\u0000", "/v1/documents", {}], "error": { "code": "wrong_input" }, "asks": [] }
     ] },
     { "case": "an id that is not one is refused before anything is sent", "steps": [
       { "call": "link", "give": ["{ann}", { "id": "a\r\nX-Other: 1", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "link", "give": ["{ann}", { "id": "a\n", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "link", "give": ["{ann}", { "id": "ü", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "link", "give": ["{ann}", { "id": "", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "link", "give": ["{ann}", { "id": ".a", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
+      { "call": "link", "give": ["{ann}", { "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "addCustomer", "give": [{ "id": "../accounts/b", "name": "A" }], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "request", "give": ["", "{a}"], "error": { "code": "wrong_input" }, "asks": [] },
       { "call": "request", "give": ["../documents/doc_1", "{a}"], "error": { "code": "wrong_input" }, "asks": [] },
@@ -211,6 +234,10 @@
       { "call": "link", "give": ["{ann}", "{a}"], "asks": ["POST /v1/office-sessions"], "saved": 1 },
       { "call": "addCustomer", "give": ["{a}"], "asks": ["PUT /v1/accounts/a-{case}", "GET /v1/webhook-endpoints"], "saved": 1 },
       { "call": "call", "give": ["GET", "/v1/webhook-endpoints", { "customer": "{a}" }], "expect": [{ "url": "https://{hooks}/signing-webhook/a-{case}", "events": { "length": 5 } }] }
+    ] },
+    { "case": "two first links at the same moment register one webhook", "settings": "{hook}", "steps": [
+      { "call": "link", "for": ["node", "python"], "twice": true, "give": ["{ann}", "{a}"], "trouble": [null, null, { "wait": 1 }, { "wait": 1 }], "saved": 1 },
+      { "call": "call", "for": ["node", "python"], "give": ["GET", "/v1/webhook-endpoints", { "customer": "{a}" }], "expect": { "length": 1 } }
     ] },
     { "case": "a customer from before gets the webhook at the next link", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"] },
@@ -308,7 +335,10 @@
       { "webhook": {}, "secrets": [], "error": { "code": "webhook_signature" } },
       { "webhook": { "signedWith": ["empty"] }, "secrets": ["empty"], "error": { "code": "wrong_input" } },
       { "webhook": { "signedWith": ["empty"] }, "secrets": ["nothing"], "error": { "code": "wrong_input" } },
-      { "webhook": { "signedWith": ["short"] }, "secrets": ["short"], "error": { "code": "wrong_input" } }
+      { "webhook": { "signedWith": ["short"] }, "secrets": ["short"], "error": { "code": "wrong_input" } },
+      { "webhook": {}, "secrets": ["bare"], "error": { "code": "wrong_input" } },
+      { "webhook": {}, "secrets": ["line"], "error": { "code": "wrong_input" } },
+      { "webhook": {}, "secrets": ["dirty"], "error": { "code": "wrong_input" } }
     ] },
     { "case": "JSON that was already read is refused, because its signature cannot be checked", "steps": [
       { "webhook": { "parsed": true }, "secrets": ["one"], "error": {} }

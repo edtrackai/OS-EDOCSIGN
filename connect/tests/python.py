@@ -1,11 +1,13 @@
 # Makes the calls that run.mjs asks for, one line of JSON for each, and says what came back.
-import base64, importlib.util, json, os, re, sys, traceback
+import base64, importlib.util, json, os, re, socket, sys, time, traceback
+from concurrent.futures import ThreadPoolExecutor
 sys.dont_write_bytecode = True
 
 spec = importlib.util.spec_from_file_location("osedocsign", os.environ["CONNECT_FILE"])
 osedocsign = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(osedocsign)
 saved, signing, kept = {}, None, (None, None)
+found = socket.getaddrinfo
 
 
 def text(id):
@@ -40,15 +42,29 @@ def answer(wanted):
     kept = settings, signing
     give = [from_json(each) for each in wanted["give"]]
     if call == "call":
-        options = {re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), name): each for name, each in (give.pop() if len(give) > 2 else {}).items()}
+        options = {re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), name): from_json(each) for name, each in (give.pop() if len(give) > 2 else {}).items()}
         return signing.call(*give, **options)
-    return getattr(signing, re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), call))(*give)
+    ask = getattr(signing, re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), call))
+    if wanted.get("twice"):
+        with ThreadPoolExecutor() as pool:
+            return list(pool.map(lambda _: ask(*give), range(2)))
+    return ask(*give)
+
+
+def slow_names(seconds):
+    """As when nobody tells this computer quickly where the service is."""
+    def slow(*args, **more):
+        time.sleep(seconds)
+        return found(*args, **more)
+    socket.getaddrinfo = slow if seconds else found
 
 
 for line in sys.stdin:
     signing = None
     try:
-        result = {"result": to_json(answer(json.loads(line)))}
+        wanted = json.loads(line)
+        slow_names(wanted.get("slowName", 0))
+        result = {"result": to_json(answer(wanted))}
     except Exception as error:
         # What a careless program would print or log. None of it may show the key.
         print("".join(traceback.format_exception(error)), repr(error), vars(error), repr(signing), file=sys.stderr, flush=True)

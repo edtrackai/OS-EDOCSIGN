@@ -77,8 +77,8 @@ export class Signing {
   /**
    * Sends a document without the screens. `document` has `documentId` or `template`, `title`, `senderName` and `senderConfirmation`,
    * and `signers` are the people: { key, name, email, order }, or { role, name, email } for a template.
-   * With the same `idempotencyKey`, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
-   * cancelled it, give a new key.
+   * With the same `idempotencyKey`, for example the id of your record, a request is made once, also when you try again.
+   * This works for 30 days. To send again on purpose, also after you cancelled it, give a new key.
    */
   async createAndSend(document, signers, customer, idempotencyKey) {
     if (!idempotencyKey) throw wrongInput('createAndSend needs an idempotency key');
@@ -97,7 +97,7 @@ export class Signing {
   async files(id, customer) {
     const files = {};
     for (const name of ['sealed', 'certificate', 'proof']) files[name] = await this.#send('GET', `${requestPath(id)}/files/${name}`, { customer });
-    const { hashes } = await this.request(id, customer);
+    const hashes = (await this.request(id, customer))?.hashes;
     for (const name in files)
       if (sha256(files[name]) !== hashes?.[name]) throw new SigningError('A file arrived damaged: ' + name, { code: 'file_damaged' });
     return files;
@@ -170,7 +170,8 @@ export class Signing {
   }
 
   async #send(method, path, { customer, body, idempotencyKey } = {}) {
-    if (!fits(method, /^[A-Z]{1,10}$/) || !fits(path, /^\/v1\/[\x21-\x7e]*$/)) throw wrongInput('The method must be like GET, and the path must start with /v1/ and have no spaces');
+    if (!fits(method, /^[A-Z]{1,10}$/) || !fits(path, /^\/v1\/[\x21-\x7e]*$/))
+      throw wrongInput('The method must be like GET, and the path must start with /v1/ and have no spaces');
     const file = body instanceof Uint8Array, png = file && body[0] === 0x89;
     const headers = { Authorization: 'Bearer ' + this.#key };
     if (body) headers['Content-Type'] = png ? 'image/png' : file ? 'application/pdf' : 'application/json';
@@ -183,7 +184,7 @@ export class Signing {
     // Only these can safely happen twice. A cancelled request or a second link cannot be taken back.
     const safe = method === 'GET' || method === 'PUT' || idempotencyKey !== undefined;
     for (let tries = 1; ; tries++) {
-      const { status, answer, bytes } = await this.#ask(path, { method, headers, body: file ? body : body && JSON.stringify(body), signal: AbortSignal.timeout(timeout * 1000) });
+      const { status, answer, bytes } = await this.#ask(path, timeout, { method, headers, body: file ? body : body && JSON.stringify(body) });
       if (status === 204 || (status >= 200 && status < 300 && bytes.length)) return bytes;
       if (status >= 300 && status < 400)
         throw new SigningError('The signing service sent a redirect, which is not followed, because the key would travel along. Check the address.',
@@ -191,7 +192,7 @@ export class Signing {
       let error;
       try { error = JSON.parse(bytes.toString()).error; } catch { /* for example a page of a proxy in front of the service */ }
       const code = typeof error?.code === 'string' ? error.code : 'unexpected_answer';
-      const issues = Array.isArray(error?.issues) ? error.issues : [], requestId = answer.get('x-request-id');
+      const issues = Array.isArray(error?.issues) ? error.issues.filter(issue => issue?.path) : [], requestId = answer.get('x-request-id');
       const given = answer.get('retry-after'), retryAfter = /^\d+$/.test(given ?? '') ? Number(given) : null;
       const wait = given === null ? 1 : retryAfter ?? Infinity;
       // A busy service is asked once more. When somebody pressed a button twice, the second call waits for the answer of the first.
@@ -204,9 +205,9 @@ export class Signing {
     }
   }
 
-  async #ask(path, options) {
+  async #ask(path, timeout, options) {
     try {
-      const response = await fetch(this.#url + path, { ...options, redirect: 'manual' });
+      const response = await fetch(this.#url + path, { ...options, redirect: 'manual', signal: AbortSignal.timeout(timeout * 1000) });
       return { status: response.status, answer: response.headers, bytes: Buffer.from(await response.arrayBuffer()) };
     } catch (error) {
       // It may have arrived all the same. Asking again is safe with the same idempotency key.

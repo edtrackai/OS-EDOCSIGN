@@ -67,13 +67,31 @@ every call. The key then works in that one account and nowhere else.
 
 Make the object once. Ask for a link each time the screens open, and send it to your page as JSON with `Cache-Control: no-store`.
 
-| | |
-|---|---|
-| Node | `const signing = new Signing({ url: 'https://signing.example.com', key: process.env.SIGNING_API_KEY });`<br>`const { url } = await signing.link(person, customer, { metadata: { project: '17' } });` |
-| PHP | `$signing = new Signing('https://signing.example.com', getenv('SIGNING_API_KEY'));`<br>`$url = $signing->link($person, $customer, ['metadata' => ['project' => '17']])['url'];` |
-| Python | `signing = Signing("https://signing.example.com", os.environ["SIGNING_API_KEY"])`<br>`url = signing.link(person, customer, {"metadata": {"project": "17"}})["url"]` |
+```js
+import { Signing, readWebhook } from './osedocsign.mjs';
 
-`person` and `customer` have an `id` and a `name`. The first time for a customer, this also makes their account.
+const signing = new Signing({ url: 'https://signing.example.com', key: process.env.SIGNING_API_KEY });
+const person = { id: 'user-42', name: 'Ann Example' }, customer = { id: 'customer-7', name: 'Customer Ltd' };
+const { url } = await signing.link(person, customer, { metadata: { project: '17' } });
+```
+```php
+require_once 'OsEdocsign.php';
+use OsEdocsign\{Signing, SigningError};
+
+$signing = new Signing('https://signing.example.com', getenv('SIGNING_API_KEY'));
+[$person, $customer] = [['id' => 'user-42', 'name' => 'Ann Example'], ['id' => 'customer-7', 'name' => 'Customer Ltd']];
+$url = $signing->link($person, $customer, ['metadata' => ['project' => '17']])['url'];
+```
+```python
+import os
+from osedocsign import Signing, read_webhook
+
+signing = Signing("https://signing.example.com", os.environ["SIGNING_API_KEY"])
+person, customer = {"id": "user-42", "name": "Ann Example"}, {"id": "customer-7", "name": "Customer Ltd"}
+url = signing.link(person, customer, {"metadata": {"project": "17"}})["url"]
+```
+
+The first time for a customer, this also makes their account.
 
 | Field | Meaning |
 |---|---|
@@ -89,10 +107,11 @@ Make the object once. Ask for a link each time the screens open, and send it to 
 Take the customer and the person from your own login, **never** from what the browser sends, and check that they may use the
 signing screens. The service believes what your server says. Protect this address like any other action in your
 software, so that another website cannot make your user's browser call it. The example refuses requests whose
-`Sec-Fetch-Site` header is not `same-origin`; your framework's own protection against forged requests (CSRF) is fine too.
+`Sec-Fetch-Site` header is not `same-origin`, and lets a request without this header through, because very old browsers do not send it. Your
+framework's own protection against forged requests (CSRF) is fine too.
 
-When something goes wrong, every call throws a `SigningError` with the `status`, the `code` and the `issues` of the service, and never with the key in it.
-Each request waits ten seconds at most, unless you give another `timeout`. With the code `no_answer` the call may have arrived all the same. A busy service is asked once more when that cannot do anything twice.
+When something goes wrong, every call throws a `SigningError` with the `status`, the `code` (in PHP: `errorCode`) and the `issues` of the service, and never with the key in it.
+A call waits ten seconds at most, and 60 for an upload and for each finished file. A `timeout` that you give holds for all of them. With the code `no_answer` the call may have arrived all the same. A busy service is asked once more when that cannot do anything twice.
 
 ## 3. Show the screens, in your page
 
@@ -141,7 +160,7 @@ const signing = new Signing({ url: signingUrl, key: apiKey, webhook });
 $webhook = $publicUrl ? [
     'url' => $publicUrl . '/signing-webhook/{customer}',
     'secrets' => fn (string $customerId) => stored("secrets of $customerId") ?? [],
-    'save' => fn (string $customerId, string $secret) => stored("secrets of $customerId", [...stored("secrets of $customerId") ?? [], $secret]),
+    'save' => fn (string $customerId, #[SensitiveParameter] string $secret) => stored("secrets of $customerId", fn ($earlier) => [...$earlier ?? [], $secret]),
 ] : null;
 $signing = new Signing($signingUrl, (string) getenv('SIGNING_API_KEY'), $webhook);
 ```
@@ -156,49 +175,71 @@ webhook = {
 signing = Signing(signing_url, os.environ.get("SIGNING_API_KEY"), webhook)
 ```
 
+In PHP, `stored($name, $change)` stands for your database: it returns what is saved under a name, and saves what `$change` makes of it, while others wait.
+
 Every customer then gets a webhook at the next link, also the ones you have already. Each has a secret of its own, which the service shows only once:
-**save it in your database** and keep the earlier ones too. If a webhook cannot be registered, the link fails with that error,
+**save it in your database** and keep the earlier ones too. One process registers one webhook for a customer. When two processes make the same
+new customer at the same moment, there can be two: both work, and every event comes twice with the same `id`. If a webhook cannot be registered, the link fails with that error,
 on purpose: otherwise nobody would notice that no webhook ever comes. 403 `insufficient_scope` means that the key has no `webhooks:manage`.
 
 If your software lost all secrets of a customer, the next link gives the webhook a new one. Until then it answers 400, and the service sends each
 event again for almost three days. If that took longer, ask with `request(id, customer)` for the documents that you still wait for.
 
+**When the address changes**, let both addresses work for three days, because the old one still gets what was waiting. Give the object the new address,
+and call `addCustomer` once for every customer: that registers it. Later find the old one with `call('GET', '/v1/webhook-endpoints', …)` and remove it with
+`call('DELETE', '/v1/webhook-endpoints/…', …)`. In between, every event comes to both, with the same `id`.
+
 With a key for one single account, leave `{customer}` out of the address. The customer's id in `secrets` and `save` is then an empty text.
 
-At that address, read the webhook and fetch the signed PDF:
+At that address, check the webhook, **save the event and answer**. The service waits only ten seconds, so do not fetch the files yet:
 
 <!-- examples/connect/server.mjs: webhook -->
 ```js
-const parts = [];
-for await (const part of req) parts.push(part);
-const event = readWebhook(req.headers, Buffer.concat(parts), secrets.get(customerId) ?? []);
-if (event.type !== 'request.completed') return;
-const { sealed } = await signing.files(event.data.requestId, { id: customerId });
-await keepSigned(event.data.metadata.record, event.data.requestId, sealed); // your own work
+const event = readWebhook(req.headers, await readBody(req), secrets.get(customerId) ?? []);
+if (event.type === 'request.completed') await saveEvent(event, customerId); // in your database, by event.id
 ```
 <!-- examples/connect/server.php: webhook -->
 ```php
-http_response_code(500); // First of all: PHP can answer 200 after an error, and then the service thinks that you have the document.
-$event = Signing::readWebhook(getallheaders(), file_get_contents('php://input'), stored("secrets of $customerId") ?? []);
+http_response_code(500); // First of all: PHP can answer 200 after an error, and then the service thinks that you have the event.
+$body = file_get_contents('php://input', length: 1_000_001);
+if (strlen($body) > 1_000_000) { // strangers can call this address too
+    http_response_code(413);
+    return;
+}
+$event = Signing::readWebhook(getallheaders(), $body, stored("secrets of $customerId") ?? []);
 if ($event['type'] === 'request.completed') {
-    $sealed = $signing->files($event['data']['requestId'], ['id' => $customerId])['sealed'];
-    keep_signed($event['data']['metadata']['record'] ?? '', $event['data']['requestId'], $sealed); // your own work
+    save_event($event, $customerId, $signedFolder); // in your database, by $event['id']
 }
 http_response_code(204); // Only now.
 ```
 <!-- examples/connect/server.py: webhook -->
 ```python
 event = read_webhook(headers, raw_body, saved.get(customer_id, []))
-if event["type"] != "request.completed":
-    return
-sealed = signing.files(event["data"]["requestId"], {"id": customer_id})["sealed"]
-keep_signed(event["data"]["metadata"].get("record"), event["data"]["requestId"], sealed)  # your own work
+if event["type"] == "request.completed":
+    save_event(event, customer_id)  # in your database, by event["id"]
+```
+
+Then a job of your own fetches the signed PDF for every event that you saved, and marks it as done. In PHP, let cron start a small script for it every minute:
+
+<!-- examples/connect/server.mjs: fetch -->
+```js
+const { sealed } = await signing.files(requestId, { id: customerId });
+```
+<!-- examples/connect/server.php: fetch -->
+```php
+$sealed = $signing->files($requestId, ['id' => $customerId])['sealed'];
+```
+<!-- examples/connect/server.py: fetch -->
+```python
+sealed = signing.files(request_id, {"id": customer_id})["sealed"]
 ```
 
 - `readWebhook` needs the body **exactly as it arrived**, before your framework reads it as JSON. It throws when the signature is wrong or the webhook
   is older than five minutes. Answer 400 then.
-- Answer with 200 or 204 within a few seconds, and **only when your own work is done**. When it failed, answer 500: the service then sends the event again. PHP answers 200 by itself after some errors, so set 500 first, as above.
-- So an event can come twice and in another order. Remember its `id`, or do work that does no harm the second time.
+- Strangers can call this address too. Read at most 1 MB and answer 413 to more, and answer 400 to a `Content-Length` that is no number. Most web servers and frameworks
+  have a setting for this. Without one, do it like `readBody` in the Node program and `do_POST` in the Python program.
+- Answer with 204 **only when the event is saved**. When that failed, answer 500, and never show the error itself: the service then sends the event again.
+- An event can come twice and in another order. Save it under its `id`, and it is handled once.
 - `metadata` is what you gave with the link or the document. Use it to find your own record, for this customer only.
 - To ask instead of waiting, call `request(id, customer)`.
 
@@ -215,10 +256,12 @@ const request = await signing.createAndSend(
   customer, 'order-17');
 ```
 
-- The last value is the idempotency key. Use the id of your record: then a second attempt never sends a second document.
+- The last value is the idempotency key. Use the id of your record: trying again then makes no second document, for 30 days. Use a new key to send again on purpose, also
+  after you cancelled the first one.
 - `senderConfirmation` says that a person on your side has read a statement about this document and agreed. Show them its text, which is in `/openapi.json`.
 - With `template: { reference: 'lease' }` instead of `documentId`, the people are `{ role, name, email }`, and `values` fills in the blanks.
 - `void(id, reason, customer)` cancels a request.
+- `remindEveryDays: 3` beside the `title` reminds people who have not signed, as [in the screens](#a-button-on-your-own-record).
 
 Python writes the same names as `create_and_send`. `call` reaches everything else in the [HTTP API](../README.md#http-api).
 

@@ -37,11 +37,11 @@ function answer(#[SensitiveParameter] array $wanted): mixed
         'save' => function (string $customer, string $secret) use (&$saved): void { $saved[$customer][] = $secret; },
     ] : null;
     // One object for the same settings, as within one page of a program.
-    $signing = $kept[0] === $settings ? $kept[1] : new Signing($settings['url'], $settings['key'], $webhook, $settings['timeout'] ?? 10);
+    $signing = $kept[0] === $settings ? $kept[1] : new Signing($settings['url'], $settings['key'], $webhook, $settings['timeout'] ?? null);
     $kept = [$settings, $signing];
     $give = array_map($fromJson, $wanted['give']);
     if ($call === 'call' && count($give) > 2) {
-        $give = [...$give, ...array_pop($give)]; // named arguments
+        $give = [...$give, ...array_map($fromJson, array_pop($give))]; // named arguments
         unset($give[2]);
     }
     return $signing->$call(...$give);
@@ -57,7 +57,10 @@ while (($line = fgets(STDIN)) !== false) {
         $result = ['result' => $result];
     } catch (Throwable $error) {
         // What a careless program would print or log. None of it may show the key.
-        fwrite(STDERR, $error . print_r($error, true) . var_export($error->getTraceAsString(), true) . print_r($signing, true));
+        fwrite(STDERR, $error . print_r($error, true) . var_export($error->getTraceAsString(), true) . print_r($signing, true) . print_r((array) $signing, true));
+        foreach (['serialize', fn ($object) => var_export($object, true)] as $show) {
+            try { fwrite(STDERR, $show($signing)); } catch (Throwable) { /* PHP refuses, which is right too */ }
+        }
         $result = ['error' => ['own' => $error instanceof SigningError, 'message' => $error->getMessage(), 'code' => $error->errorCode ?? null, 'status' => $error->status ?? null,
             'issues' => $error->issues ?? null, 'requestId' => $error->requestId ?? null, 'retryAfter' => $error->retryAfter ?? null]];
     }

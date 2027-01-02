@@ -17,7 +17,7 @@ $signingUrl = getenv('SIGNING_URL') ?: 'http://localhost:3000';
 $publicUrl = getenv('PUBLIC_URL');
 
 /** Stands for your own database: one small file for each name. While $change works on a value, everybody else waits. */
-function stored(string $name, ?callable $change = null): mixed
+function stored(string $name, #[SensitiveParameter] ?callable $change = null): mixed
 {
     umask(0077);
     $file = fopen(sys_get_temp_dir() . '/osedocsign-example-' . hash('sha256', $name), 'c+') ?: throw new RuntimeException('Cannot open a file for ' . $name);

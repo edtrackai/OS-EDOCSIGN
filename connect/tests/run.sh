@@ -13,7 +13,7 @@ bash scripts/compose-demo.sh
 sudo sysctl -q net.ipv4.ip_unprivileged_port_start=443
 
 product=$(docker compose exec -T app node dist/index.js create-account "Example product")
-key=$(docker compose exec -T app node dist/index.js create-key "$product" "Server" accounts:manage,sessions:create,documents:write,requests:write,requests:read,templates:write,webhooks:manage)
+key=$(docker compose exec -T app node dist/index.js create-key "$product" "Server" accounts:manage,sessions:create,documents:write,requests:write,requests:read,templates:write,webhooks:manage,look:manage)
 SIGNING_KEY=$(jq -er .plaintext <<< "$key")
 key=$(docker compose exec -T app node dist/index.js create-key "$product" "Only the screens" accounts:manage,sessions:create)
 SCREENS_KEY=$(jq -er .plaintext <<< "$key")

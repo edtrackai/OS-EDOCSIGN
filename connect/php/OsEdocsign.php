@@ -38,8 +38,8 @@ class Signing
     private const LONGEST_WAIT = 10;
 
     private string $url;
-    /** PHP never shows what is in it, in no list of calls and no print. */
-    private \SensitiveParameterValue $key;
+    /** A \SensitiveParameterValue: PHP shows what is in it in no print and no log. */
+    private object $key;
 
     /**
      * $webhook is optional. Every customer then gets a webhook at the address $webhook['url'], in which {customer} stands for
@@ -90,8 +90,8 @@ class Signing
     /**
      * Sends a document without the screens. $document has 'documentId' or 'template', 'title', 'senderName' and 'senderConfirmation',
      * and $signers are the people: ['key', 'name', 'email', 'order'], or ['role', 'name', 'email'] for a template.
-     * With the same $idempotencyKey, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
-     * cancelled it, give a new key.
+     * With the same $idempotencyKey, for example the id of your record, a request is made once, also when you try again.
+     * This works for 30 days. To send again on purpose, also after you cancelled it, give a new key.
      */
     public function createAndSend(array $document, array $signers, ?array $customer, string $idempotencyKey): array
     {
@@ -105,7 +105,7 @@ class Signing
     /** Where a request stands: 'status', 'signers', your 'metadata' and more. */
     public function request(string $id, ?array $customer = null): array
     {
-        return $this->call('GET', self::requestPath($id), $customer);
+        return $this->call('GET', self::requestPath($id), $customer) ?? throw self::unexpected();
     }
 
     /** The finished files as strings: ['sealed', 'certificate', 'proof']. 'sealed' is the signed PDF. Error `not_ready` before everybody signed.
@@ -128,7 +128,7 @@ class Signing
     /** Cancels a request that is not finished. The people who were invited get the reason by email. */
     public function void(string $id, string $reason, ?array $customer = null): array
     {
-        return $this->call('POST', self::requestPath($id) . '/void', $customer, ['reason' => $reason]);
+        return $this->call('POST', self::requestPath($id) . '/void', $customer, ['reason' => $reason]) ?? throw self::unexpected();
     }
 
     /**
@@ -193,14 +193,14 @@ class Signing
             }
         }
         try {
-            return $ask();
+            return $ask() ?? throw self::unexpected();
         } catch (SigningError $error) {
             if ($customer === null || $error->errorCode !== 'account_unknown') {
                 throw $error;
             }
         }
         $this->addCustomer($customer);
-        return $ask();
+        return $ask() ?? throw self::unexpected();
     }
 
     private function send(string $method, string $path, ?array $customer = null, array|string|null $body = null, ?string $idempotencyKey = null): string

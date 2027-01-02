@@ -11,7 +11,9 @@
 //   call, give     the call and what it is given. { "pdf": "text", "bytes": 18000000 } is a new PDF, a large one with bytes
 //   expect, error  what has to come back. Only what is named is compared. { "~": "..." } is a pattern, { "length": 1 } a length
 //   asks           the calls that the service was asked for, in this order
-//   trouble        what happens to the first, second ... of them: null for nothing
+//   trouble        what happens to the first, second ... of them: null for nothing, { "wait": 1 } for a second more
+//   twice          the same call at the same moment, two times
+//   slowName       seconds until the name of the service is found (only python). later: seconds until asks is looked at
 //   took           seconds, at least and at most
 //   saved          how many webhook secrets the software has for customer a
 //   for            only these languages
@@ -48,6 +50,7 @@ const proxy = createServer(async (req, res) => {
   const now = trouble.shift();
   if (now === 'silent' || now === 'drop by drop') { left++; res.on('close', () => left--); }
   if (now === 'silent') return;
+  if (now?.wait) await pause(now.wait * 1000);
   if (now === 'letter by letter') { req.socket.write('HTTP/1.1 200 OK\r\nX-Slow: '); const timer = setInterval(() => req.socket.write('a'), 200); req.socket.on('close', () => clearInterval(timer)); return; }
   if (now === 'drop by drop') { res.writeHead(200, { 'content-length': 1000 }); const timer = setInterval(() => res.write(' '), 200); res.on('close', () => clearInterval(timer)); return; }
   if (now?.cut === 'before') return void req.socket.destroy();
@@ -74,7 +77,8 @@ await until('the proxy', () => proxy.address() && stranger.address());
 
 // --- the program in the other language ----------------------------------------------------------
 function start(tested = file) {
-  const child = startProgram(image, run, { CONNECT_FILE: tested });
+  // A proxy in the settings of the computer must not get a call that stays on this computer.
+  const child = startProgram(image, run, { CONNECT_FILE: tested, http_proxy: `http://localhost:${stranger.address().port}` });
   let said = '', waiting = [];
   child.stderr.on('data', part => { said += part; });
   createInterface({ input: child.stdout }).on('line', line => { said += line; waiting.shift()?.(line); });
@@ -115,7 +119,7 @@ let number = 0;
 const started = Date.now().toString(36);
 async function check(wanted, program) {
   const secrets = Object.fromEntries(['one', 'two', 'three', 'other'].map(name => [name, 'whsec_' + randomBytes(32).toString('base64')]));
-  Object.assign(secrets, { empty: 'whsec_', nothing: '', short: 'whsec_' + randomBytes(16).toString('base64') });
+  Object.assign(secrets, { bare: secrets.one.slice(6), line: secrets.one + '\n', dirty: secrets.one.replace('_', '_!'), empty: 'whsec_', nothing: '', short: 'whsec_' + randomBytes(16).toString('base64') });
   const known = { case: `${started}-${++number}`, key, screensKey, singleKey, wrongKey: 'esk_' + randomBytes(32).toString('base64url'), service, hooks: 'hooks.example.com',
     elsewhere: `http://localhost:${stranger.address().port}/v1/caught` };
   const put = value => {
@@ -141,7 +145,7 @@ async function check(wanted, program) {
     if (step.call) {
       const give = [];
       for (const each of step.give) give.push(each?.pdf ? await makePdf(each) : put(each));
-      command = { call: step.call, give, settings };
+      command = { call: step.call, give, settings, twice: step.twice, slowName: step.slowName };
     } else {
       const { headers, body } = step.webhook ? madeWebhook(step.webhook, secrets) : await until('the webhook', () => deliveries.filter(each => each.path === put(step.delivered))[(step.number ?? 1) - 1]);
       command = { call: 'readWebhook', headers, body: { $bytes: body.toString('base64') }, parsed: step.webhook?.parsed ?? false,
@@ -155,6 +159,7 @@ async function check(wanted, program) {
       seconds = (performance.now() - from) / 1000;
       return !step.until || !differs(came.result, step.until);
     });
+    if (step.later) await pause(step.later * 1000);
     const said = program.said() + JSON.stringify(came);
     for (const secret of [settings.key, key, screensKey, singleKey]) if (secret?.trim() && said.includes(secret.trim().slice(0, 12))) wrong('the key is printed');
     if (step.webhook) for (const name of ['one', 'two', 'other']) if (said.includes(secrets[name].slice(6, 18))) wrong('a secret of a webhook is printed');
