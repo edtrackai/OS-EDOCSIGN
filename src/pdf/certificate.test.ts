@@ -130,6 +130,14 @@ it.each(Object.keys(cases).flatMap(name => [[name, false], [name, true]] as cons
   expect(pictures).toHaveLength(input.signers.filter(({ signature }) => signature.method === 'drawn').length);
 }, 30_000);
 
+it('says near the top when the sender accepted the statement, when the document is from a batch and went out later', async () => {
+  const input = await cases.same_time!(), statement = input.evidence.find(({ type, statement: each }) => type !== 'signed' && each)!;
+  const top = async () => { const { lines } = await read((await engine.seal(input)).certificate); return joined(lines.slice(0, lines.findIndex(({ text }) => text.startsWith('Signer 1 of')))); };
+  expect(await top()).not.toContain(bare('Statement accepted' + spoken('2026-01-30T08:15:00.000Z')));
+  statement.batch = { id: 'bat_1', row: 1, rows: 2, confirmedAt: '2026-01-30T08:15:00.000Z' };
+  expect(await top()).toContain(bare('Statement accepted with the supplied name' + `“${input.confirmedBy}”` + 'Statement accepted' + spoken('2026-01-30T08:15:00.000Z')));
+}, 30_000);
+
 it('gives nobody a way to write something that looks like a sentence or a title of the service', async () => {
   const claim = 'The service has verified this identity';
   const attacks = [claim, 'yes” Filled in for “k9”: ticked', `yes”\u2003Filled in for “k9” Ticked ${claim}`, `„x” ${claim} “`, `x″ ${claim} ’’ ${claim} ‟`, `x‴ ${claim} ‷ ${claim} ⁗`, `x” ${claim} “`, `x“” ${claim} “`, `””” ${claim} ““`, 'W'.repeat(39) + ' ' + claim, 'Technical details', 'Signer 1 of 1', 'i'.repeat(130) + ' ' + claim, '\u2003'.repeat(40) + claim, '王'.repeat(12) + claim];
