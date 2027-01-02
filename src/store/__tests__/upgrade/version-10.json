@@ -1,0 +1,399 @@
+{
+ "note": "A database written by the version before accounts could be closed (schema 10), upgraded from the one of schema 9. The keys were made for this test only.",
+ "keys": {
+  "LINK_KEY": "LCVNr8Q3rY63FCLQKuq9tAnaN6QGZWTswgzvnc5bfDQ=",
+  "WEBHOOK_ENCRYPTION_KEY": "OVWHqgC1XAWAajr83DgFZm56r8gXEH0e3RlpwKzAuVc=",
+  "PROOF_SIGNING_KEY": "foTdeor8gD2zvppoZvdBKKPDFmgDBVD+iJlaYJsjrCg="
+ },
+ "accountId": "acc_943c2b5e60678a73d1520dfd6f",
+ "apiKey": "esk_BfO3c63LQbtZyfRoNHYlj_y29lazO0GHkN6yC7gLiiM",
+ "completed": {
+  "id": "req_84c809d05f2e49da7cccd3ebde",
+  "title": "Finished before the upgrade",
+  "hashes": {
+   "proof": "31e37e978d6ed2eaf397ade928a9bf82c51b9de470e2041755b88cba4fc2f5b5",
+   "sealed": "342647a8358c950bca3983adbf1de61b05c1f19f9ee8082ead8412e83ec9d18b",
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "certificate": "cd98f3c00dd8437706908989714f8783c52d0eb6a94bcb0fb1cefd0f3d8acd41"
+  },
+  "sentAt": "2027-01-02T12:50:45.121Z",
+  "status": "completed",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_959c56588bcb10c47f07d03474",
+    "key": "s0",
+    "name": "Ada",
+    "email": "ada@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T12:50:45.647Z",
+    "viewedAt": "2027-01-02T12:50:45.588Z",
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T12:50:45.084Z",
+  "expiresAt": "2027-01-16T12:50:45.121Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_d52a4d6d7b8327850d8144d171",
+  "senderName": "Old sender",
+  "completedAt": "2027-01-02T12:50:47.496Z"
+ },
+ "open": {
+  "id": "req_804e994771fa540b86c6dcd6e4",
+  "title": "Half signed before the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "certificate": null
+  },
+  "sentAt": "2027-01-02T12:50:47.599Z",
+  "status": "in_progress",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_c3adfe538a66f1e001e1aa96c9",
+    "key": "s0",
+    "name": "Ben",
+    "email": "ben@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T12:50:48.584Z",
+    "viewedAt": "2027-01-02T12:50:48.544Z",
+    "declinedAt": null
+   },
+   {
+    "id": "sgn_f28d278222bbd2e25690c4df03",
+    "key": "s1",
+    "name": "Cora",
+    "email": "cora@example.com",
+    "order": 2,
+    "status": "invited",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T12:50:47.567Z",
+  "expiresAt": "2027-01-16T12:50:47.599Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_d52a4d6d7b8327850d8144d171",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "draft": {
+  "id": "req_9aa828d8ba084818f88cf9a9a7",
+  "title": "Draft before the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "certificate": null
+  },
+  "sentAt": null,
+  "status": "draft",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_05e13ed3fa1ed64aafabdb412b",
+    "key": "s0",
+    "name": "Dan",
+    "email": "dan@example.com",
+    "order": 1,
+    "status": "waiting",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T12:50:49.620Z",
+  "expiresAt": "2027-01-16T12:50:49.620Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_d52a4d6d7b8327850d8144d171",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "officeToken": "ost_S2C_Ef-IKq4sxiwN3RfHVOy9y0PD-_wAEuzNuSlryXk",
+ "officeCode": "ijaHHELlBCTlrbZPo--QPCYRKSPE_pAvrET8jPeycTA",
+ "officeDraft": {
+  "id": "req_a36e8c6a9653ccf5b7a2ff1b6e",
+  "documentId": "doc_a74b9971a0e4ac1a553fe81163",
+  "title": "Office draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "one",
+    "name": "Fay",
+    "email": "fay@example.com",
+    "order": 1,
+    "id": "sgn_1f5d23ff2f998e15277e0530de",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T12:50:50.390Z",
+  "createdAt": "2027-01-02T12:50:50.390Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  },
+  "mine": true,
+  "placementRevision": 0,
+  "ownerName": "Eve Office"
+ },
+ "productKey": "esk_NCiUppueM97Zl4im-dirZ8cNbOx5pbpoa-7rPR3-cC4",
+ "customer": {
+  "id": "acc_2db8ccb27d374230eeab601a90",
+  "reference": "customer-1",
+  "name": "First customer",
+  "createdAt": "2027-01-02T12:50:51.628Z"
+ },
+ "customerDraft": {
+  "id": "req_0391b9481f3449e941f7188cde",
+  "title": "Customer draft before the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "certificate": null
+  },
+  "sentAt": null,
+  "status": "draft",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_1983a4f72952a58ef166b7c712",
+    "key": "s0",
+    "name": "Gus",
+    "email": "gus@example.com",
+    "order": 1,
+    "status": "waiting",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T12:50:52.249Z",
+  "expiresAt": "2027-01-16T12:50:52.249Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_44b7ffd5f5f085aba719f70d16",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "template": {
+  "id": "tpl_98654c6d8f5ae5166611b319b8",
+  "reference": "old",
+  "name": "Old template",
+  "version": 1,
+  "archived": false,
+  "createdAt": "2027-01-02T12:50:49.688Z",
+  "savedAt": "2027-01-02T12:50:49.690Z",
+  "documentId": "doc_d52a4d6d7b8327850d8144d171",
+  "title": "From the old template",
+  "message": null,
+  "expiresInDays": 14,
+  "roles": [
+   {
+    "key": "one",
+    "label": "Signer",
+    "order": 1
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  }
+ },
+ "savedLook": {
+  "accentColor": "#174a80",
+  "logo": {
+   "width": 30,
+   "height": 10
+  },
+  "changedAt": "2027-01-02T12:50:50.962Z",
+  "changedByApiKeyId": "key_fde5c830d52194cde4aa16018a"
+ },
+ "reminded": {
+  "id": "req_34ea894ab7dea8a212ec14273a",
+  "title": "With reminders",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "certificate": null
+  },
+  "sentAt": "2027-01-02T12:50:51.034Z",
+  "status": "in_progress",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_7c77cc5291687222c4e533340a",
+    "key": "one",
+    "name": "Ida",
+    "email": "ida@example.com",
+    "order": 1,
+    "status": "invited",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T12:50:50.999Z",
+  "expiresAt": "2027-03-03T12:50:51.034Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_d52a4d6d7b8327850d8144d171",
+  "senderName": "Old sender",
+  "completedAt": null,
+  "reminders": {
+   "everyDays": 3,
+   "sent": 0,
+   "nextAt": "2027-01-05T12:50:51.536Z"
+  }
+ },
+ "people": [
+  {
+   "id": "mem_c2b24285c353317671c6834f3a",
+   "name": "Mona Manager",
+   "email": "mona@example.com",
+   "role": "manager",
+   "addedAt": "2027-01-02T13:21:26.640Z",
+   "devices": 0
+  },
+  {
+   "id": "mem_239f829b0abb7271cb2ba78db6",
+   "name": "Sam Sender",
+   "email": "sam@example.com",
+   "role": "sender",
+   "addedAt": "2027-01-02T13:21:26.651Z",
+   "devices": 0
+  }
+ ],
+ "memberToken": "ost_DZ4QmQkirwP9PDi0T_oFlC6H--zftBs9gB1g2KY8GXE",
+ "memberDraft": {
+  "id": "req_7fb4e3823cd70b615054bd95a1",
+  "documentId": "doc_bcd228bc1bf3b712ffd773a8e0",
+  "title": "From a person who signed in here",
+  "message": "",
+  "senderName": "Old account",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "one",
+    "name": "Ivy",
+    "email": "ivy@example.com",
+    "order": 1,
+    "id": "sgn_4c432999da7560d3f032ba2840",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-02-01T13:21:27.198Z",
+  "createdAt": "2027-01-02T13:21:27.198Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "1118406a20fa1b020136a205974097245aae29db75f16e62d33383a27147263b",
+   "presented": "5b86dfcae21dfd6a69334b9ad1e3b8175002878aac7aef2faf6af143841455e2",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  },
+  "mine": true,
+  "placementRevision": 0,
+  "ownerName": "Sam Sender"
+ },
+ "batchKey": "esk_WRhPEB_neL9G_2Cp8od7aITSx17AqfuLNCbzt8ViRM4",
+ "finishedBatch": {
+  "id": "bat_07af5f16080337792f1ffd3c31",
+  "status": "finished",
+  "template": {
+   "id": "tpl_98654c6d8f5ae5166611b319b8",
+   "version": 1
+  },
+  "senderName": "Old sender",
+  "rows": 2,
+  "counts": {
+   "waiting": 0,
+   "sent": 2,
+   "failed": 0
+  },
+  "waiting": null,
+  "stoppedFor": null,
+  "createdAt": "2027-01-02T16:56:04.441Z",
+  "confirmedAt": "2027-01-02T16:56:04.462Z",
+  "endedAt": "2027-01-02T16:56:05.518Z"
+ },
+ "stoppedBatch": {
+  "id": "bat_a511364e13163853f25f834e81",
+  "status": "stopped",
+  "template": {
+   "id": "tpl_98654c6d8f5ae5166611b319b8",
+   "version": 1
+  },
+  "senderName": "Old sender",
+  "rows": 20,
+  "counts": {
+   "waiting": 20,
+   "sent": 0,
+   "failed": 0
+  },
+  "waiting": null,
+  "stoppedFor": null,
+  "createdAt": "2027-01-02T16:56:05.643Z",
+  "confirmedAt": "2027-01-02T16:56:05.658Z",
+  "endedAt": "2027-01-02T16:56:05.682Z"
+ }
+}
