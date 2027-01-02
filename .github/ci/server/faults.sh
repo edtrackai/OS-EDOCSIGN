@@ -8,7 +8,7 @@ start_mail
 folder=$space/disk/server
 mkdir "$space/disk"
 sudo mount -t tmpfs -o "size=3300m,uid=$(id -u),gid=$(id -g)" tmpfs "$space/disk"
-override "$folder"
+override "$folder" usual-ports
 nothing_started() { [ -z "$(docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign)" ] || wrong 'a database was made'; }
 
 step 'Wrong answers'
@@ -27,9 +27,15 @@ docker run -d --name test-web -p 127.0.0.1:443:443 caddy:2 >/dev/null
 refuses 'Another program uses port 443' first install --answers "$space/answers" --local
 docker rm --force test-web >/dev/null
 nothing_started
+# On another address of this computer, where a look at 127.0.0.1 would not find it.
+docker run -d --name test-web -p 127.0.0.3:80:80 caddy:2 >/dev/null
+refuses 'Another program uses port 80' first install --answers "$space/answers" --local
+docker rm --force test-web >/dev/null
+nothing_started
 echo precious >"$space/disk/file"
 refuses 'has other files in it' bash "$repository/server/osedocsign.sh" install --folder "$space/disk" --answers "$space/answers"
 
+override "$folder"
 first install --answers "$space/answers" --local
 product_key
 client sign first

@@ -151,7 +151,8 @@ They are explained below. The script stops and starts the service for the ones t
 Give each one a name and a folder: `install --name second --folder /opt/second --way behind --port 3001`. Only one can use the ports 80 and 443.
 
 A file `compose.override.yaml` in the folder is added to the [Compose](https://docs.docker.com/compose/) files of the script, for example for a mail server with a certificate of your
-own authority. Put such settings on the services `app` and `tools`. The script does not check this file.
+own authority. Put such settings on the services `app` and `tools`. To use the ports
+of one address only, give the service `caddy` other `ports` there, for example `ports: !override ["192.0.2.10:80:80", "192.0.2.10:443:443"]`. The script does not check this file.
 
 ### When something does not work
 

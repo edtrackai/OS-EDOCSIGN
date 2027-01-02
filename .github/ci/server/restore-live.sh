@@ -48,7 +48,7 @@ client sign last
 
 step 'A backup of another address is refused here'
 folder=$space/other
-override "$folder"
+override "$folder" usual-ports
 sed "s#^ADDRESS=.*#ADDRESS=https://other.example.com#" "$space/answers" >"$space/other-answers"
 first install --answers "$space/other-answers" --way behind --port 3009 --name other
 server export --plain "$space/other.backup"

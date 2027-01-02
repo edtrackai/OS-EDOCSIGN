@@ -7,7 +7,7 @@ mkdir -m 755 "$space/nginx"
 (umask 022 && openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=signing.example.com' -addext 'subjectAltName=DNS:signing.example.com' \
   -keyout "$space/nginx/key.pem" -out "$space/nginx/cert.pem" 2>/dev/null && chmod 644 "$space/nginx"/*)
 start_nginx() {
-  (umask 022 && printf 'server {\nlisten 443 ssl;\nserver_name signing.example.com;\nssl_certificate /nginx/cert.pem;\nssl_certificate_key /nginx/key.pem;\n%s\n}\n' "$1" >"$space/nginx/site.conf")
+  (umask 022 && printf 'server {\nlisten 127.0.0.1:443 ssl;\nserver_name signing.example.com;\nssl_certificate /nginx/cert.pem;\nssl_certificate_key /nginx/key.pem;\n%s\n}\n' "$1" >"$space/nginx/site.conf")
   docker rm --force test-nginx >/dev/null 2>&1 || true
   docker run -d --name test-nginx --network host -v "$space/nginx:/nginx:ro" -v "$space/nginx/site.conf:/etc/nginx/conf.d/default.conf:ro" nginx:stable >/dev/null
   timeout 20 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null; do sleep 0.2; done'
@@ -15,7 +15,7 @@ start_nginx() {
 start_nginx ''
 start_mail
 folder=$space/server
-override "$folder"
+override "$folder" usual-ports
 answers_for "$space/answers" 'PRODUCT=My product'
 refuses 'install with --way behind' first install --answers "$space/answers"
 [ -z "$(docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign)" ]

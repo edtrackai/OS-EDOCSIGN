@@ -5,8 +5,8 @@
 . "$(dirname "$0")/lib.sh"
 echo "127.0.0.1 signing.example.com" | sudo tee -a /etc/hosts >/dev/null
 start_mail
-override "$space/old"
-override "$space/new"
+override "$space/old" usual-ports
+override "$space/new" usual-ports
 folder=$space/old
 answers_for "$space/answers" 'PRODUCT=My product'
 first install --answers "$space/answers" --way behind --port 3001 --name old

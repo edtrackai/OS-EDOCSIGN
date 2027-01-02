@@ -233,22 +233,17 @@ wait_app() {
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
-  local services=(db app backup) front=app port=3000 attempt
+  local services=(db app backup) front=app port=3000
   if [ "$OSEDOCSIGN_WAY" = https ]; then
     services+=(caddy)
     front=caddy port=443
   fi
-  # Docker sometimes finds a free port taken for a moment. The container that it could not connect may then run without
-  # its port, so it is made again and its port is looked at.
-  for attempt in 1 2 3; do
-    if compose up -d "${services[@]}" && [[ $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
-      wait_app
-      return
-    fi
+  if ! compose up -d "${services[@]}" || [[ ! $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
+    # When the port was taken, Docker keeps a container that the next start would run without any port.
     compose rm --force --stop "$front" >/dev/null 2>&1 || true
-    if ((attempt < 3)); then warn 'Docker could not start everything. Trying again.'; sleep 3; fi
-  done
-  return 1
+    return 1
+  fi
+  wait_app
 }
 
 # --- reaching it from outside -----------------------------------------------------------------------------------------
@@ -368,15 +363,20 @@ answers() { # One KEY=value on each line, for the service's own check. They go t
 }
 extra_answer() { if [ -n "$answers_file" ]; then sed -n "s/^$1=//p" -- "$answers_file"; else printf '%s' "${answer[$1]:-}"; fi; }
 
-port_taken() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+# Lets Docker open the ports for a moment, exactly as it will do later. Another program can have them on any address.
 check_ports() {
-  local taken ports=(80 443)
-  if [ "$OSEDOCSIGN_WAY" = behind ]; then ports=("$OSEDOCSIGN_PORT"); fi
+  local taken problem ports=(80 443)
+  if [ "$OSEDOCSIGN_WAY" = behind ]; then ports=("$OSEDOCSIGN_PORT")
+  # Whoever changes the ports knows better which ones are free.
+  elif grep -q -E '^[^#]*ports:' "$folder/compose.override.yaml" 2>/dev/null; then return; fi
   for taken in "${ports[@]}"; do
-    if port_taken "$taken"; then
-      if [ "$OSEDOCSIGN_WAY" = https ]; then die "Another program uses port $taken. If that is a web server that should stay, install with --way behind."; fi
-      die "Another program uses port $taken. Choose a free one with --port."
-    fi
+    local name=osedocsign-port-$$-$taken address=
+    if [ "$OSEDOCSIGN_WAY" = behind ]; then address=127.0.0.1:; fi
+    containers+=("$name")
+    if problem=$(docker run --rm --name "$name" --log-driver none --entrypoint true --publish "$address$taken:$taken" "$image" 2>&1 </dev/null); then continue; fi
+    grep -q -E 'already (in use|allocated)|ports are not available' <<<"$problem" || die "Docker cannot use port $taken: $problem"
+    if [ "$OSEDOCSIGN_WAY" = https ]; then die "Another program uses port $taken. If that is a web server that should stay, install with --way behind."; fi
+    die "Another program uses port $taken. Choose a free one with --port."
   done
 }
 

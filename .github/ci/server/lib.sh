@@ -39,7 +39,7 @@ start_mail() {
 mails() { curl --fail --silent http://127.0.0.1:8025/api/v1/messages?limit=500 | jq --arg to "${1:-}" '[.messages[].To[].Address|select($to=="" or .==$to)]|length'; }
 
 # What a host with a mail server of its own authority would add, and the way to the test server.
-override() {
+override() { # FOLDER [usual-ports]
   mkdir -p "$1"
   cat >"$1/compose.override.yaml" <<YAML
 x-mail: &mail
@@ -50,6 +50,13 @@ services:
   app: *mail
   tools: *mail
 YAML
+  # Some of these machines have a program of GitHub on 127.0.0.2:443. Docker cannot open the port for all addresses then.
+  if [ "${2:-}" != usual-ports ] && grep -q '127\.0\.0\.2:443' <<<"$(ss -Hltn 'sport = :443')"; then
+    cat >>"$1/compose.override.yaml" <<'YAML'
+  caddy:
+    ports: !override ["127.0.0.1:80:80", "127.0.0.1:443:443"]
+YAML
+  fi
 }
 answers_for() { # FILE [more lines]
   printf '%s\n' "ADDRESS=$address" SMTP_HOST=mail.example.com SMTP_PORT=2525 SMTP_USER=signing@example.com "SMTP_PASSWORD=$mail_password" \
