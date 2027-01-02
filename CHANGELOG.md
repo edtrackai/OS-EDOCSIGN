@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0
+
+- The certificate is easier to read. The first page says what it is, who sent it, that everybody has signed and when the last signature was recorded. Then there is one block for each signer, with the signature as it was typed or drawn and what this person filled in, and then what the service recorded, step by step. Hashes, IDs, exact times, statements and everything else for checking come last.
+- Every page has its number and the ID of the request.
+- Names, email addresses and all other texts from people stand in quotation marks. Quotation marks inside them are printed as plain ones, and their further lines are moved in, so that no text can pass for a sentence of the service.
+- Nothing that the certificate stated before is missing, and the finished PDF is the same as before.
+
 ## 0.8.0
 
 - **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 6 to 7. Everything that exists is kept. Earlier versions do not start with it any more, because they would let somebody sign without what they were asked for.
