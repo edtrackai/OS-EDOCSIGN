@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { PDFDocument } from 'pdf-lib';
 import { request as httpRequest, type ClientRequest } from 'node:http';
 import type { Frame } from 'playwright-core';
@@ -191,8 +192,11 @@ check('an upload waits for its place while colleagues are uploading', async () =
       upload.on('error', () => {}); upload.write('%PDF'); held.push(upload);
     }
     await page.waitForTimeout(300);
+    // A real document does not fit in the buffers on the way, so the answer comes while it is still being sent.
+    const big = await PDFDocument.create(); big.addPage();
+    await big.attach(randomBytes(12 * 1024 * 1024), 'noise.bin');
     await office.getByRole('button', { name: 'New document' }).click();
-    await office.getByLabel('PDF file, up to 20 MB').setInputFiles(b.pdf);
+    await office.getByLabel('PDF file, up to 20 MB').setInputFiles({ name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.from(await big.save()) });
     await b.fill(office, ['Ada Signer', 'waiting@example.com']);
     await next(office);
     await office.getByText('Other documents are being uploaded. Yours is next').waitFor();

@@ -74,9 +74,12 @@ async function withUploadSlot(req: Request, res: Response, caller: c.Caller, off
   const count = accountUploads.get(accountId) ?? 0;
   if (activeUploads >= 8 || count >= 3 ||
       (person !== undefined && (activeUploads >= office.total || count >= office.perAccount || personUploads.has(person)))) {
-    res.set('Connection','close');
-    // Reading it holds the connection. A person in a browser could make any number of those.
-    if (person === undefined) await discardRefusedUpload(req);
+    // A browser only sees the answer when the connection stays open while it finishes sending. The server
+    // allows that as long as the data keeps coming, so nobody can hold many connections this way.
+    if (person === undefined) {
+      res.set('Connection','close');
+      await discardRefusedUpload(req);
+    }
     throw new c.EsignError('unavailable');
   }
   activeUploads++;

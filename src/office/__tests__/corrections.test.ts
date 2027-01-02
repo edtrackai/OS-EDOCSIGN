@@ -29,9 +29,14 @@ test.skipIf(!databaseUrl)('a correction keeps the reference of the other softwar
     const more = await correct(fewer, [signer('b'), signer('c')]);
     expect(places(more)).toBe('signature_page');
     await later.ok('saveOfficePlacement', { requestId: more.id }, { revision: 0, placement: { mode: 'fields', fields: [box('b', 200), box('c', 20)] } });
+    // A corrected name that no longer fits its box does not stop the correction.
+    const named = await correct(more, [signer('b')]);
+    await later.ok('saveOfficePlacement', { requestId: named.id }, { revision: named.placementRevision, placement: { mode: 'fields', fields: [box('b', 200), { ...box('b', 20), type: 'name', width: 60, height: 12 }] } });
+    const longer = await correct(named, [{ ...signer('b'), name: 'Maximiliana Alexandrina von Hohenstein-Langenburg zu Waldeck' }]);
+    expect(places(longer)).toBe('signature_page');
     // Boxes never move to another PDF.
     const upload = await later.ok('uploadOfficeDocument', {}, t.f.bytes);
-    const other = await correct(more, [signer('b'), signer('c')], { documentId: upload.id });
+    const other = await correct(longer, [signer('b'), signer('c')], { documentId: upload.id });
     expect([places(other), other.metadata]).toEqual(['signature_page', { project: '17' }]);
   } finally { await t.close(); }
 }, 45_000);

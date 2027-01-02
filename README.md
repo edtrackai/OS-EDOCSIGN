@@ -44,7 +44,7 @@ conversation using nothing but HTTP. The exact formats are in [`src/contract`](s
 
 ## Running it
 
-Use Git, Node 22, pnpm 10.14.0, Docker, Docker Compose and curl. Start with 2 GiB of memory for the service, plus memory for PostgreSQL, and measure your workload. Two PDF workers may each use up to 384 MiB of heap; simultaneous uploads, downloads and the runtime require additional memory. Clone the repository into a new directory, enter it, and run the local trial. Ports 3000 and 8025 must be free.
+Use Git, Node 22, pnpm 10.14.0, Docker, Docker Compose and curl. Start with 2 GiB of memory for the service, plus memory for PostgreSQL, and measure your workload. Two PDF workers may each use up to 384 MiB of heap; simultaneous uploads, downloads and the runtime require additional memory. Clone the repository into a new directory, enter it, and run the local trial. Ports 3000 and 8025 must be free. On Windows, run the commands in Git Bash, which comes with Git.
 
 ```sh
 git clone https://github.com/edtrackai/OS-EDOCSIGN.git

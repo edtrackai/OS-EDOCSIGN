@@ -272,14 +272,18 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages,filename};
   };
   /** The boxes of a draft for its correction. They only fit the same document, and only count when everybody still signs somewhere. */
-  const boxesFrom=(old:StoredRequest,draft:OfficeDraftInput):PlacementInput=>{
+  const boxesFrom=async(tx:AccountTx,old:StoredRequest,draft:OfficeDraftInput):Promise<PlacementInput>=>{
     const {placement:before,signers,documentId}=old.request;
     if(before.mode!=='fields'||documentId!==draft.documentId)return {mode:'signature_page'};
     const fields=before.fields.flatMap(({id:_id,signerId,...box})=>{
       const signer=signers.find(s=>s.id===signerId)?.key;
       return signer!==undefined&&draft.signers.some(s=>s.key===signer)?[{...box,signer}]:[];
     });
-    return draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature'))?{mode:'fields',fields}:{mode:'signature_page'};
+    if(!draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature')))return {mode:'signature_page'};
+    // A corrected name can be too long for its box. That must not stop the correction: the sender places the boxes again.
+    try{pdf.assertPlacement((await document(tx,documentId)).pages,{mode:'fields',fields},draft.signers);}
+    catch(error){if(error instanceof EsignError)return {mode:'signature_page'};throw error;}
+    return {mode:'fields',fields};
   };
   const proofDownload=(r:StoredRequest):FileDownload=>{
     const bytes=Buffer.from(required(r.proof,'not_ready'));
@@ -362,7 +366,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const old=await lock(tx,c,replaces);
         if(old.owner?.id!==person.id)throw new EsignError('not_found');
         state(old.request.status==='draft');
-        const r=await insertDraft(tx,c,o,{...draft,placement:boxesFrom(old,draft),metadata:old.request.metadata},null);
+        const r=await insertDraft(tx,c,o,{...draft,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null);
         await terminate(tx,old,'voided',{...actor(c,o),reason:'Replaced by a corrected draft'});
         return officeRequest(c,r);
       };

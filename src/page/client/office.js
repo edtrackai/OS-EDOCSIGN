@@ -344,7 +344,7 @@ function newDocument(draft) {
         return () => placeBoxes(id, carryBoxes(old.placement, old.signers, signers));
       } catch (error) {
         if (!old || error.code !== 'invalid_state') throw error;
-        return () => details(old.id, 'This document was sent or deleted in the meantime, so your changes were not used. This is where it stands.');
+        return () => details(old.id, 'This document was sent, deleted or already corrected in the meantime, so your changes were not used. A corrected draft is in your list of documents.');
       }
     }), go => go()).finally(() => {
       lock(false);
