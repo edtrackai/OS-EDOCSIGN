@@ -4,6 +4,8 @@ import { errorMessage } from './logic.js';
 import { formIssues } from './form-issues.js';
 
 const quoted = text => '“' + text + '”';
+/** A question can have 200 letters. What comes next is said in a few words. */
+const brief = text => { const letters = [...text]; return quoted(letters.length > 50 ? letters.slice(0, 49).join('').trimEnd() + '…' : text); };
 // Boxes may touch, so the right edge already belongs to the next one.
 const inside = (line, box) => line.page === box.page && line.x >= box.x && line.x < box.x + box.width && line.y >= box.y && line.y <= box.y + box.height;
 export const pagesOf = boxes => { const pages = [...new Set(boxes.map(box => box.page))].sort((one, two) => one - two); return (pages.length === 1 ? 'page ' : 'pages ') + pages.join(', '); };
@@ -74,7 +76,7 @@ export function inputForm(view, call, draft, changed) {
     mark(row, row.input && typeof row.value() === 'string' && row.input.maxLength && answerLength(row.value()) > row.input.maxLength
       ? quoted(row.input.label) + ' can have at most ' + row.input.maxLength + ' letters. This has ' + answerLength(row.value()) + '.' : '');
     // A text that is being changed no longer stands on the page as it was.
-    if (row.input?.kind !== 'checkbox') { lines = lines.filter(line => !row.boxes.some(box => inside(line, box))); row.printed.textContent = ''; state.textContent = ''; }
+    if (row.input?.kind !== 'checkbox') { lines = lines.filter(line => !row.boxes.some(box => inside(line, box))); row.printed.textContent = ''; state.textContent = ''; checkedAs = null; }
     changed(true);
   }
   function add(parent, input, rowBoxes, documentView, node, value, hint) {
@@ -94,6 +96,8 @@ export function inputForm(view, call, draft, changed) {
     look.setAttribute('aria-label', 'Show on the page: ' + (input ? input.label : 'Your initials'));
     node.addEventListener(input?.kind === 'checkbox' ? 'change' : 'input', () => edited(row));
     if (input?.kind !== 'checkbox') node.addEventListener('blur', leave);
+    // A date that is only half there is not reported as a change.
+    if (input?.kind === 'date') node.addEventListener('keyup', () => changed(false));
   }
   /** Before the signature, because the signature stands for these answers. */
   function build(parent, documentView, displayed) {
@@ -148,9 +152,9 @@ export function inputForm(view, call, draft, changed) {
     /** What is missing before signing, in words, and where it is done. */
     missing() {
       const empty = rows.filter(wanted), messages = [], add = (message, node) => messages.push({ message, go: () => goTo(node) });
-      if (empty.length) add((empty[0].input?.kind === 'checkbox' ? 'Tick ' : 'Fill in ') + (empty[0].input ? quoted(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : ''), empty[0].node);
+      if (empty.length) add((empty[0].input?.kind === 'checkbox' ? 'Tick ' : 'Fill in ') + (empty[0].input ? brief(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : ''), empty[0].node);
       const half = rows.find(row => row.node.validity?.badInput);
-      if (half) add('Complete the date for ' + quoted(half.input.label) + ', or empty it', half.node);
+      if (half) add('Complete the date for ' + brief(half.input.label) + ', or empty it', half.node);
       const wrong = rows.find(row => row.issue.textContent);
       if (wrong) add('Correct what you filled in', wrong.node);
       else if (rows.length && typed() !== checkedAs) add('Wait until what you filled in is checked', retry.hidden ? state : retry);

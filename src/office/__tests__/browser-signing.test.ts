@@ -21,7 +21,7 @@ const check = (name: string, run: () => Promise<void>, expected?: RegExp) => tes
 }, 60_000);
 
 const at = (page: number, x: number, y: number, width: number, height: number) => ({ page, x, y, width, height });
-async function open(name: string, size: { width: number; height: number }, { pages = 2, tap = false } = {}) {
+async function open(name: string, size: { width: number; height: number }, { pages = 2, tap = false, question = 'Deposit', date = false } = {}) {
   const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica);
   for (let n = 1; n <= pages; n++) for (let line = 0; line < 20; line++) { if (!line) pdf.addPage([595, 842]); pdf.getPage(n - 1).drawText('This is line ' + (line + 1) + ' of an agreement with an ordinary size of letters.', { x: 50, y: 780 - line * 18, size: 10.5, font }); }
   const document = await b.client.uploadPdf(Buffer.from(await pdf.save()), 'agreement.pdf'), email = name + '@example.com';
@@ -29,7 +29,8 @@ async function open(name: string, size: { width: number; height: number }, { pag
     signers: [{ key: 'a', name: 'Ada Signer', email, order: 1 }], placement: { mode: 'fields',
       fields: [{ signer: 'a', type: 'signature', ...at(pages, 50, 600, 180, 50) }, ...Array.from({ length: pages }, (_, n) => ({ signer: 'a', type: 'initials', ...at(n + 1, 500, 800, 50, 18) }))],
       inputs: [{ signer: 'a', key: 'pets', label: 'Which pets do you have?', kind: 'text', required: false, size: 10.5, boxes: [at(1, 50, 500, 300, 18)] },
-        { signer: 'a', key: 'deposit', label: 'Deposit', kind: 'money', symbol: '£', required: true, size: 10.5, boxes: [at(pages, 50, 530, 120, 18)] },
+        { signer: 'a', key: 'deposit', label: question, kind: 'money', symbol: '£', required: true, size: 10.5, boxes: [at(pages, 50, 530, 120, 18)] },
+        ...(date ? [{ signer: 'a', key: 'moving', label: 'Moving in', kind: 'date', required: false, size: 10.5, boxes: [at(1, 380, 500, 160, 18)] }] : []),
         { signer: 'a', key: 'rules', label: 'I have read the house rules', kind: 'checkbox', required: true, size: 10.5, boxes: [at(pages, 50, 560, 14, 14)] }] } } as never);
   const page = await b.browser.newPage({ viewport: size, ...(tap && process.env.OFFICE_BROWSER !== 'firefox' ? { hasTouch: true } : {}) });
   page.setDefaultTimeout(8_000);
@@ -40,8 +41,15 @@ async function open(name: string, size: { width: number; height: number }, { pag
 }
 const ready = (page: Page) => page.locator('.reading p[role=status]').first().filter({ hasText: /^Page \d+ of \d+\. / }).waitFor();
 const next = (page: Page) => page.getByRole('button', { name: 'Next', exact: true });
+/** A press right after Next is ignored, so somebody who means it comes a moment later. */
+const moment = (page: Page) => page.waitForTimeout(700);
 const step = (page: Page) => page.locator('#next-step').textContent();
 const focused = (page: Page) => page.evaluate('document.activeElement.getAttribute("aria-label") || document.activeElement.parentElement.textContent') as Promise<string>;
+const covered = `(() => { const bar = document.querySelector('.next-bar'), at = document.activeElement.getBoundingClientRect(); return !bar.contains(document.activeElement) && getComputedStyle(bar).visibility !== 'hidden' && document.activeElement.className !== 'page-frame' && at.bottom > bar.getBoundingClientRect().top + 1 && at.top < bar.getBoundingClientRect().bottom; })()`;
+const readAll = async (page: Page) => {
+  for (let n = 0; n < 8 && (await step(page))!.startsWith('Read'); n++) { const before = await step(page); await next(page).click(); await until(async () => await step(page) !== before || undefined); }
+  await ready(page);
+};
 const sideways = (page: Page) => page.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth');
 
 for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width} wide`, async () => {
@@ -60,7 +68,7 @@ for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width
   expect(await focused(page)).toMatch(/^Deposit/);
   await page.keyboard.type('1250.5'); await page.keyboard.press('Tab');
   await until(async () => (await step(page))!.startsWith('Tick “') || undefined);
-  await go();
+  await go(); await moment(page);
   await page.keyboard.press('Space');
   await until(async () => (await step(page)) === 'Add your signature' || undefined);
   await go();
@@ -73,6 +81,7 @@ for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width
   // What is recorded can be read at the same time as the sentence to agree to.
   const facts = (await page.getByText(/The service does not check your identity/).boundingBox())!;
   expect(facts.y).toBeGreaterThanOrEqual(0); expect(facts.y + facts.height).toBeLessThan(700);
+  await moment(page);
   await page.keyboard.press('Space');
   await until(async () => (await step(page)) === 'Ready to sign' || undefined);
   await page.evaluate('scrollTo(0, 0)');
@@ -85,6 +94,7 @@ for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width
   let send = () => {};
   const held = new Promise<void>(resolve => { send = resolve; });
   await page.route('**/link/sign/' + id, async route => { if (route.request().method() === 'POST') await held; await route.continue(); });
+  await moment(page);
   await page.keyboard.press('Enter');
   await until(async () => await step(page) === 'Sending…' || undefined);
   expect(await page.locator('.next-bar').isVisible()).toBe(false);
@@ -120,7 +130,6 @@ check('a box on the page opens its field, and its field shows the box', async ()
 
 check('the bar covers nothing that somebody uses', async () => {
   const { page } = await open('covers', { width: 390, height: 700 });
-  const covered = `(() => { const bar = document.querySelector('.next-bar'), at = document.activeElement.getBoundingClientRect(); return !bar.contains(document.activeElement) && getComputedStyle(bar).visibility !== 'hidden' && document.activeElement.className !== 'page-frame' && at.bottom > bar.getBoundingClientRect().top + 1 && at.top < bar.getBoundingClientRect().bottom; })()`;
   await page.evaluate('document.querySelector("#heading").focus()');
   const names: string[] = [];
   for (let n = 0; n < 40; n++) {
@@ -142,6 +151,81 @@ check('the bar covers nothing that somebody uses', async () => {
   await page.setViewportSize({ width: 320, height: 200 });
   expect(await page.evaluate('getComputedStyle(document.querySelector(".next-bar")).position')).toBe('static');
   expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+check('a second press after Next neither ticks nor signs', async () => {
+  const { page, id } = await open('twice', { width: 390, height: 700 }, { pages: 1 });
+  const agree = page.getByRole('checkbox', { name: /^I confirm that I am/ }), rules = page.getByRole('checkbox', { name: 'I have read the house rules' });
+  await readAll(page);
+  // The bar is away while the button for signing is on the screen.
+  const toNext = async () => { await page.evaluate('scrollTo(0, 0)'); await next(page).focus(); };
+  const twice = async (key: string) => { await toNext(); await page.keyboard.press(key); await page.keyboard.press(key); };
+  await page.getByRole('textbox', { name: /^Deposit/ }).fill('10'); await page.keyboard.press('Tab');
+  await until(async () => (await step(page))!.startsWith('Tick “') || undefined);
+  await twice('Space');
+  expect(await focused(page)).toBe('I have read the house rules'); expect(await rules.isChecked()).toBe(false);
+  await moment(page); await rules.check(); await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Ada Signer');
+  await until(async () => (await step(page))!.startsWith('Tick the box') || undefined);
+  await twice('Space');
+  expect(await focused(page)).toMatch(/^I confirm that I am/); expect(await agree.isChecked()).toBe(false);
+  await moment(page); await page.keyboard.press('Space');
+  expect(await agree.isChecked()).toBe(true);
+  let sent = 0;
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/link/sign/' + id)) sent++; });
+  expect(await step(page)).toBe('Ready to sign');
+  await twice('Enter');
+  expect(await page.evaluate('document.activeElement.textContent')).toBe('Sign document');
+  // A key that is held down goes on for as long as somebody likes.
+  await toNext(); await page.keyboard.down('Enter'); await moment(page);
+  for (let n = 0; n < 5; n++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  await page.waitForTimeout(300);
+  expect(sent).toBe(0); expect((await b.client.getRequest(id)).signers[0]!.status).toBe('viewed');
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'Signature recorded' }).waitFor();
+  expect(sent).toBe(1);
+});
+
+for (const question of ['W'.repeat(200), 'What did you agree about the deposit with us, '.repeat(5).slice(0, 199) + '?']) check('a long question leaves room for the page ' + question.slice(0, 4), async () => {
+  const { page } = await open('long-' + question.charCodeAt(1), { width: 320, height: 568 }, { pages: 1, question });
+  await readAll(page);
+  await until(async () => (await step(page))!.startsWith('Fill in “' + question.slice(0, 40)) || undefined);
+  expect((await step(page))!.length).toBeLessThan(80);
+  await b.shot(page, 'page-long-' + question.charCodeAt(1));
+  expect((await page.locator('.next-bar').boundingBox())!.height).toBeLessThan(96);
+  await page.evaluate('document.querySelector("#heading").focus()');
+  for (let n = 0; n < 40; n++) {
+    await page.keyboard.press('Tab');
+    if (await page.evaluate('document.activeElement === document.body')) break;
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+    expect(await page.evaluate(covered), await focused(page)).toBe(false);
+  }
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+});
+
+check('the same answer typed again is checked again', async () => {
+  const { page } = await open('again', { width: 390, height: 700 }, { pages: 1 });
+  await readAll(page);
+  const field = page.getByRole('textbox', { name: /^Deposit/ });
+  await field.fill('10'); await page.keyboard.press('Tab');
+  const onPage = () => page.locator('.page').evaluate(node => [...node.querySelectorAll('svg text')].map(each => each.textContent).join(' '));
+  await until(async () => (await onPage()).includes('10') || undefined);
+  await field.fill('1'); await field.fill('10');
+  expect(await page.locator('#sign-requirements').textContent()).toContain('Wait until what you filled in is checked');
+  await page.keyboard.press('Tab');
+  await until(async () => (await onPage()).includes('10') || undefined);
+});
+
+// The other browsers have another field for dates, or none.
+if (!process.env.OFFICE_BROWSER || process.env.OFFICE_BROWSER === 'chromium') check('a date that is only half there is named at once', async () => {
+  const { page } = await open('half', { width: 390, height: 700 }, { pages: 1, date: true });
+  // Nothing else changes the page any more.
+  await page.getByText('The document shows what will be printed.').waitFor();
+  await page.getByLabel(/^Moving in/).focus(); await page.keyboard.type('12');
+  await until(async () => (await page.locator('#sign-requirements').textContent())!.includes('Complete the date for “Moving in”, or empty it') || undefined);
+  // The month is finished, so the cursor stands in the day.
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('Backspace');
+  await until(async () => !(await page.locator('#sign-requirements').textContent())!.includes('Complete the date') || undefined);
 });
 
 check('Next opens exactly what the bar names, and a new page at its beginning', async () => {
