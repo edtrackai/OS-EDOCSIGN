@@ -28,4 +28,4 @@ export function officeMessage(error: unknown): string;
 export function remindName(days: number | null | undefined): string;
 export function remindChoices(now: number | null | undefined): number[];
 export function endsBefore(days: number | null, expiresAt: string, now?: number): boolean;
-export function describeReminders(request: { reminders?: SignatureRequest['reminders']; expiresAt: string }, now?: number): string;
+export function describeReminders(request: { reminders?: SignatureRequest['reminders']; expiresAt: string; signers: Pick<Signer, 'id' | 'status'>[] }, history: Pick<EvidenceEvent, 'type' | 'signerId'>[], now?: number): string;

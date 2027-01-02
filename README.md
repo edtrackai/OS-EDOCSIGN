@@ -390,9 +390,9 @@ Without the field nobody is reminded. The office screens suggest every 3 days fo
 - The request then has `reminders`: `everyDays`, how many were `sent` to all people together, and `nextAt`, the next one that is planned. It is `null` after you stopped them. A request that never had reminders does not have the field.
 - A resend makes new links and starts the days again, but not the 5. A reminder never makes a new link.
 - When the service was off, a reminder that is late is sent once, and the next one is counted from then.
-- Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. It also waits a day when the mail server refuses it.
+- Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. When the mail server refuses one, it is tried again a day later, and after further failures at the usual interval.
 - Each reminder that the mail server accepted is in the evidence and on the certificate. There is no webhook for it.
-- After a crash at the wrong moment, one reminder can come twice, a day apart.
+- A mail server can send an email and still fail to say so, or the service can stop at that moment. So each person is tried at most 6 times in total, and never twice on one day.
 
 ### Templates
 

@@ -45,6 +45,7 @@ export async function integration(overrides: NodeJS.ProcessEnv = {}) {
   };
   const config = readConfig(env);
   const mail: EmailMessage[] = [];
+  let mailWaits: Promise<void> | undefined;
   const deliveries: { headers: Record<string, string>; rawBody: string }[] = [];
   const logs: string[] = [];
   const services = new Set<Awaited<ReturnType<typeof startService>>>();
@@ -54,7 +55,7 @@ export async function integration(overrides: NodeJS.ProcessEnv = {}) {
         logs.push(line);
         if (process.env.CI_LOG_SERVICE_ERRORS === '1' && JSON.parse(line).level === 'error') console.error(line);
       }),
-      mailer: { async send(message) { mail.push(message); } },
+      mailer: { async send(message) { await mailWaits; mail.push(message); } },
       webhook: {
         resolver: async () => [{ address: '93.184.216.34', family: 4 }],
         transport: async ({ headers, body }) => { deliveries.push({ headers, rawBody: body.toString() }); return 204; },
@@ -81,6 +82,8 @@ export async function integration(overrides: NodeJS.ProcessEnv = {}) {
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' },
     });
   };
-  return { db, config, env, start, stop, account, bytes, mail, mailbox, deliveries, logs, request,
+  /** The mail server answers nothing until the result is called. */
+  const holdMail = () => { let free = () => {}; mailWaits = new Promise(resolve => { free = resolve; }); return () => { mailWaits = undefined; free(); }; };
+  return { db, config, env, holdMail, start, stop, account, bytes, mail, mailbox, deliveries, logs, request,
     async close() { await Promise.all([...services].map(stop)); await db.close(); } };
 }

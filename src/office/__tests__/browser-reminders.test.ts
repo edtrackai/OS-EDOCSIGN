@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Frame } from 'playwright-core';
 import { databaseUrl } from '../../store/__tests__/database.js';
@@ -47,7 +48,12 @@ check('a sender chooses reminders before sending, sees the next one, and stops a
   await b.shot(page, 'reminders-too-short-360');
   await remind(office).selectOption('3');
   await until(async () => await tooShort.count() === 0 || undefined);
+  // The days count from the moment when the mail server takes the invitation, and until then the screen says that.
+  const counted = 'Next reminder: every 3 days, counted from when the email with the link goes out';
+  const free = b.f.holdMail();
   await send(office);
+  await office.getByText(counted).waitFor();
+  free();
   const { id } = (await b.client.listRequests()).data.find(request => request.title === 'Reminded' && request.id !== draft.id)!;
   const planned = await until(async () => (await b.client.getRequest(id)).reminders?.nextAt || undefined);
   expect(Math.abs(Date.parse(planned) - Date.now() - 3 * 86_400_000)).toBeLessThan(60_000);
@@ -56,6 +62,17 @@ check('a sender chooses reminders before sending, sees the next one, and stops a
   await office.getByText('Next reminder: ' + words).waitFor();
   await b.shot(page, 'reminders-sent-360');
   expect(await office.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')).toBe(true);
+  // New links start the days again. The last ones have to be a minute old.
+  const admin = new pg.Client({ connectionString: b.f.db.adminUrl });
+  await admin.connect();
+  try { await admin.query("UPDATE esign.evidence SET data=jsonb_set(data,'{occurredAt}',to_jsonb($2::text)) WHERE request_id=$1 AND data->>'type'='sent'", [id, new Date(Date.now() - 120_000).toISOString()]); }
+  finally { await admin.end(); }
+  const freeAgain = b.f.holdMail();
+  await office.getByRole('button', { name: 'Send the links again' }).click();
+  await office.getByText('New links are on their way').waitFor();
+  await office.getByText(counted).waitFor();
+  freeAgain();
+  await until(async () => (await b.client.getRequest(id)).reminders?.nextAt || undefined);
   await office.getByRole('button', { name: 'Stop reminders' }).focus();
   await page.keyboard.press('Enter');
   await office.getByText('Reminders are off. Nobody gets one any more.').waitFor();

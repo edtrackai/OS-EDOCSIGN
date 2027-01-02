@@ -113,10 +113,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const noReminder = (s: StoredSignerSecret) => { if(s.reminder)s.reminder.nextAt=null; };
   /** Plans this person's next reminder, counted from now. Only for whoever was invited and has not answered, and only while there is one left and time for it. */
   const planReminder = (r: StoredRequest,s: Signer,days=r.remindEveryDays) => {
-    const sec=secret(r,s),sent=sec.reminder?.sent??0;
-    if(!days||!r.remindEveryDays||r.request.status!=='in_progress'||!sec.tokenHash||sec.sentGeneration<sec.linkGeneration||sent>=LIMITS.reminders)return noReminder(sec);
+    const sec=secret(r,s),{sent,tries}=sec.reminder??{sent:0,tries:0};
+    if(!days||!r.remindEveryDays||r.request.status!=='in_progress'||!sec.tokenHash||sec.sentGeneration<sec.linkGeneration||sent>=LIMITS.reminders||tries>=LIMITS.reminderTries)return noReminder(sec);
     const nextAt=after(days*86400000);
-    sec.reminder={sent,nextAt:timeToRemind(r,nextAt)?nextAt:null};
+    sec.reminder={sent,tries,nextAt:timeToRemind(r,nextAt)?nextAt:null};
   };
   const timeToRemind = (r: StoredRequest,at: string) => Date.parse(at)<=Date.parse(r.request.expiresAt!)-LIMITS.reminderQuietHours*3600000;
   /** The same value again changes nothing. Otherwise a program that repeats its call each day would put the reminders off for ever. */
@@ -912,14 +912,17 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const r=await tx.lockRequest(j.requestId),s=r?.request.signers.find(person=>person.id===j.signerId);
         signal?.throwIfAborted();
         if(!r||!s||r.request.status!=='in_progress'||r.request.expiresAt!<=now())return null;
-        const sec=secret(r,s),sent=sec.reminder?.sent??0;
+        const sec=secret(r,s),reminder=sec.reminder;
         // Anything that changed since the job was made has changed one of these, so an old job and a second copy of it do nothing.
-        if(!r.remindEveryDays||sec.linkGeneration!==j.linkGeneration||sec.reminder?.nextAt!==j.dueAt||sent+1!==j.number)return null;
-        // Moved on before the email goes out. So whatever happens next, nobody gets this reminder twice on one day.
-        planReminder(r,s,1);
+        if(!r.remindEveryDays||sec.linkGeneration!==j.linkGeneration||reminder?.nextAt!==j.dueAt||reminder.sent+1!==j.number)return null;
         const linkWorks=matches(sec.tokenHash,token(r,s.id,j.linkGeneration));
         if(!linkWorks)logger.warn('reminder_link_key_changed',{requestId:r.request.id});
         const ready=linkWorks&&sec.sentGeneration>=sec.linkGeneration&&timeToRemind(r,now())&&await roomForReminder(tx,s);
+        // Moved on before the email goes out. So whatever happens next, nobody gets this reminder twice on one day. The first one that fails is
+        // tried again a day later, and any other after the usual days, because an email can arrive although the mail server seemed to fail.
+        const firstFailure=reminder.tries===reminder.sent;
+        if(ready)reminder.tries++;
+        planReminder(r,s,ready&&!firstFailure?undefined:1);
         await tx.updateRequest(r);
         return ready?{r,s}:null;
       });
@@ -930,7 +933,6 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
           invitationText(r).trimEnd()+`\nYou can sign it until ${spokenTime.format(new Date(r.request.expiresAt!))} UTC.\nYou do not want to sign? You can decline on the same page, then the reminders stop.`,
           pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal);
       }catch(error){
-        // The same one is tried again a day later.
         logger.warn('reminder_not_accepted',{requestId:r.request.id,error:mailDiagnostic(error)});
         return;
       }

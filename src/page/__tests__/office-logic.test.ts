@@ -113,10 +113,14 @@ test('problems name the person or field they belong to', () => {
 
 test('says when the next reminder goes out, and why there is none', () => {
   const now = Date.parse('2027-01-02T12:00:00Z'), expiresAt = '2027-01-16T12:00:00Z', reminders = { everyDays: 3, sent: 1, nextAt: '2027-01-05T12:00:00Z' };
-  expect(describeReminders({ expiresAt, reminders }, now)).toBe(localTime(reminders.nextAt));
-  expect(describeReminders({ expiresAt, reminders: { ...reminders, nextAt: null } }, now)).toBe('none is planned at the moment');
-  expect(describeReminders({ expiresAt: '2027-01-05T23:59:59Z', reminders: { ...reminders, nextAt: null } }, now)).toBe('none, because the time to sign ends before that');
-  for (const off of [{ reminders: null }, {}]) expect(describeReminders({ expiresAt, ...off }, now)).toBe('none, reminders are off');
+  const signers = [{ id: 'a', status: 'viewed' as const }, { id: 'b', status: 'waiting' as const }], request = { expiresAt, signers, reminders: { ...reminders, nextAt: null } };
+  const on = (type: 'invited' | 'reminded' | 'resent', signerId: string | null = 'a') => ({ type, signerId });
+  expect(describeReminders({ expiresAt, signers, reminders }, [], now)).toBe(localTime(reminders.nextAt));
+  for (const history of [[], [on('invited', 'b')], [on('invited'), on('reminded'), on('resent', null)]]) expect(describeReminders(request, history, now)).toBe('every 3 days, counted from when the email with the link goes out');
+  expect(describeReminders(request, [on('invited'), on('reminded')], now)).toBe('none is planned at the moment');
+  expect(describeReminders(request, [...Array(5).fill(on('reminded')), on('resent', null), on('invited')], now)).toBe('none, all 5 were sent');
+  expect(describeReminders({ ...request, expiresAt: '2027-01-05T23:59:59Z' }, [], now)).toBe('none, because the time to sign ends before that');
+  for (const off of [{ reminders: null }, {}]) expect(describeReminders({ expiresAt, signers, ...off }, [], now)).toBe('none, reminders are off');
   expect([undefined, null, 1, 3, 7].map(remindName)).toEqual(['Never', 'Never', 'Every day', 'Every 3 days', 'Every week']);
   expect([remindChoices(null), remindChoices(5), remindChoices(7)]).toEqual([[0, 2, 3, 7], [0, 2, 3, 5, 7], [0, 2, 3, 7]]);
 });

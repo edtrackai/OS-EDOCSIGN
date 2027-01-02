@@ -40,10 +40,15 @@ export const remindName = days => !days ? 'Never' : days === 1 ? 'Every day' : d
 export const remindChoices = now => [...new Set([0, 2, 3, 7, now ?? 0])].sort((a, b) => a - b);
 /** No reminder goes out in the last twelve hours. */
 export const endsBefore = (days, expiresAt, now = Date.now()) => days > 0 && now + days * 86_400_000 > Date.parse(expiresAt) - 43_200_000;
-export function describeReminders({ reminders, expiresAt }, now) {
+export function describeReminders({ reminders, expiresAt, signers }, history, now) {
   if (!reminders) return 'none, reminders are off';
   if (reminders.nextAt) return localTime(reminders.nextAt);
-  return endsBefore(reminders.everyDays, expiresAt, now) ? 'none, because the time to sign ends before that' : 'none is planned at the moment';
+  if (endsBefore(reminders.everyDays, expiresAt, now)) return 'none, because the time to sign ends before that';
+  const active = signers.filter(signer => ['invited', 'viewed'].includes(signer.status)), links = history.slice(history.map(event => event.type).lastIndexOf('resent') + 1);
+  // The days count from the moment at which the mail server accepted the email with the link.
+  if (active.some(signer => !links.some(event => event.type === 'invited' && event.signerId === signer.id))) return remindName(reminders.everyDays).toLowerCase() + ', counted from when the email with the link goes out';
+  if (active.length && active.every(signer => history.filter(event => event.type === 'reminded' && event.signerId === signer.id).length >= 5)) return 'none, all 5 were sent';
+  return 'none is planned at the moment';
 }
 
 /** How the turns are shared out: everybody at once, one after another, or a mix that only other software makes. */

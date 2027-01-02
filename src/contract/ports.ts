@@ -193,9 +193,10 @@ export interface StoredSignerSecret {
   filesTokenExpiresAt: string | null;
   /**
    * The truth about this person's reminders. Absent when there never were any. `nextAt` is null whenever none is planned, and
-   * belongs to the live link: a new link clears it until its own email is accepted. `sent` never starts again.
+   * belongs to the live link: a new link clears it until its own email is accepted. `sent` counts what the mail server accepted, `tries` every
+   * email that was handed to it. Neither ever starts again.
    */
-  reminder?: { sent: number; nextAt: string | null };
+  reminder?: { sent: number; tries: number; nextAt: string | null };
 }
 
 export interface StoredRequest {

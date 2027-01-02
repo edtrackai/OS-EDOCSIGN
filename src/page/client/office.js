@@ -194,7 +194,7 @@ async function details(requestId, message = '') {
   text(about, request.sentAt ? 'Sent' : 'Made', localTime(request.sentAt ?? request.createdAt));
   if (request.status === 'in_progress') {
     text(about, 'Can be signed until', localTime(request.expiresAt));
-    text(about, 'Next reminder', describeReminders(request));
+    text(about, 'Next reminder', describeReminders(request, history));
   }
   if (request.completedAt) text(about, 'Finished', localTime(request.completedAt));
   element('h2', 'People', about);

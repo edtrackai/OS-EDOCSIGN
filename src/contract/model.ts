@@ -24,6 +24,8 @@ export const LIMITS = {
   resendWaitSeconds: 60,
   /** Automatic reminders, for each person and request. None goes out in the last hours before the end. */
   reminders: 5,
+  /** One more, because a mail server can send an email and still fail to say so. */
+  reminderTries: 6,
   reminderEveryDaysMax: 30,
   reminderQuietHours: 12,
   /** Per account and recipient, using a UTC calendar day and a case-folded email address. */

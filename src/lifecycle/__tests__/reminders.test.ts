@@ -297,6 +297,31 @@ test('after a crash between the email and the database it comes once more, a day
   } finally { await f.db.close(); }
 });
 
+it.skipIf(!databaseUrl).each([[1, [1, 2, 3, 4, 5, 6]], [10, [10, 11, 21, 31, 41, 51]]])('a mail server that sends every email and always says that it failed gives one email too many at most, every %i days', async (everyDays, days) => {
+  const f = await setup();
+  try {
+    const { id } = await f.ask([1], everyDays);
+    f.blockMail(async () => { throw new Error('The answer was lost'); });
+    const arrived: number[] = [];
+    for (let day = 1; day <= 88; day++) { f.advance(DAY); if (await f.turn()) arrived.push(day); }
+    expect(arrived).toEqual(days);
+    expect(await f.state(id)).toEqual({ everyDays, sent: 0, nextAt: null });
+    // Starting again or new links give no more either.
+    f.blockMail();
+    await f.service.changeReminders(f.caller, id, 2);
+    expect(await f.state(id)).toMatchObject({ nextAt: null });
+  } finally { await f.db.close(); }
+});
+
+test('days without room in the limits do not count as tries', async () => {
+  const f = await setup(1);
+  try {
+    const { id } = await f.ask([1]);
+    for (let day = 1; day <= 20; day++) { f.advance(DAY); expect(await f.turn()).toBe(0); }
+    expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: at(21) });
+  } finally { await f.db.close(); }
+});
+
 test('two workers with the same reminder send it once', async () => {
   const f = await setup();
   try {
