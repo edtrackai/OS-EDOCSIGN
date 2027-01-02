@@ -20,7 +20,7 @@ export function mailProblem(error: unknown, smtp: Pick<Config['smtp'], 'host' | 
 }
 
 /** Signs in to the mail server, and sends one message when there is an address for it. It names the service, but has no link. */
-export async function checkMail({ smtp, baseUrl }: Pick<Config, 'smtp' | 'baseUrl'>, to?: string) {
+export async function checkMail({ smtp, baseUrl }: Pick<Config, 'smtp' | 'baseUrl'>, to?: string): Promise<string> {
   if (to !== undefined && !z.email().safeParse(to).success) throw new CommandError('The address for the test email is not an email address');
   const transport = nodemailer.createTransport(smtpOptions(smtp));
   try {
@@ -30,6 +30,7 @@ export async function checkMail({ smtp, baseUrl }: Pick<Config, 'smtp' | 'baseUr
       const text = `This is only a test. The signing service on ${new URL(baseUrl).hostname} sent it on ${when} (UTC), because its operator asked for it. Nobody has to sign or answer anything.`;
       await createMailer(smtp).send({ messageId: randomUUID(), to: { name: '', email: to }, subject: 'Test of your signing service', text, html: `<p>${text}</p>` });
     }
+    return smtp.user ? 'The mail server takes the user name and the password.' : 'The mail server answers. No SMTP_USER is set, so nobody signed in there.';
   } catch (error) { throw new CommandError(mailProblem(error, smtp)); }
   finally { transport.close(); }
 }
