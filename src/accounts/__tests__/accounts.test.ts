@@ -323,8 +323,10 @@ test.skipIf(!databaseUrl)('an erase takes everything of one account and nothing 
       expect([await f.all(stays.id), await f.all(foreign.id)]).toEqual(others);
       expect((await f.query("SELECT id FROM esign.rate_limits WHERE starts_with(id,'link-pair:') AND id LIKE '%'||$1", [request]))).toEqual([]);
       expect((await f.query('SELECT 1 FROM esign.rate_limits WHERE id=$1', ['link-pair:2001:db8::1:req_other' + crash]))).toHaveLength(1);
-      // What stays says nothing about a person.
-      expect(JSON.stringify(await f.query('SELECT * FROM esign.closures WHERE account_id=$1', [gone.id]))).not.toMatch(/ada|lettings/i);
+      // What stays says nothing about a person. A new column has to be added here too.
+      const time = expect.any(Date);
+      expect(await f.query('SELECT * FROM esign.closures WHERE account_id=$1', [gone.id])).toEqual([{ account_id: gone.id, product_id: f.one.accountId, closed_at: time, closed_by: f.one.apiKeyId, requests: 'cancel', settled: true,
+        erase_at: time, erase_asked_by: f.one.apiKeyId, erase_started: time, cancelled: 1, documents: 1, erased_at: time, held: null }]);
       const after = await f.accounts.find(f.one, gone.id);
       expect(after).toMatchObject({ id: gone.id, reference: null, name: null, status: 'erased', documents: 1, finished: null });
       await expect(f.accounts.find(f.two, gone.id)).rejects.toMatchObject({ code: 'account_unknown' });
