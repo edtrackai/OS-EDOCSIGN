@@ -40,7 +40,7 @@ docker compose run --rm -e ADMIN_DATABASE_URL app migrate
 unset ADMIN_DATABASE_URL
 docker compose up -d app mail
 
-for attempt in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if curl --fail --silent http://localhost:3000/readyz >/dev/null; then break; fi
   sleep 1
 done

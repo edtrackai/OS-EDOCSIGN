@@ -34,7 +34,7 @@ job() { "${compose[@]}" run --rm -T "${@:2}" -e "BACKUP_DATABASE_URL=$1" backup;
 succeeds() {
   "${compose[@]}" run --rm -T --entrypoint sh backup -c 'rm -f /backups/*'
   job "$@"
-  "${compose[@]}" run --rm -T --entrypoint sh backup -c 'pg_restore --list /backups/*.dump' | grep -q 'TABLE public backup_probe'
+  grep -q 'TABLE public backup_probe' <<<"$("${compose[@]}" run --rm -T --entrypoint sh backup -c 'pg_restore --list /backups/*.dump')"
   echo "backed up: $1"
 }
 refuses() {

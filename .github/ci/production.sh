@@ -87,7 +87,7 @@ if ! "${compose[@]}" up -d app proxy mail; then
 fi
 cert=$(mktemp)
 trap ' "${compose[@]}" down --volumes || true; rm -f .env.ci "$cert"' EXIT
-for attempt in $(seq 1 60); do
+for _ in $(seq 1 60); do
   if "${compose[@]}" exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$cert" 2>/dev/null &&
      curl --resolve localhost:443:127.0.0.1 --fail --silent --cacert "$cert" https://localhost/readyz >/dev/null; then break; fi
   sleep 1
