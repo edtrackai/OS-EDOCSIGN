@@ -65,7 +65,7 @@ export function unwanted(words: string): string | undefined {
   if (sign) return 'a sign that nobody can see: U+' + sign.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
   if (/[<>]/.test(words)) return 'a sign that is not for texts: < or >';
   // Other signs that programs take for the point in an address. "m.in." is the one abbreviation that looks like an address.
-  const plain = words.replace(/(?<=[\p{Script=Latin}\d])[\u2024\u3002\uff0e\uff61](?=[\p{Script=Latin}\d])/gu, '.').replace(/(?<![\p{L}\d.-])m\.in\.(?![\p{L}\d])/giu, '');
+  const plain = words.replace(/(?<=[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\d])[\u2024\u3002\uff0e\uff61](?=[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\d])/gu, '.').replace(/(?<![\p{L}\d.-])m\.in\.(?![\p{L}\d])/giu, '');
   if (/:\/\/|@|\bwww\.|[\p{L}\d-]\.\p{L}{2}|\d{1,3}(?:\.\d{1,3}){3}/iu.test(plain)) return 'something like a web or email address, or no space after a full stop';
   return words === words.normalize('NFC') ? undefined : 'letters that are put together from several signs';
 }
