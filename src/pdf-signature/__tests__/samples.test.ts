@@ -5,6 +5,7 @@ import { PDFDocument, PDFName, PDFNumber, degrees } from 'pdf-lib';
 import { engine, fixture } from '../../pdf/fixtures.js';
 import { identity } from './certificates.js';
 import { signerFor } from './judge.js';
+import { kinds } from './kinds.js';
 import { opensslTimestamp, serveOnce } from './servers.js';
 
 const folder = process.env.SIGNED_SAMPLES;
@@ -35,4 +36,12 @@ it.skipIf(!folder)('writes signed PDFs for other programs to check', async () =>
     }
   } finally { await server.close(); }
   expect(written).toBe(12);
+  const input = await fixture(), list = [];
+  await mkdir(join(folder!, 'kinds'), { recursive: true });
+  for (const [index, { extensions, ...kind }] of kinds.entries()) {
+    const { sealed } = await engine.seal(input, { signer: signerFor([identity('Example', { issuer: root, extensions })]), signedAt: new Date().toISOString() });
+    await writeFile(join(folder!, 'kinds', `${index}.pdf`), sealed);
+    list.push({ file: `${index}.pdf`, ...kind });
+  }
+  await writeFile(join(folder!, 'kinds', 'kinds.json'), JSON.stringify(list));
 }, 120_000);

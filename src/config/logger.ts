@@ -57,6 +57,7 @@ function safeField(key: string, value: unknown): boolean {
   if (key === 'route') return routes.has(value);
   if (key === 'method') return ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS'].includes(value);
   if (key === 'code') return safeCode(value);
+  if (key === 'purpose') return /^[0-9.]{3,100}$/.test(value);
   if (key === 'kind' || key === 'reason') return label.test(value) && value.length <= 40;
   return false;
 }

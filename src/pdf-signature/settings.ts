@@ -1,6 +1,6 @@
 import { createPrivateKey, X509Certificate, type KeyObject } from 'node:crypto';
 import type { Algorithm } from './cms.js';
-import { SELF_MADE, wrongUse } from './usage.js';
+import { checkUse, SELF_MADE } from './usage.js';
 
 export interface PdfSigningSettings {
   /** The signing certificate first, then the ones that vouch for it. */
@@ -30,7 +30,7 @@ function algorithmOf(certificate: X509Certificate): Algorithm {
 
 function assertMaySign(certificate: X509Certificate): void {
   let wrong: string | undefined;
-  try { wrong = wrongUse(certificate.raw); }
+  try { ({ wrong } = checkUse(certificate.raw)); }
   catch { throw new Error('PDF_SIGNING_CERTIFICATE contains an extension that cannot be read'); }
   if (wrong) throw new Error(`The first certificate in PDF_SIGNING_CERTIFICATE ${wrong}. Use one for signing documents. This makes a simple one: ${SELF_MADE}`);
 }

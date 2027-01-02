@@ -159,6 +159,9 @@ somewhere safe and away from the server, and give `seal.pem` to people who want 
 With a certificate from an authority, put your certificate first in the file and after each certificate the one that issued it.
 RSA keys of 2048 to 8192 bits and EC keys on P-256 and P-384 work. The service does not start with a key that does not belong to
 the certificate, or with a certificate that may not sign documents, such as one for a website or one of an authority.
+Certificates for documents often have other uses too, for example email, and that is fine. Two warnings at the start tell you to ask the seller:
+`pdf_signing_certificate_unknown_purpose` names a use that the service does not know, and `pdf_signing_certificate_without_non_repudiation`
+says that the certificate lacks the usage nonRepudiation (also called content commitment). Some strict programs then do not accept the signature.
 
 ### With an outside signer
 

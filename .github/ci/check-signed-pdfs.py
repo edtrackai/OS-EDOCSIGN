@@ -1,5 +1,6 @@
 """pyHanko and poppler look at signed PDFs. Unlike OpenSSL, they know the whole PDF standard."""
 import io
+import json
 import random
 import subprocess
 import sys
@@ -52,6 +53,15 @@ for file in files:
     said = subprocess.run(['pdfsig', '-nocert', str(file)], capture_output=True, text=True, check=False).stdout
     assert 'Signature is Valid.' in said and 'Total document signed' in said and 'ETSI.CAdES.detached' in said, said
     print(file.name, status.summary())
+
+# Which certificates may sign documents? Where the answers differ, kinds.ts says what to expect.
+different = []
+for kind in json.loads((folder / 'kinds' / 'kinds.json').read_text()):
+    status = look((folder / 'kinds' / kind['file']).read_bytes())
+    print(f"{kind['name']}: ours {kind['ours']}, pyHanko {'yes' if status.bottom_line else 'no'} ({status.summary()})")
+    if status.bottom_line != kind['pyhanko']:
+        different.append(kind['name'])
+assert not different, different
 
 # Somebody who got the finished PDF can add a signature of their own, and ours stays good.
 subprocess.run('openssl req -x509 -newkey rsa:2048 -nodes -keyout recipient.key -out recipient.pem -subj /CN=Recipient '

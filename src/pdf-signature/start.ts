@@ -1,6 +1,7 @@
 import type { Logger } from '../contract/index.js';
 import { createPdfSigner, problemOf } from './index.js';
 import type { PdfSigningSettings } from './settings.js';
+import { checkUse } from './usage.js';
 
 const WARN_DAYS = 30, DAY = 86_400_000;
 
@@ -11,6 +12,9 @@ const WARN_DAYS = 30, DAY = 86_400_000;
  */
 export async function startPdfSigner(settings: PdfSigningSettings, logger: Logger, now: () => Date = () => new Date()) {
   const signer = createPdfSigner(settings);
+  const { unsure, nonRepudiation } = checkUse(settings.certificates[0]!.raw);
+  if (!nonRepudiation) logger.warn('pdf_signing_certificate_without_non_repudiation');
+  for (const purpose of unsure.slice(0, 10)) logger.warn('pdf_signing_certificate_unknown_purpose', { purpose });
   const look = () => {
     const state = signer.state(now());
     if (state.state === 'expired') logger.error('pdf_signing_certificate_expired');

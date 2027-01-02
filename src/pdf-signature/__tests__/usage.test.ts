@@ -1,44 +1,35 @@
 import { randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
+import { createLogger } from '../../config/logger.js';
 import { engine, fixture } from '../../pdf/fixtures.js';
 import { createPdfSigner } from '../index.js';
-import { der, DerError, octets, oid, sequence } from '../der.js';
+import { der, DerError, octets } from '../der.js';
 import { readPdfSigning } from '../settings.js';
-import { SELF_MADE, wrongUse } from '../usage.js';
+import { startPdfSigner } from '../start.js';
+import { checkUse, SELF_MADE } from '../usage.js';
 import { extension, identity, keyPem, pem } from './certificates.js';
+import { bits, constraints, keyUsage, kinds, purposes } from './kinds.js';
 import { takeApart, withFiles } from './judge.js';
 
-const bits = (unused: number, ...bytes: number[]) => der(0x03, Buffer.from([unused, ...bytes]));
-const keyUsage = (value: Buffer) => extension('2.5.29.15', value);
-const purposes = (...names: string[]) => extension('2.5.29.37', sequence(...names.map(oid)));
-const constraints = (...parts: Buffer[]) => extension('2.5.29.19', sequence(...parts));
-const website = '1.3.6.1.5.5.7.3.1', visitor = '1.3.6.1.5.5.7.3.2', programs = '1.3.6.1.5.5.7.3.3', timestamps = '1.3.6.1.5.5.7.3.8';
 const use = (extensions: Buffer[]) => { const it = identity('Example', { extensions }); return readPdfSigning({ certificate: pem(it), key: keyPem(it) }, () => false); };
 
-it.each<[string, Buffer[]]>([
-  ['signatures and contents', [constraints(), keyUsage(bits(6, 0xc0))]],
-  ['signatures only', [keyUsage(bits(7, 0x80))]],
-  ['contents only', [keyUsage(bits(6, 0x40))]],
-  ['documents', [keyUsage(bits(6, 0xc0)), purposes('1.3.6.1.5.5.7.3.36')]],
-  ['documents, as Adobe names them', [purposes('1.2.840.113583.1.1.5')]],
-  ['email and visitors of websites', [keyUsage(bits(5, 0xe0)), purposes(visitor, '1.3.6.1.5.5.7.3.4')]],
-  ['everything', [purposes('2.5.29.37.0')]],
-  ['nothing in particular', []],
-  ['no authority, said in the long way', [constraints(der(0x01, Buffer.from([0])))]],
-])('takes a certificate for %s', (_, extensions) => { expect(use(extensions)).toBeDefined(); });
+it.each(kinds)('answers $ours to a certificate for: $name', async ({ extensions, ours, unsure = [], warned = false }) => {
+  if (ours === 'no') {
+    // The message says what to do.
+    expect(() => use(extensions)).toThrow(/CA:TRUE|neither digitalSignature nor nonRepudiation|only for something else/);
+    expect(() => use(extensions)).toThrow(SELF_MADE);
+    return;
+  }
+  const lines: { message: string; purpose?: string }[] = [];
+  (await startPdfSigner(use(extensions)!, createLogger(line => lines.push(JSON.parse(line) as typeof lines[number])))).stop();
+  expect(lines.filter(({ message }) => message === 'pdf_signing_certificate_unknown_purpose').map(({ purpose }) => purpose)).toEqual(unsure);
+  expect(lines.some(({ message }) => message === 'pdf_signing_certificate_without_non_repudiation')).toBe(warned);
+  expect(lines).toHaveLength(unsure.length + Number(warned));
+});
 
-it.each<[string, Buffer[], string]>([
-  ['key encryption', [keyUsage(bits(5, 0x20))], 'neither digitalSignature nor nonRepudiation'],
-  ['no use at all', [keyUsage(bits(0))], 'neither digitalSignature nor nonRepudiation'],
-  ['websites', [keyUsage(bits(5, 0xa0)), purposes(website, visitor)], 'only for something else'],
-  ['programs', [keyUsage(bits(7, 0x80)), purposes(programs)], 'only for something else'],
-  ['timestamps', [keyUsage(bits(6, 0xc0)), purposes(timestamps)], 'only for something else'],
-  ['an authority', [constraints(der(0x01, Buffer.from([0xff]))), keyUsage(bits(0, 0xc6))], 'CA:TRUE'],
-  ['an authority without a usage', [constraints(der(0x01, Buffer.from([0xff])))], 'CA:TRUE'],
-])('refuses a certificate for %s, and says what to do', (_, extensions, reason) => {
-  expect(() => use(extensions)).toThrow(reason);
-  expect(() => use(extensions)).toThrow(SELF_MADE);
+it('takes "no authority" also when it is said in the long way', () => {
+  expect(use([constraints(der(0x01, Buffer.from([0])))])).toBeDefined();
 });
 
 it.each<[string, Buffer[]]>([
@@ -48,6 +39,7 @@ it.each<[string, Buffer[]]>([
   ['cut off', [extension('2.5.29.15', Buffer.from([3, 2, 6]))]],
   ['with an impossible number of unused bits', [keyUsage(bits(9, 0xc0))]],
   ['empty', [extension('2.5.29.37', Buffer.alloc(0))]],
+  ['without any purpose in it', [purposes()]],
 ])('refuses an extension that comes %s', (_, extensions) => {
   expect(() => use(extensions)).toThrow('PDF_SIGNING_CERTIFICATE contains');
 });
@@ -75,11 +67,11 @@ it('the command of the guide makes a certificate that works', async () => {
 }, 30_000);
 
 it('survives every generated change of the extensions', () => {
-  const { raw } = identity('Example', { extensions: [constraints(), keyUsage(bits(6, 0xc0)), purposes(website, '1.3.6.1.5.5.7.3.36')] }).certificate;
+  const { raw } = identity('Example', { extensions: [constraints(), keyUsage(bits(6, 0xc0)), purposes('1.3.6.1.5.5.7.3.1', '1.3.6.1.4.1.99999.7')] }).certificate;
   for (let round = 0; round < 5000; round++) {
     const bad = Buffer.from(raw);
     for (let times = randomInt(1, 4); times; times--) bad[randomInt(bad.length)] = randomInt(256);
-    try { expect(['string', 'undefined']).toContain(typeof wrongUse(bad)); }
+    try { expect(checkUse(bad).unsure).toBeInstanceOf(Array); }
     catch (error) { expect(error).toBeInstanceOf(DerError); }
   }
 });
