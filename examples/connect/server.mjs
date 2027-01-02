@@ -141,12 +141,7 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
     for (const file of (await readdir(signedFolder)).filter(file => /^evt_\w+\.json$/.test(file))) try {
       const path = join(signedFolder, file), event = JSON.parse(await readFile(path, 'utf8')), now = Date.now() / 1000;
       const { customerId, requestId, record } = event, wait = Math.min(10 * 2 ** event.tries, 3600);
-      if (now < event.nextTry) continue;
-      if (now - event.savedAt > 3 * 24 * 3600) {
-        await rename(path, path.replace('.json', '.failed'));
-        console.error(`GIVEN UP after three days: ${requestId} of ${customerId}. Look at ${file.replace('.json', '.failed')} in ${signedFolder}`);
-        continue;
-      }
+      if (now < event.nextTry && event.nextTry <= now + 3600) continue; // further away only when the clock of this computer was wrong
       await writeWhole(path, { ...event, tries: event.tries + 1, nextTry: now + wait });
       try {
         // guide: fetch
@@ -155,7 +150,13 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
         await writeFile(join(signedFolder, requestId + '.pdf'), sealed);
         await rename(path, path.replace('.json', '.done'));
         console.log(`Signed: ${record}, ${sealed.length} bytes, ${requestId}.pdf in ${signedFolder}`);
-      } catch (error) { console.error(`${requestId} is tried again in ${wait} seconds: ${error.message}`); }
+      } catch (error) {
+        // Only after a try: this program may have been off for days.
+        if (now - event.savedAt > 3 * 24 * 3600) {
+          await rename(path, path.replace('.json', '.failed'));
+          console.error(`GIVEN UP after three days: ${requestId} of ${customerId}. Look at ${file.replace('.json', '.failed')} in ${signedFolder}: ${error.message}`);
+        } else console.error(`${requestId} is tried again in ${wait} seconds: ${error.message}`);
+      }
     } catch (error) { console.error(`${file}: ${error.message}`); }
   }
   // In your software: a job queue, or a job that runs every minute.

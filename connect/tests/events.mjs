@@ -16,18 +16,26 @@ const { file, run, breaks } = {
     ['the private files', 'process.umask(0o077);', '', linux],
     ['waiting longer', 'nextTry: now + wait }', 'nextTry: 0 }'],
     ['giving up', 'now - event.savedAt > 3 * 24 * 3600', 'false'],
+    ['a try before giving up', 'if (now < event.nextTry && event.nextTry <= now + 3600)', 'if (now < event.nextTry && event.nextTry <= now + 3600 || now - event.savedAt > 259200)'],
+    ['the clock that was wrong', ' && event.nextTry <= now + 3600', ''],
     ['the same event at the same moment', ["`${path}.${randomUUID()}.new`", 'if (!stored()) throw error;'], ["path + '.new'", 'throw error;']]] },
   php: { file: 'server.php', run: 'php', breaks: [
     ['reading without leaving a file', 'if (!$change && !is_file($path)) {', 'if (false) {'],
     ['the check of the folder', 'fileperms($folder) & 0022', 'false', linux],
     ['the private files', 'umask(0077);', '', linux],
     ['waiting longer', "'nextTry' => time() + $wait]", "'nextTry' => 0]"],
-    ['giving up', "time() - $event['savedAt'] > 3 * 24 * 3600", 'false']] },
+    ['giving up', "time() - $event['savedAt'] > 3 * 24 * 3600", 'false'],
+    ['a try before giving up', "$event['nextTry'] <= time() + 3600) {", "$event['nextTry'] <= time() + 3600 || time() - $event['savedAt'] > 259200) {"],
+    ['the clock that was wrong', " && $event['nextTry'] <= time() + 3600", ''],
+    ['the check that it is a folder', ' || !is_dir($folder)', ''],
+    ['the check of the home folder', "!$home || !is_dir($home)", 'false']] },
   python: { file: 'server.py', run: 'python', breaks: [
     ['the check of the folder', 'found.st_uid != os.getuid() or found.st_mode & 0o022', 'False', linux],
     ['the private files', 'os.umask(0o077)', 'pass', linux],
     ['waiting longer', '"nextTry": now + wait}', '"nextTry": 0}'],
     ['giving up', 'now - event["savedAt"] > 3 * 24 * 3600', 'False'],
+    ['a try before giving up', 'if now < event["nextTry"] <= now + 3600:', 'if now < event["nextTry"] <= now + 3600 or now - event["savedAt"] > 259200:'],
+    ['the clock that was wrong', 'event["nextTry"] <= now + 3600', 'event["nextTry"]'],
     ['the same event at the same moment', ['f".{uuid.uuid4()}.new"', 'if not stored():'], ['".new"', 'if True:']]] },
 }[language];
 
@@ -64,17 +72,23 @@ function send(event, customer = 'customer-1', signedWith = secret) {
 const completed = (id, requestId) => ({ id, type: 'request.completed', data: { requestId, metadata: { record: 'flat-4' } } });
 
 async function check(program) {
-  // A folder that others can change is refused.
-  if (linux) {
-    const home = mkdtempSync('dist/events/open-');
-    mkdirSync(home + '/.osedocsign-example');
-    chmodSync(home + '/.osedocsign-example', 0o777);
+  const refuses = async (home, why, sentence) => {
     const it = start(program, home);
     await Promise.race([it.ended, until('the address', () => it.said.includes('Open http'))]);
     const { code, said } = it;
     await it.end();
-    assert.ok(code, 'it starts with a folder that others can change');
-    assert.match(said, /Other users of this computer can change the folder/);
+    assert.ok(code, 'it starts with ' + why);
+    assert.match(said, sentence);
+  };
+  const other = mkdtempSync('dist/events/file-');
+  writeFileSync(other + '/.osedocsign-example', '');
+  await refuses(other, 'a file where the folder should be', /\.osedocsign-example/);
+  if (language === 'php') await refuses('', 'no home folder', /finds no home folder/);
+  if (linux) {
+    const open = mkdtempSync('dist/events/open-');
+    mkdirSync(open + '/.osedocsign-example');
+    chmodSync(open + '/.osedocsign-example', 0o777);
+    await refuses(open, 'a folder that others can change', /Other users of this computer can change the folder/);
   }
   const home = mkdtempSync('dist/events/home-'), folder = home + '/.osedocsign-example', all = () => readdirSync(home, { recursive: true }).length;
   const it = start(program, home);
@@ -89,30 +103,36 @@ async function check(program) {
     for (let i = 0; i < 20; i++) assert.equal(await send(completed('evt_stranger', 'req_good'), 'nobody-' + i, stranger), 400);
     assert.equal(all(), before, 'unsigned calls made files');
 
-    // One event, many times at once. An event from four days ago waits as well.
-    const old = { customerId: 'customer-1', requestId: 'req_old', record: 'flat-4', savedAt: Date.now() / 1000 - 4 * 24 * 3600, tries: 80, nextTry: 0 };
-    writeFileSync(folder + '/evt_old.json', JSON.stringify(old));
+    asked.length = 0;
+    // The program was off for four days: one of these can still be finished, the other one cannot. For the third one, the clock was five hours ahead.
+    const now = Math.floor(Date.now() / 1000), put = (name, more) => writeFileSync(`${folder}/evt_${name}.json`, JSON.stringify({ customerId: 'customer-1', record: name, savedAt: now, tries: 0, nextTry: 0, ...more }));
+    put('old', { requestId: 'req_old', savedAt: now - 4 * 24 * 3600 });
+    put('late', { requestId: 'req_good', savedAt: now - 4 * 24 * 3600 });
+    put('ahead', { requestId: 'req_good', tries: 1, nextTry: now + 5 * 3600 });
+    // One event, many times at once.
     for (let round = 0; round < 5; round++) {
       const answers = await Promise.all(Array.from({ length: 5 }, () => send(completed('evt_good' + round, 'req_good'))));
       assert.deepEqual([...new Set(answers)], [204], it.said.slice(-1000));
     }
     assert.equal(await send(completed('evt_never', 'req_never')), 204);
-    asked.length = 0;
     await until('the signed PDFs', () => it.said.match(/Signed: flat-4/g)?.length === 5);
+    await pause(6000);
+    for (const name of ['late', 'ahead']) assert.match(it.said, new RegExp('Signed: ' + name), `${name} was not finished`);
     assert.equal(readFileSync(folder + '/req_good.pdf', 'latin1'), pdf);
     if (linux) {
       assert.equal(statSync(folder).mode & 0o777, 0o700);
-      for (const name of readdirSync(folder)) if (name !== 'evt_old.failed') assert.equal(statSync(`${folder}/${name}`).mode & 0o777, 0o600, name + ' can be read by others');
+      for (const name of readdirSync(folder)) if (!/^evt_(old|late|ahead)/.test(name)) assert.equal(statSync(`${folder}/${name}`).mode & 0o777, 0o600, name + ' can be read by others');
     }
     // Nobody can finish these two: one is tried less and less often, and the old one is given up.
     await until('the end of the old one', async () => it.said.includes('GIVEN UP') || (await pause(500), it.said.match(/req_old is tried/g)?.length));
     assert.match(it.said, /GIVEN UP after three days: req_old of customer-1/);
     assert.ok(existsSync(folder + '/evt_old.failed'));
+    assert.equal(asked.filter(path => path.includes('req_old')).length, 1, 'one try before it is given up');
     await pause(22_000);
     const tries = asked.filter(path => path.includes('req_never')).length;
-    assert.ok(tries >= 2 && tries <= 3, `tried ${tries} times in about 25 seconds`);
+    assert.ok(tries >= 2 && tries <= 3, `tried ${tries} times in about half a minute`);
     assert.equal(it.said.match(/GIVEN UP/g).length, 1);
-    assert.equal(it.said.match(/Signed: /g).length, 5, 'an event was handled twice');
+    assert.equal(it.said.match(/Signed: /g).length, 7, 'an event was handled twice');
   } finally { await it.end(); }
 }
 

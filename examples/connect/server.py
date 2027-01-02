@@ -157,11 +157,7 @@ def fetch_signed():
         try:
             event, now = json.loads(path.read_text()), time.time()
             request_id, customer_id, wait = event["requestId"], event["customerId"], min(10 * 2 ** event["tries"], 3600)
-            if now < event["nextTry"]:
-                continue
-            if now - event["savedAt"] > 3 * 24 * 3600:
-                failed = path.replace(path.with_suffix(".failed"))
-                print(f"GIVEN UP after three days: {request_id} of {customer_id}. Look at {failed}", file=sys.stderr, flush=True)
+            if now < event["nextTry"] <= now + 3600:  # further away only when the clock of this computer was wrong
                 continue
             write_whole(path, {**event, "tries": event["tries"] + 1, "nextTry": now + wait})
             try:
@@ -172,7 +168,12 @@ def fetch_signed():
                 path.replace(path.with_suffix(".done"))
                 print(f"Signed: {event['record']}, {len(sealed)} bytes, {request_id}.pdf in {signed_folder}", flush=True)
             except Exception as error:
-                print(f"{request_id} is tried again in {wait} seconds: {error}", file=sys.stderr, flush=True)
+                # Only after a try: this program may have been off for days.
+                if now - event["savedAt"] > 3 * 24 * 3600:
+                    failed = path.replace(path.with_suffix(".failed"))
+                    print(f"GIVEN UP after three days: {request_id} of {customer_id}. Look at {failed}: {error}", file=sys.stderr, flush=True)
+                else:
+                    print(f"{request_id} is tried again in {wait} seconds: {error}", file=sys.stderr, flush=True)
         except Exception as error:
             print(f"{path.name}: {error}", file=sys.stderr, flush=True)
 

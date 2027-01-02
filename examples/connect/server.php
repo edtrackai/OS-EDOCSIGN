@@ -21,11 +21,19 @@ $publicUrl = getenv('PUBLIC_URL');
 /** A folder that only you can use. In the folder for temporary files, other users of this computer could read the PDFs or add events. */
 function private_folder(): string
 {
-    $folder = (getenv('HOME') ?: getenv('USERPROFILE')) . '/.osedocsign-example';
-    is_dir($folder) || mkdir($folder, 0700);
-    // On Windows the home folder is private already. A new file shows who runs this program.
-    if (PHP_OS_FAMILY !== 'Windows' && (fileowner($folder) !== fstat(tmpfile())['uid'] || fileperms($folder) & 0022)) {
-        error_log("Other users of this computer can change the folder $folder. Remove it, or name another home folder in HOME.");
+    $home = getenv('HOME') ?: getenv('USERPROFILE');
+    $folder = $home . '/.osedocsign-example';
+    $wrong = null;
+    if (!$home || !is_dir($home)) {
+        $wrong = 'This program finds no home folder. Name one in HOME.';
+    } elseif (!file_exists($folder) && !mkdir($folder, 0700) || !is_dir($folder)) {
+        $wrong = "$folder is not a folder, or cannot be made. Remove it, or name another home folder in HOME.";
+    } elseif (PHP_OS_FAMILY !== 'Windows' && (fileowner($folder) !== fstat(tmpfile())['uid'] || fileperms($folder) & 0022)) {
+        // On Windows the home folder is private already. A new file shows who runs this program.
+        $wrong = "Other users of this computer can change the folder $folder. Remove it, or name another home folder in HOME.";
+    }
+    if ($wrong) {
+        error_log($wrong);
         http_response_code(500);
         exit(1);
     }
@@ -203,14 +211,8 @@ function fetch_signed(Signing $signing, string $folder): void
             $event = json_decode(file_get_contents($file), true, flags: JSON_THROW_ON_ERROR);
             ['customerId' => $customerId, 'requestId' => $requestId, 'record' => $record] = $event;
             $wait = min(10 * 2 ** $event['tries'], 3600);
-            if (time() < $event['nextTry']) {
-                continue;
-            }
-            if (time() - $event['savedAt'] > 3 * 24 * 3600) {
-                $failed = str_replace('.json', '.failed', $file);
-                rename($file, $failed);
-                error_log("GIVEN UP after three days: $requestId of $customerId. Look at $failed");
-                continue;
+            if (time() < $event['nextTry'] && $event['nextTry'] <= time() + 3600) {
+                continue; // further away only when the clock of this computer was wrong
             }
             write_whole($file, [...$event, 'tries' => $event['tries'] + 1, 'nextTry' => time() + $wait]);
             try {
@@ -223,7 +225,14 @@ function fetch_signed(Signing $signing, string $folder): void
                 rename($file, str_replace('.json', '.done', $file));
                 echo "Signed: $record, " . strlen($sealed) . " bytes, $requestId.pdf in $folder\n";
             } catch (Throwable $error) {
-                error_log("$requestId is tried again in $wait seconds: " . $error->getMessage());
+                // Only after a try: this program may have been off for days.
+                if (time() - $event['savedAt'] > 3 * 24 * 3600) {
+                    $failed = str_replace('.json', '.failed', $file);
+                    rename($file, $failed);
+                    error_log("GIVEN UP after three days: $requestId of $customerId. Look at $failed: " . $error->getMessage());
+                } else {
+                    error_log("$requestId is tried again in $wait seconds: " . $error->getMessage());
+                }
             }
         } catch (Throwable $error) {
             error_log(basename($file) . ': ' . $error->getMessage());
