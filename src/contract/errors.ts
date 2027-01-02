@@ -106,7 +106,8 @@ export class EsignError extends Error {
         code: this.code,
         message: this.message,
         ...(requestId ? { requestId } : {}),
-        ...(this.issues ? { issues: this.issues } : {}),
+        // Nobody reads more of them, and a long answer costs time and memory.
+        ...(this.issues ? { issues: this.issues.slice(0, 50) } : {}),
       },
     };
   }

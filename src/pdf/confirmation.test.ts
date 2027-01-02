@@ -49,9 +49,9 @@ it('collapses padded certificate text and indents all continuation lines', async
       const items = (await (await doc.getPage(i)).getTextContent()).items;
       lines.push(...items.filter(item => 'str' in item));
     }
-    expect(lines.some(item => item.str === 'Example agreement')).toBe(true);
+    expect(lines.some(item => item.str === 'Title: “Example agreement”')).toBe(true);
     expect(lines.some(item => item.str.includes('Signer Name'))).toBe(true);
-    const browser = lines.find(item => item.str.startsWith('User-agent reported by the client: Browser release'));
+    const browser = lines.find(item => item.str.startsWith('User-agent reported by the client: “Browser release'));
     expect(browser?.transform[4]).toBeCloseTo(42);
     const continuation = lines.find(item => item.str.includes('CONTINUATIONMARK'));
     expect(continuation?.transform[4]).toBeCloseTo(58);

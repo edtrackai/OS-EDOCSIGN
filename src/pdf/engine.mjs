@@ -902,7 +902,7 @@ async function seal(pdf, geometries) {
   const certificateName = value => printedName(String(value).replace(/[\s\p{White_Space}]+/gu, ' ').trim());
   write('Certificate of recorded electronic signatures');
   write('The service records signing-link use, submitted signatures and statements. The service has not verified the identities of the people using the links.');
-  write(input.title); write(`Request: ${input.requestId}`); write(`Last signature recorded by the service: ${input.allSignedAt} UTC`);
+  write(`Title: “${input.title}”`); write(`Request: ${input.requestId}`); write(`Last signature recorded by the service: ${input.allSignedAt} UTC`);
   write(`Account recorded by the service: ${certificateName(input.account.name)} (${input.account.id})`);
   // A filled-in PDF was never uploaded. The service made it from a template, and that is what people signed.
   const made = input.evidence.find(event => event.type === 'created')?.template, filled = made?.values && made;
@@ -949,8 +949,8 @@ async function seal(pdf, geometries) {
       const lines = value.split('\n');
       for (const [index, line] of lines.entries()) write(`Filled in for ${blank}${lines.length > 1 ? `, line ${index + 1}` : ''}: “${line}”`);
     }
-    if (event.reason) write(`Reason: ${event.reason}`);
-    if (event.userAgent) write(`User-agent reported by the client: ${event.userAgent}`);
+    if (event.reason) write(`Reason: “${event.reason}”`);
+    if (event.userAgent) write(`User-agent reported by the client: “${event.userAgent}”`);
     if (event.statement) {
       write(`Name recorded with acceptance: ${certificateName(event.statement.agreedBy)}; Version: ${event.statement.version}`);
       write(event.statement.text);

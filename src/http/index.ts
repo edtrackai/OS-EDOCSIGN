@@ -33,7 +33,26 @@ export interface OfficeUploadLimits { readonly total: number; readonly perAccoun
 
 const descriptionJson = JSON.stringify(openapi());
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
-const json = express.json({ limit: '2mb', inflate: false });
+/**
+ * Whoever sends a body makes everybody wait while it is read and checked, also without a login. So each route takes no more
+ * than its largest lawful body, and the number of values is counted before anything is made from them.
+ */
+const BODY_LIMITS = { code: 1024, ordinary: 256 * 1024, drawing: c.LIMITS.signatureImageChars + 100_000 } as const;
+export const BODY_VALUES = 5000;
+function fewValues(_req: unknown, _res: unknown, bytes: Buffer, encoding: string): void {
+  if (encoding !== 'utf-8') throw new Error('JSON has to be UTF-8');
+  let text = false, values = 0;
+  for (let at = 0; at < bytes.length; at++) {
+    const byte = bytes[at];
+    if (text) { if (byte === 0x5c) at++; else if (byte === 0x22) text = false; }
+    else if (byte === 0x22) text = true;
+    // A comma, { or [ comes before every value but the first.
+    else if ((byte === 0x2c || byte === 0x7b || byte === 0x5b) && ++values > BODY_VALUES) throw new Error('Too many values');
+  }
+}
+type BodyKind = keyof typeof BODY_LIMITS;
+const bodyReader = (kind: BodyKind) => express.json({ limit: BODY_LIMITS[kind], inflate: false, verify: fewValues });
+const bodyReaders = { code: bodyReader('code'), ordinary: bodyReader('ordinary'), drawing: bodyReader('drawing') };
 const filenameSchema = z.object({ filename: z.string().max(1024).default('document.pdf') }).strict();
 const empty = z.object({}).strict();
 
@@ -136,11 +155,13 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
-function readBody(req: Request, res: Response): Promise<void> {
-  return new Promise((resolve, reject) => json(req, res, error => {
+function readBody(req: Request, res: Response, kind: BodyKind = 'ordinary'): Promise<void> {
+  return new Promise((resolve, reject) => bodyReaders[kind](req, res, (error?: unknown) => {
     if (!error) return resolve();
     const type = (error as { type?: string }).type;
-    reject(new c.EsignError(type === 'entity.parse.failed' ? 'invalid_json' : 'invalid_request'));
+    if (type === 'entity.parse.failed') return reject(new c.EsignError('invalid_json'));
+    reject(new c.EsignError('invalid_request', type === 'entity.too.large' || type === 'entity.verify.failed'
+      ? { issues: [{ path: 'body', message: `Send UTF-8 with at most ${BODY_LIMITS[kind]} bytes and ${BODY_VALUES} values` }] } : undefined));
   }));
 }
 
@@ -199,11 +220,11 @@ function boundedAnswers(limits: OfficeLimits) {
 
 function boundedBodyReader(limits: { readonly total: number; readonly ms: number }) {
   const take = boundedPlaces(limits.total);
-  return async (req: Request, res: Response, places: Places): Promise<void> => {
+  return async (req: Request, res: Response, places: Places, kind?: BodyKind): Promise<void> => {
     const release = take(places);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([readBody(req, res), new Promise<never>((_, reject) => {
+      await Promise.race([readBody(req, res, kind), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new c.EsignError('invalid_request')), limits.ms);
       })]);
     } finally {
@@ -334,7 +355,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
-  const readLinkBody = (req: Request, res: Response, address: string) => linkBody(req, res, [[address, linkBodyLimits.perAddress]]);
+  const readLinkBody = (req: Request, res: Response, address: string, kind?: BodyKind) => linkBody(req, res, [[address, linkBodyLimits.perAddress]], kind);
   const active=new Map<Promise<unknown>,Record<string,unknown>>();
   let draining=false;
   function trackTask<T>(work:Promise<T>,operation:Record<string,unknown>={kind:'download_cleanup'}):Promise<T>{
@@ -592,11 +613,14 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
       if (name === 'startOffice') {
         parse(empty, req.query);
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
-        await readLinkBody(req, res, ip);
-        const { code } = parse(c.StartOfficeSessionSchema, req.body);
-        try { send(res, route.status, await office.start(code)); }
-        catch (error) {
-          throw error instanceof c.EsignError && error.code === 'office_session_ended' ? await sessionEnded() : error;
+        try {
+          await readLinkBody(req, res, ip, 'code');
+          send(res, route.status, await office.start(parse(c.StartOfficeSessionSchema, req.body).code));
+        } catch (error) {
+          if (!(error instanceof c.EsignError) || error.status >= 500) throw error;
+          // What is not even a code counts as a refused attempt too.
+          const ended = await sessionEnded();
+          throw error.code === 'office_session_ended' ? ended : error;
         }
         return;
       }
@@ -688,7 +712,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
       parse(empty, req.query);
       if (route.method !== 'GET'&&name!=='keepPlacement') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
-        await readLinkBody(req, res, rateAddress(network.ip));
+        await readLinkBody(req, res, rateAddress(network.ip), name === 'submitSignature' ? 'drawing' : 'ordinary');
       } else rejectBody(req);
       if (name === 'readSigningDocument' || name === 'readPlacementDocument' || name === 'readSignedFile') {
         const file=name==='readSignedFile'?parse(c.SignedFileSchema,req.params.file):undefined;
