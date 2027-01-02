@@ -88,6 +88,15 @@ refuses() {
   echo "refused as it should: $expected"
 }
 
+# A block of commands in the guide: the first one after the heading that has the text.
+block() { # FILE HEADING TEXT
+  awk -v heading="$2" -v text="$3" '
+    /^```/ { if (code) { if (wanted && index(all, text)) { printf "%s", all; found = 1; exit } code = 0 } else { code = 1; all = "" } next }
+    /^#/ && !code { wanted = ($0 ~ "^#+ " heading "$") }
+    code { all = all $0 "\n" }
+    END { if (!found) exit 1 }' "$repository/$1" || wrong "the guide has no block with $3 under $2"
+}
+
 # --- watching for secrets ---
 start_watch() {
   # The output of the watcher itself may belong to this user.

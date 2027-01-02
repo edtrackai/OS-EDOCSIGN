@@ -61,13 +61,19 @@ Not tested on physical phones, with screen readers, with a commercial email prov
 
 ## Running it
 
-Use Git, Node 22, pnpm 10.14.0, Docker, Docker Compose and curl. Start with 2 GiB of memory for the service, plus memory for PostgreSQL, and measure your workload. Two PDF workers may each use up to 384 MiB of heap; simultaneous uploads, downloads and the runtime require additional memory. Clone the repository into a new directory, enter it, and run the local trial. Ports 3000 and 8025 must be free. On Windows, run the commands in Git Bash, which comes with Git.
+Use Git, Node 22, pnpm 10.14.0, Docker, Docker Compose and curl. Start with 2 GiB of memory for the service, plus memory for PostgreSQL, and measure your workload. Two PDF workers may each use up to 384 MiB of heap; simultaneous uploads, downloads and the runtime require additional memory. Clone the repository into a new directory, enter it, and run the local trial. On Windows, run the commands in Git Bash, which comes with Git.
 
 ```sh
 git clone https://github.com/edtrackai/OS-EDOCSIGN.git
 cd OS-EDOCSIGN
 bash scripts/compose-demo.sh
 ```
+
+It uses the ports 3000 and 8025 of your computer, and looks at both before it builds anything. If one is taken, it says which one, and you choose others:
+`TRIAL_PORT=3100 TRIAL_MAIL_PORT=8125 bash scripts/compose-demo.sh`. Your choice stays in `.env`. The script then also prints the one line that the examples below need,
+and wherever this page has the addresses `localhost:3000` and `localhost:8025`, use yours.
+
+**If it stops half-way,** for example because the build has no network, correct that and run the same command again. It goes on with the same keys, and keeps every document that is there already.
 
 The script installs dependencies, builds the container, creates a local `.env` with
 random credentials and starts PostgreSQL 16. It creates separate migration and application database roles, applies migrations using the admin connection and starts the service
@@ -143,7 +149,9 @@ export SIGNING_API_KEY
 node examples/connect/server.mjs
 ```
 
-Open the address that it prints and choose **Documents to sign**, or **Flat 4** for a record with "Send for signing" buttons. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
+Open the address that it prints and choose **Documents to sign**, or **Flat 4** for a record with "Send for signing" buttons. The emails arrive in the mail catcher at http://localhost:8025.
+
+**This is where the trial of the screens ends.** This key cannot ask for results. For a program of your own, make the key in [Connect your software](docs/connect.md#from-nothing-to-the-first-signed-document).
 
 ### Update a local trial
 
@@ -154,8 +162,10 @@ git pull
 docker compose stop app
 docker compose build app
 docker compose run --rm -e ADMIN_DATABASE_URL app migrate
-docker compose up -d app
+docker compose up -d
 ```
+
+If you changed a setting in `.env`, run `docker compose up -d app`. `docker compose restart` does not read that file again. The mail catcher goes on, with the emails it has caught.
 
 This is for the disposable trial only. For a service with real documents, follow [Upgrade](docs/operators.md#upgrade) and make a backup first.
 
@@ -190,8 +200,9 @@ For a machine integration you can set exact boxes with `PUT /v1/signature-reques
 
 To stop the trial, run `docker compose down`. Its database volume and private
 `.env` remain available for later starts. Use `docker compose up -d` to resume them.
-If the Docker image build fails, the script may already have created the database and `.env`. Check Docker's access to the npm registry. Run `docker compose down` from the failed checkout to stop its containers. After correcting the build environment, use a fresh checkout and a unique Compose project name (`export COMPOSE_PROJECT_NAME=osedocsign-trial-2`) to repeat the disposable trial. The script refuses to run if `.env` already exists. Do not delete existing database volumes
-containing real documents. The direct Node setup below also works without building an image.
+If something went wrong, [run the script again](#running-it). It refuses only when it would have to make new keys for a database that
+has documents, which nobody could open any more, or when `.env` was made for another setup. Then it changes nothing. For a second trial beside the first one use another folder, a name of its own
+(`export COMPOSE_PROJECT_NAME=osedocsign-trial-2`) and other ports. Never delete a database volume with real documents. The direct Node setup below also works without building an image.
 
 For a real deployment use an HTTPS public origin, a trusted SMTP server and a database role
 without ownership or row-security bypass. Set `TRUST_PROXY` only to the number of trusted proxy
@@ -219,6 +230,7 @@ what it says and run it again: it goes on with the same keys. After that there i
 
 ```sh
 sudo osedocsign status
+sudo osedocsign check-mail you@example.com      # sends a test email
 sudo osedocsign allow https://app.example.com   # your software may show the screens
 sudo osedocsign export signing.backup           # a backup with a password, for another computer
 sudo osedocsign upgrade VERSION
@@ -228,6 +240,7 @@ It makes a backup every day, on the same server. **Copy an `export` to another c
 the keys, and `restore` turns it back into a running service on an empty server.
 
 Is there a web server on that computer already? Answer `behind`, and the script prints the lines for nginx or Caddy.
+**Read [Your first day](docs/operators.md#your-first-day) before you begin:** which server is enough, how the emails arrive, and how a good installation looks.
 [A server made with the script](docs/operators.md#a-server-made-with-the-script) explains everything else: installing
 without questions, restoring, going back after an upgrade, several installations and removing one.
 
@@ -246,6 +259,8 @@ If you already have Docker, the equivalent command is:
 ```sh
 docker run --rm -d --name osedocsign-mail -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit:v1.27.8
 ```
+
+If the local trial from above is running, it has the ports 3000 and 8025 already. Stop it first with `docker compose down`, which keeps its documents.
 
 From the project directory:
 

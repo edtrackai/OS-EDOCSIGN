@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# "Your first day" in docs/operators.md: every block of it runs as it stands there, with the systemd and the SSH server of this machine.
+# This machine is also the other computer that fetches the backups. Only in between there is no real internet.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+guide=docs/operators.md
+folder=/opt/osedocsign
+echo "127.0.0.1 signing.example.com" | sudo tee -a /etc/hosts >/dev/null
+start_mail
+override "$space/for-machine"
+sudo mkdir -p "$folder"
+sudo cp "$space/for-machine/compose.override.yaml" "$folder/"
+answers_for "$space/answers" 'PRODUCT=My product'
+sudo bash "$repository/server/osedocsign.sh" install --answers "$space/answers" --local >"$space/installed" || { grep -v '^Key: ' "$space/installed"; wrong 'the installation failed'; }
+
+step 'How a good installation looks'
+sudo osedocsign backup
+sudo osedocsign status | tee "$space/status"
+block "$guide" 'How a good installation looks' 'Running:' >"$space/shown"
+[ "$(wc -l <"$space/shown")" = 9 ]
+# What stays the same in every line: everything that is no number, no name of a file and no date.
+words() { sed -E 's/[0-9][0-9.]*|X\.Y\.Z/N/g; s/(daily|manual)-[a-zN]*\.backup/FILE/; s/N(-N)+/DATE/g; s/N:N/TIME/g; s/ +$//' "$1"; }
+diff <(words "$space/shown") <(words "$space/status") || wrong 'the guide shows something else than the command'
+
+step 'Emails that arrive'
+before=$(mails)
+bash -e <(block "$guide" 'Emails that arrive' check-mail)
+[ "$(mails you@example.com)" = 1 ] && [ "$(mails)" = $((before + 1)) ] || wrong 'the test email did not arrive'
+id=$(curl --fail --silent http://127.0.0.1:8025/api/v1/messages | jq -r '[.messages[]|select(.To[0].Address=="you@example.com")][0].ID')
+curl --fail --silent "http://127.0.0.1:8025/api/v1/message/$id" | tee "$space/message" | jq -r .Text
+jq -er '.Text|test("only a test.*signing\\.example\\.com sent it on 20")' "$space/message" >/dev/null || wrong 'it does not say what it is'
+if jq -r '.Text+.HTML' "$space/message" | grep -E 'https?:|href'; then wrong 'there is a link in it'; fi
+sudo osedocsign check-mail
+[ "$(mails)" = $((before + 1)) ] || wrong 'an email without an address'
+# What goes wrong, in words that help, and never the password.
+settings=$folder/settings/service.env
+sudo cp "$settings" "$space/good"
+for change in 'SMTP_HOST=missing.example.com|was not found' 'SMTP_PORT=2526|Some hosting companies block mail ports' "SMTP_PASSWORD=${mail_password}x|refused the user name or the password"; do
+  sudo cp "$space/good" "$settings"
+  sudo sed -i "/^${change%%=*}=/d" "$settings"
+  printf '%s\n' "${change%|*}" | sudo tee -a "$settings" >/dev/null
+  sudo osedocsign apply >/dev/null
+  if said=$(sudo osedocsign check-mail you@example.com 2>&1); then wrong 'this cannot work'; fi
+  echo "$said"
+  grep -q "${change##*|}" <<<"$said" || wrong 'it does not say what is wrong'
+  if grep -q -F "$mail_password" <<<"$said"; then wrong 'the password was shown'; fi
+done
+sudo cp "$space/good" "$settings"
+sudo osedocsign apply
+if sudo osedocsign check-mail nobody; then wrong 'this is no address'; fi
+
+step 'How you hear that the service is down'
+block "$guide" 'How you hear that the service is down' readyz | sed "s#^curl #curl --cacert $space/authority.crt #" >"$space/ask"
+sudo cat "$folder/local-authority.crt" >"$space/authority.crt"
+bash -e "$space/ask"
+sudo docker stop osedocsign-db-1 >/dev/null
+if bash -e "$space/ask"; then wrong 'it does not notice that the database is off'; fi
+sudo osedocsign stop
+if bash -e "$space/ask"; then wrong 'it does not notice that the service is off'; fi
+sudo osedocsign start
+
+step 'A backup in another place: the server'
+off='A backup in another place'
+bash -e <(block "$guide" "$off" 'useradd') >"$space/shown-password"
+password=$(tail -n 1 "$space/shown-password")
+[ "${#password}" -ge 12 ] && [ "$(sudo stat -c '%U %a' /root/signing-export-password)" = 'root 600' ] || wrong 'the password is not kept well'
+bash -e <(block "$guide" "$off" 'signing-export.timer')
+systemctl list-timers --no-pager signing-export.timer | grep 'signing-export.service'
+today=signing-$(date -u +%F).backup
+[ "$(sudo stat -c '%U %G %a' "/srv/signing-exports/$today")" = 'root signing-fetch 640' ] || wrong 'others can read or change the export'
+
+step 'And the other computer'
+sudo systemctl start ssh
+bash -e <(block "$guide" "$off" 'ssh-keygen')
+block "$guide" "$off" 'PUBLIC_KEY' | sed "s#PUBLIC_KEY#$(cat ~/.ssh/signing-fetch.pub)#" >"$space/allow"
+bash -e "$space/allow"
+ssh-keyscan signing.example.com >>~/.ssh/known_hosts 2>/dev/null
+bash -e <(block "$guide" "$off" 'mkdir -p ~/signing-copies')
+sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today"
+
+step 'The key that fetches can do nothing else'
+there=signing-fetch@signing.example.com
+may() { sftp -q -b - -i ~/.ssh/signing-fetch "$there" <<<"$1" 2>&1; }
+may "ls $today" | grep "$today" || wrong 'it cannot even look, so this shows nothing'
+echo change >"$space/change"
+cd "$space"
+for try in "put change" "put change $today" "rm $today" "rename $today other" "chmod 777 $today" "get /etc/passwd taken" "get ../../etc/passwd taken"; do
+  if may "$try"; then wrong "it can: $try"; fi
+done
+# Only this folder is there.
+[ "$(may 'ls -1 /' | grep -v '^sftp>')" = "/$today" ] || { may 'ls -1 /'; wrong 'it sees more than this folder'; }
+said=$(ssh -i ~/.ssh/signing-fetch "$there" id </dev/null 2>&1 || true)
+if grep -q uid= <<<"$said"; then wrong 'it can run commands'; fi
+said=$(timeout 10 ssh -i ~/.ssh/signing-fetch -W 127.0.0.1:8025 "$there" <<<$'GET / HTTP/1.0\r\n\r' 2>&1 || true)
+if grep -q HTTP/ <<<"$said"; then wrong 'it reaches programs of the server'; fi
+sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today"
+
+step 'The next nights'
+cd /
+old=signing-$(date -u -d '5 days ago' +%F).backup yesterday=signing-$(date -u -d yesterday +%F).backup
+sudo mv "/srv/signing-exports/$today" "/srv/signing-exports/$old"
+sudo touch -d '5 days ago' "/srv/signing-exports/$old"
+sudo cp -p "/srv/signing-exports/$old" "/srv/signing-exports/$yesterday"
+sudo touch -d yesterday "/srv/signing-exports/$yesterday"
+sudo chown root:signing-fetch "/srv/signing-exports/$yesterday"
+sudo systemctl start signing-export.service
+[ "$(sudo ls /srv/signing-exports | tr '\n' ' ')" = "$yesterday $today " ] || { sudo ls -l /srv/signing-exports; wrong 'the old one is still there, or too much is gone'; }
+rm ~/signing-copies/"$today"
+touch -d '61 days ago' ~/signing-copies/signing-2026-01-01.backup
+line=$(grep -F '0 6 * * * ' "$repository/$guide")
+# As cron does it: a small shell, and the home folder.
+(cd && env -i HOME="$HOME" PATH=/usr/bin:/bin sh -c "${line#0 6 \* \* \* }") || { cat ~/signing-copies/problems.txt; wrong 'the line for cron does not work'; }
+[ ! -s ~/signing-copies/problems.txt ] || { cat ~/signing-copies/problems.txt; wrong 'there was a problem'; }
+[ "$(ls ~/signing-copies | tr '\n' ' ')" = "problems.txt $yesterday $today " ] || { ls -l ~/signing-copies; wrong 'not the right copies'; }
+
+step 'Try the copy'
+cd "$space"
+cp -r "$repository" osedocsign-download
+cp ~/signing-copies/"$today" .
+block "$guide" "$off" check-backup | sed "s/signing-DATE.backup/$today/" >"$space/try"
+printf 'Password of the backup\t%s\n' "$password" >"$space/typed"
+python3 -I "$here/type.py" "$space/typed" bash -e "$space/try" | tee "$space/said"
+grep -q 'The backup is good' "$space/said" || wrong 'the copy cannot be used'

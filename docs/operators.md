@@ -1,13 +1,175 @@
 # Operator procedures
 
+**New here? Begin with [Your first day](#your-first-day).** Everything after that page is for looking things up.
+
 Did you install with `server/osedocsign.sh`? Then read [A server made with the script](#a-server-made-with-the-script). The
-commands in the other sections are for a setup without it.
+commands in the sections after that one are for a setup without it.
 
 Run these commands in the repository directory after the direct Node setup in
 [README.md](../README.md). Use test data first. The private `.env` contains the
 restricted database connection and service keys. The file `.env.admin` contains only the
 migration/administrative database connection. Keep both outside version control
 and restrict access. Replace the sample IDs and reasons with your own values.
+
+## Your first day
+
+For a server made with [the script](../README.md#put-it-on-a-server). Read this page before you rent a server, and do its steps before the first real document.
+
+### Which server is enough
+
+- **4 GB of memory and 10 GB of free disk space to begin with.** That is what we advise, and not a limit that we measured: the automatic checks run on computers with more memory.
+  With less, the build during the installation is the first thing that can fail. Documents stay in the database, and the daily backups of 14 days are on the same disk, so plan
+  about sixteen times the space of your documents.
+- **Linux with a normal (x86-64, "Intel or AMD") processor.** Every version is installed by the checks on Ubuntu 24.04. Other Linux systems should work when they have Docker with Compose 2.30 or newer, but nobody tried them.
+- **ARM was never tried.** Everything that the service is built from exists for ARM too, so it may work. We do not know. Take the normal processor if you can choose.
+- **Look after the server itself:** let it install security updates by itself, sign in with a key and not with a password, and close every port except 22, 80 and 443.
+  Give nobody else an account on it, for the reasons under [Whom you trust](#whom-you-trust).
+
+### Emails that arrive
+
+People sign through links in emails, so this is what most often goes wrong.
+
+1. **Use the mail account of a mail provider**, the one of your company or a service for sending emails. Do not run a mail server of your own for this.
+2. **Look whether the server can reach it.** Many hosting companies block the mail ports 25, 465 and 587 until you ask them. Some mail providers also offer 2525, which is seldom blocked. If a port is blocked, the
+   installation says that the mail server cannot be reached.
+3. **Let your domain say that this provider may send for it.** That is two records in the DNS of the domain in the address of the sender, and your provider shows you their text:
+   **SPF** lists who may send, and **DKIM** is the key that emails are signed with. Without them many emails end among the unwanted ones, or are refused.
+   A third one, **DMARC**, says what should happen with emails that fail both. Large mail services want it from senders of many emails.
+4. **Try it**, best with an address at another company, for example Gmail or Outlook:
+
+```sh
+sudo osedocsign check-mail you@example.com
+```
+
+It signs in to the mail server, sends one test email without any link, and says what is wrong if that fails.
+
+**See whether SPF and DKIM passed:** open the test email and let your mail program show its source. In Gmail this is the menu with three dots, **Show original**, which lists SPF, DKIM and DMARC with `PASS` or `FAIL` at the top.
+In other programs it is called "source" or "headers": look for the line `Authentication-Results` with `spf=pass` and `dkim=pass`. With `fail` or `none` the record is missing or wrong. New records can need some hours.
+
+Your provider also has a limit of emails for each day. Ask for it before you send a table to many people.
+
+### A backup in another place
+
+The daily backups are on the disk of the service. When the server is lost, they are lost too. In this example the server makes one more every night with a password, and another computer of yours
+fetches it. That way the server knows nothing about the place where the copies are, and somebody who breaks into the server cannot delete them there.
+It is for Ubuntu and Debian. First on the server, a user who can only read this one folder, and a password for the files:
+
+```sh
+sudo useradd --system --shell /usr/sbin/nologin signing-fetch
+sudo install -d -o root -g signing-fetch -m 750 /srv/signing-exports
+sudo sh -c 'umask 077; openssl rand -base64 24 > /root/signing-export-password'
+sudo cat /root/signing-export-password
+```
+
+**Write this password down and keep it away from the server and from the copies.** Nobody can open a copy without it. Then what runs every night:
+
+```sh
+sudo tee /usr/local/sbin/signing-export >/dev/null <<'END'
+#!/bin/bash
+set -euo pipefail
+file=/srv/signing-exports/signing-$(date -u +%F).backup
+[ ! -e "$file" ] || exit 0
+/opt/osedocsign/osedocsign export "$file.new" --password-file /root/signing-export-password
+chown root:signing-fetch "$file.new"
+chmod 640 "$file.new"
+mv "$file.new" "$file"
+find /srv/signing-exports -name 'signing-*.backup' -mtime +3 -delete
+END
+sudo chmod 755 /usr/local/sbin/signing-export
+sudo tee /etc/systemd/system/signing-export.service >/dev/null <<'END'
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/signing-export
+END
+sudo tee /etc/systemd/system/signing-export.timer >/dev/null <<'END'
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target
+END
+sudo systemctl daemon-reload
+sudo systemctl enable --now signing-export.timer
+sudo systemctl start signing-export.service
+sudo ls -l /srv/signing-exports
+```
+
+On the other computer, which must be on at night and needs only `sftp` (Linux or a Mac), make a key for this alone, and show its public half:
+
+```sh
+ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/signing-fetch
+cat ~/.ssh/signing-fetch.pub
+```
+
+Back on the server, put that line in the place of `PUBLIC_KEY`. This key can then read the files of the folder, and nothing else: no commands, no other folder, and it can change nothing.
+
+```sh
+echo 'PUBLIC_KEY' | sudo tee /etc/ssh/signing-fetch.keys
+sudo tee /etc/ssh/sshd_config.d/signing-fetch.conf >/dev/null <<'END'
+Match User signing-fetch
+  AuthorizedKeysFile /etc/ssh/signing-fetch.keys
+  AuthenticationMethods publickey
+  ChrootDirectory /srv/signing-exports
+  ForceCommand internal-sftp -R
+  DisableForwarding yes
+END
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+And on the other computer again. The first time `sftp` asks whether it is the right server:
+
+```sh
+mkdir -p ~/signing-copies && cd ~/signing-copies
+sftp -a -i ~/.ssh/signing-fetch signing-fetch@signing.example.com:'signing-*.backup' .
+```
+
+When this works, let it run by itself. Type `crontab -e` and add this line, which fetches what is new each morning at six, deletes copies that are older than 60 days, and writes into `problems.txt` what went wrong:
+
+```text
+0 6 * * * cd ~/signing-copies && { sftp -q -a -i ~/.ssh/signing-fetch signing-fetch@signing.example.com:'signing-*.backup' . && find . -name 'signing-*.backup' -mtime +60 -delete; } >>problems.txt 2>&1
+```
+
+Look there once a week whether the newest file has a date of today or yesterday. The server keeps four days, so a computer that was off for a night misses nothing. Each copy needs as much space as all your documents together.
+
+**Try one of these copies now. A backup that nobody has tried is none.** On a computer with Docker, which must not be the server, [download the program](../README.md#put-it-on-a-server) without installing it, and run:
+
+```sh
+sudo bash osedocsign-download/server/osedocsign.sh check-backup signing-DATE.backup
+```
+
+It asks for the password that you wrote down, restores the copy into a throwaway database, compares every document with its hash and its proof, and sends nothing to anybody. Do this again every few months.
+[Restore on an empty server](#restore-on-an-empty-server) is what you do when you really need it.
+
+### How you hear that the service is down
+
+It starts again by itself after a crash and after a restart of the server. **It tells nobody when it is down.** Only something outside the server can do that. Let a monitoring service, or another computer of yours,
+open this address every five minutes, and write to you when the answer is not 200:
+
+```sh
+curl --fail --silent --show-error --max-time 20 --output /dev/null https://signing.example.com/readyz
+```
+
+It fails when the server, the service, the database or the certificate does not work. It knows nothing about emails that fail, a full disk or a missing backup.
+For these look at `sudo osedocsign status` once a week.
+
+### How a good installation looks
+
+`sudo osedocsign status` shows this, with your own numbers:
+
+```text
+Version X.Y.Z in /opt/osedocsign
+Running: app backup caddy db
+Reached: https://signing.example.com answers on this server
+Certificate until: 2027-04-02
+Failed jobs: none
+Database: 12 MB, version 21
+0 emails, 0 webhook messages and 0 documents to finish are waiting.
+Free space: 31204 MB for backups
+Last good backup: daily-20270102t020114z.backup, 1 MB, 2027-01-02 02:01
+```
+
+All four of `app`, `backup`, `caddy` and `db` must be there; `caddy` is missing if you use a web server of your own. Everything in CAPITAL LETTERS is a problem, and says what to do.
+"Reached" is what the server sees of itself: open the address on a phone without your own network too. Then send one document to yourself and sign it, all the way to the finished file.
 
 ## A server made with the script
 
@@ -102,38 +264,6 @@ If `diff` names a file, do not use the download. The last line is the commit. It
 This finds a download that was damaged, or that came from somewhere else and is not ours. It does not help against somebody who controls the project on GitHub,
 because both copies come from there. If you wrote down the commit of a version earlier and it is another one now, somebody has moved the tag: do not install it.
 
-### When somebody may have read the keys
-
-Before 0.12.0, in every container of the service, also with the Compose examples, a user of the server with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
-On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. The upgrade changes both on a server made with the script. In `compose.yaml`, which is for trials,
-0.12.0 changes the service and 0.16.0 the database. Look who has these numbers:
-
-```sh
-getent passwd 1000 999
-```
-
-If 1000 is yourself and you may use `sudo` anyway, or nobody has these numbers, nobody else could read anything in this way, and the upgrade is enough.
-Think also of a web site or program that runs as this user: whoever broke into it could do the same. If it was somebody else, upgrade first, and then replace
-everything that they could have read. They could also have read or changed the documents, and new keys do not undo that.
-
-| What | How | What stops working |
-|---|---|---|
-| The passwords of the database | `sudo osedocsign new-passwords` | Nothing. The service is off for some seconds. |
-| `SMTP_PASSWORD` | Change it at your mail provider, write it into `settings/service.env`, then `sudo osedocsign apply` | No email goes out in between. |
-| `LINK_KEY` | A new one from `openssl rand -base64 32` into the same file, `apply`, then `sudo osedocsign operator reissue-links` | All links that were sent. Everybody who has to sign, or can still fetch files, gets a new one by email. |
-| `WEBHOOK_ENCRYPTION_KEY` | The same way, and then a [new secret for every webhook address](#proof-verification-and-key-changes), with `revokePrevious` | Webhooks, until each address has its new secret and your software knows it. |
-| `PROOF_SIGNING_KEY` | The same way, and in the same step the old public key into `PROOF_COMPROMISED_PUBLIC_KEYS`, as the [README](../README.md#rotate-or-report-a-compromised-proof-key) shows | Old proofs are reported as made with a key that somebody else may have. |
-| `PDF_SIGNING_KEY` or `PDF_SIGNING_TOKEN`, if you use them | Have the certificate revoked and [put in a new one](#when-the-certificate-ends), or change the token on both sides | Ask who issued the certificate what happens to PDFs that are signed already. |
-
-New keys do not remove what somebody added. Look at `sudo osedocsign products` and `revoke` every key that you do not know, and let your software check
-its webhook addresses. `sudo docker exec osedocsign-db-1 psql -U postgres -c '\du'` lists the roles of the database: there must be only `postgres`, `osedocsign` and `osedocsign_migrator`.
-
-If you go back to a version before 0.12.0, the service has the number 1000 again, and the same user can read the keys again, also the new ones.
-
-The keys of your products and the secret of Caddy need no change: the service keeps only a check value of the first, and makes the second one new with this upgrade.
-These commands are for a server made with the script. Without it, [change the keys in your environment file](#proof-verification-and-key-changes), and the passwords in the database with `ALTER ROLE`.
-Then run `sudo osedocsign backup`. Backups from before still have the old keys in them, and a restore brings those back, except for the passwords of the database.
-
 ### Products, addresses and settings
 
 ```sh
@@ -145,6 +275,7 @@ sudo osedocsign revoke KEY_ID                         # end one key, with the id
 sudo osedocsign allow https://app.example.com         # this website may show the signing screens
 sudo nano /opt/osedocsign/settings/service.env        # the mail account and everything else
 sudo osedocsign apply                                 # use what you changed there
+sudo osedocsign check-mail you@example.com            # see whether emails still go out
 ```
 
 `apply` checks the settings first, and refuses names that the service does not have. Anything else for its containers belongs in [`compose.override.yaml`](#several-installations-and-additions-of-your-own). If they are wrong, the service and the backups go on with the ones from before, and `status` says so. The address of the service cannot
@@ -203,7 +334,7 @@ sudo osedocsign check-backup signing.backup
 
 `export` asks for a password of at least 12 characters, or reads it from the first line of a file: `--password-file FILE`. Spaces belong to the
 password, the end of the line does not. Without a file name the export goes to `/opt/osedocsign/exports`. Copy the file to another
-computer, for example by running `scp you@signing.example.com:signing.backup .` there, and keep the password somewhere else.
+computer, for example by running `scp you@signing.example.com:signing.backup .` there, and keep the password somewhere else. [Your first day](#a-backup-in-another-place) has an example that does this every night.
 **Nobody can open it without the password.** `--plain` leaves the
 password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
 its proof, and writes to nobody. On another computer that has Docker and the downloaded program it is
@@ -380,6 +511,38 @@ sudo docker image ls --format '{{.Repository}}:{{.Tag}}' "${name:?}" | xargs -r 
 if [ "$(sudo readlink -f /usr/local/bin/osedocsign)" = "${folder:?}/osedocsign" ]; then sudo rm /usr/local/bin/osedocsign; fi
 sudo rm -rf "${folder:?}"
 ```
+
+### When somebody may have read the keys
+
+Before 0.12.0, in every container of the service, also with the Compose examples, a user of the server with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
+On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. The upgrade changes both on a server made with the script. In `compose.yaml`, which is for trials,
+0.12.0 changes the service and 0.16.0 the database. Look who has these numbers:
+
+```sh
+getent passwd 1000 999
+```
+
+If 1000 is yourself and you may use `sudo` anyway, or nobody has these numbers, nobody else could read anything in this way, and the upgrade is enough.
+Think also of a web site or program that runs as this user: whoever broke into it could do the same. If it was somebody else, upgrade first, and then replace
+everything that they could have read. They could also have read or changed the documents, and new keys do not undo that.
+
+| What | How | What stops working |
+|---|---|---|
+| The passwords of the database | `sudo osedocsign new-passwords` | Nothing. The service is off for some seconds. |
+| `SMTP_PASSWORD` | Change it at your mail provider, write it into `settings/service.env`, then `sudo osedocsign apply` | No email goes out in between. |
+| `LINK_KEY` | A new one from `openssl rand -base64 32` into the same file, `apply`, then `sudo osedocsign operator reissue-links` | All links that were sent. Everybody who has to sign, or can still fetch files, gets a new one by email. |
+| `WEBHOOK_ENCRYPTION_KEY` | The same way, and then a [new secret for every webhook address](#proof-verification-and-key-changes), with `revokePrevious` | Webhooks, until each address has its new secret and your software knows it. |
+| `PROOF_SIGNING_KEY` | The same way, and in the same step the old public key into `PROOF_COMPROMISED_PUBLIC_KEYS`, as the [README](../README.md#rotate-or-report-a-compromised-proof-key) shows | Old proofs are reported as made with a key that somebody else may have. |
+| `PDF_SIGNING_KEY` or `PDF_SIGNING_TOKEN`, if you use them | Have the certificate revoked and [put in a new one](#when-the-certificate-ends), or change the token on both sides | Ask who issued the certificate what happens to PDFs that are signed already. |
+
+New keys do not remove what somebody added. Look at `sudo osedocsign products` and `revoke` every key that you do not know, and let your software check
+its webhook addresses. `sudo docker exec osedocsign-db-1 psql -U postgres -c '\du'` lists the roles of the database: there must be only `postgres`, `osedocsign` and `osedocsign_migrator`.
+
+If you go back to a version before 0.12.0, the service has the number 1000 again, and the same user can read the keys again, also the new ones.
+
+The keys of your products and the secret of Caddy need no change: the service keeps only a check value of the first, and makes the second one new with this upgrade.
+These commands are for a server made with the script. Without it, [change the keys in your environment file](#proof-verification-and-key-changes), and the passwords in the database with `ALTER ROLE`.
+Then run `sudo osedocsign backup`. Backups from before still have the old keys in them, and a restore brings those back, except for the passwords of the database.
 
 ## Start, stop and commands
 
@@ -559,7 +722,7 @@ and answers with status 200 and:
 - `RS256` is an RSA key with SHA-256 and the padding of PKCS#1 version 1.5. `ES256` is P-256 with SHA-256, `ES384` is P-384 with SHA-384. The certificate decides which one is asked for.
 - An EC signature can be in DER, or the two numbers side by side.
 - `PDF_SIGNING_URL` has to be an `https` address. `http` is only allowed on the same computer, for example `http://127.0.0.1:8790/`.
-- In Docker, `127.0.0.1` is the container itself. Run the adapter as a second container with `network_mode: "service:app"`, as `compose.yaml` does for the mail catcher, or give it an `https` address. Give `PDF_SIGNING_TOKEN` to both.
+- In Docker, `127.0.0.1` is the container itself. Run the adapter as a second container with `network_mode: "service:app"`, or give it an `https` address. Give `PDF_SIGNING_TOKEN` to both.
 - Use a long random token, for example from `openssl rand -hex 32`. Whoever has it can have anything signed in your name.
 - Each answer has 15 seconds. The service checks every signature against your certificate before it saves anything.
 

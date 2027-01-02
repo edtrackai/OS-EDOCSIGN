@@ -30,14 +30,6 @@ while [ "$1" != --output ]; do shift; done
 cp "/downloads/$tag" "$2"
 SH
 }
-# A block of commands in the guide: the first one after the heading that has the text.
-block() { # FILE HEADING TEXT
-  awk -v heading="$2" -v text="$3" '
-    /^```/ { if (code) { if (wanted && index(all, text)) { printf "%s", all; found = 1; exit } code = 0 } else { code = 1; all = "" } next }
-    /^#/ && !code { wanted = ($0 ~ "^#+ " heading "$") }
-    code { all = all $0 "\n" }
-    END { if (!found) exit 1 }' "$repository/$1" || wrong "the guide has no block with $3 under $2"
-}
 on=first-hour
 run() { # A command as the person types it. On the input: QUESTION|ANSWER
   echo; echo "person@$on:~\$ $1"
@@ -113,6 +105,7 @@ done
 step 'README: one command for everything'
 block README.md 'Put it on a server' 'osedocsign status' | grep -v ' upgrade ' >"$space/block"
 grep -v ' export ' "$space/block" | each
+[ "$(mails you@example.com)" = 1 ] || wrong 'the test email did not arrive'
 run "$(grep ' export ' "$space/block")" <<'TEXT'
 Password of the backup|a password for the export
 The same again|a password for the export

@@ -22,23 +22,30 @@ async function server(password: string) {
     connection.on('error', () => {});
   });
   await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
-  return { seen, smtp: { host: '127.0.0.1', port: (socket.address() as { port: number }).port, from: 'signing@example.com', user: 'user', pass: password }, close: () => socket.close() };
+  return { seen, baseUrl: 'https://signing.example.com', smtp: { host: '127.0.0.1', port: (socket.address() as { port: number }).port, from: 'signing@example.com', user: 'user', pass: password }, close: () => socket.close() };
 }
 
 it('signs in with any password, sends the test message, and explains what is wrong without the password', async () => {
   const password = `a$b#c'd"e\\f g`;
   const mail = await server(password);
   try {
-    await checkMail(mail.smtp);
+    await checkMail(mail);
     expect(mail.seen.some(line => line.startsWith('MAIL'))).toBe(false);
-    await checkMail(mail.smtp, 'operator@example.com');
+    await checkMail(mail, 'operator@example.com');
     expect(mail.seen).toContain('RCPT TO:<operator@example.com>');
-    const wrong = await checkMail({ ...mail.smtp, pass: password + 'x' }).catch(error => error as Error);
-    expect((wrong as Error).message).toBe('The mail server refused the user name or the password');
-    await expect(checkMail(mail.smtp, 'nobody')).rejects.toThrow('not an email address');
+    const sent = mail.seen.join('\n').replace(/=\n/g, '');
+    expect(sent).toMatch(/only a test\. The signing service on signing\.example\.com sent it on 20\d\d-\d\d-\d\d at \d\d:\d\d \(UTC\)/);
+    expect(sent).not.toMatch(/https?:|href/);
+    const wrong = await checkMail({ ...mail, smtp: { ...mail.smtp, pass: password + 'x' } }).catch(error => error as Error);
+    expect((wrong as Error).message).toMatch(/^The mail server refused the user name or the password\. /);
+    await expect(checkMail(mail, 'nobody')).rejects.toThrow('not an email address');
   } finally { mail.close(); }
-  const gone = await checkMail(mail.smtp).catch(error => error as Error);
+  const gone = await checkMail(mail).catch(error => error as Error);
   expect((gone as Error).message).toContain('cannot be reached');
   expect((gone as Error).message).not.toContain(password);
+  const meant = (error: object) => mailProblem(Object.assign(new Error('secret text'), error), mail.smtp);
+  expect(meant({ code: 'EDNS' })).toContain('SMTP_HOST');
+  expect(meant({ code: 'ETIMEDOUT' })).toContain('hosting companies block');
+  expect(meant({ code: 'EENVELOPE', responseCode: 550 })).toContain('SMTP_FROM');
   expect(mailProblem(Object.assign(new Error('secret text'), { code: 'ESOMETHING' }), mail.smtp)).not.toContain('secret');
 });

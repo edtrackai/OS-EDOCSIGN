@@ -8,8 +8,8 @@ import { CommandError } from '../index.js';
 export function mailProblem(error: unknown, smtp: Pick<Config['smtp'], 'host' | 'port'>): string {
   const { code, responseCode } = error instanceof MailDeliveryError ? error : mailDiagnostic(error);
   const where = `${smtp.host}, port ${smtp.port}`;
-  if (code === 'EAUTH' || responseCode === 535) return 'The mail server refused the user name or the password';
-  if (code === 'EDNS' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `The name of the mail server was not found: ${smtp.host}`;
+  if (code === 'EAUTH' || responseCode === 535) return 'The mail server refused the user name or the password. Many providers want a password that is made for programs, and not the one of the mailbox';
+  if (code === 'EDNS' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') return `The name of the mail server was not found: ${smtp.host}. Look for a typing mistake in SMTP_HOST`;
   // The mail library calls a refused connection a socket error too.
   const connecting = error instanceof Error && 'syscall' in error && error.syscall === 'connect';
   if (connecting || code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || code === 'ECONNECTION' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH')
@@ -19,14 +19,17 @@ export function mailProblem(error: unknown, smtp: Pick<Config['smtp'], 'host' | 
   return `The mail server did not accept the connection: ${where}`;
 }
 
-/** Signs in to the mail server, and sends one message when there is an address for it. */
-export async function checkMail(smtp: Config['smtp'], to?: string) {
+/** Signs in to the mail server, and sends one message when there is an address for it. It names the service, but has no link. */
+export async function checkMail({ smtp, baseUrl }: Pick<Config, 'smtp' | 'baseUrl'>, to?: string) {
   if (to !== undefined && !z.email().safeParse(to).success) throw new CommandError('The address for the test email is not an email address');
   const transport = nodemailer.createTransport(smtpOptions(smtp));
   try {
     await transport.verify();
-    if (to) await createMailer(smtp).send({ messageId: randomUUID(), to: { name: '', email: to }, subject: 'Test of your signing service',
-      text: 'Your signing service can send emails.', html: '<p>Your signing service can send emails.</p>' });
+    if (to) {
+      const when = new Date().toISOString().slice(0, 16).replace('T', ' at ');
+      const text = `This is only a test. The signing service on ${new URL(baseUrl).hostname} sent it on ${when} (UTC), because its operator asked for it. Nobody has to sign or answer anything.`;
+      await createMailer(smtp).send({ messageId: randomUUID(), to: { name: '', email: to }, subject: 'Test of your signing service', text, html: `<p>${text}</p>` });
+    }
   } catch (error) { throw new CommandError(mailProblem(error, smtp)); }
   finally { transport.close(); }
 }

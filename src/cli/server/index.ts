@@ -71,7 +71,7 @@ const commands: Record<string, Command> = {
   'allow-frame': async args => { const address = one(args, 'an address'); process.stdout.write(allowFrame(await readInput(), address)); },
   'check-settings': async () => { checkService(onlyKnown(parseValues(await readInput(), 'service.env'), 'service.env')); console.log('The settings are complete.'); },
   'check-change': async () => { const { keys } = checkChange(await readInput()); show(['The settings are complete.', ...(keys ? ['keys'] : [])]); },
-  'check-mail': async args => { await checkMail(checkService(environment()).smtp, args.length ? one(args, 'one address') : undefined); },
+  'check-mail': async args => { await checkMail(checkService(environment()), args.length ? one(args, 'one address') : undefined); },
   'prepare-database': async args => { const { found, rest } = options(args, [], ['--empty']); await prepareDatabase(name(rest), found['--empty'] !== undefined); },
   'migrate-database': async args => { await migrateDatabase(name(args)); },
   'database-version': async args => { console.log(await withAdmin(schemaVersion, name(args)) ?? 'none'); },

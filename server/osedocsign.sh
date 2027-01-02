@@ -19,6 +19,7 @@ Use: osedocsign COMMAND
   person add EMAIL NAME sender|manager, person remove EMAIL, person new-device EMAIL
   end-sign-ins            sign everybody out at once, for example when somebody may have a cookie of another person
   allow ADDRESS           let a website show the signing screens, for example https://app.example.com
+  check-mail [EMAIL]      sign in to the mail server, and send a test email to this address
   apply                   check settings/service.env after you changed it, and use it
   new-passwords           give the database new passwords, when somebody may have seen the ones from before
   backup                  make a backup now (one is made every day by itself)
@@ -1357,6 +1358,18 @@ new_password() {
 
 # First into the files, one after the other, and then into the database. Cut off anywhere, the same command makes everything fit again:
 # it does not need the passwords from before, because the administrator can come in from inside the container.
+command_check_mail() {
+  ((${#args[@]} <= 1)) || die 'Give one email address, or none.'
+  open_installation
+  guard
+  changes_note
+  # The reason is on the screen already.
+  tools check-mail "${args[@]}" || exit 1
+  say 'The mail server takes the user name and the password.'
+  if [ "${#args[@]}" = 1 ]; then say "It also took a test email for ${args[0]}. Look whether it arrives, also among unwanted mail."
+  else say 'To see whether an email arrives: osedocsign check-mail you@example.com'; fi
+}
+
 command_new_passwords() {
   local file line new service owner admin
   open_installation
@@ -1398,6 +1411,7 @@ case $command in
   person) command=server-person; simple_tool ;;
   allow) command_allow ;;
   apply) command_apply ;;
+  check-mail) command_check_mail ;;
   new-passwords) command_new_passwords ;;
   backup) command_backup ;;
   export) command_export ;;
