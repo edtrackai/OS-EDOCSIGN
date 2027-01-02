@@ -56,6 +56,12 @@ test.skipIf(!databaseUrl)('a code works once, for 60 minutes, for its own addres
     const both = await Promise.allSettled([f.service.enter(email, one!), f.service.enter(email, one!)]);
     expect(both.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
     for (const code of [one!, two!]) await expect(f.service.enter(email, code)).rejects.toMatchObject(refusal);
+    // Both codes at the same moment, each twice: one sign-in, every time.
+    for (let round = 0; round < 10; round++) {
+      const [x] = await f.ask(), [y] = await f.ask();
+      const tries = await Promise.allSettled([x, y, x, y].map(code => f.service.enter(email, code!)));
+      expect(tries.filter(({ status }) => status === 'fulfilled'), String(round)).toHaveLength(1);
+    }
     f.advance(60 * MINUTE - 1000);
     const [late] = await f.ask();
     await f.service.enter('ben@example.com', bens!);
