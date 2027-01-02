@@ -4,7 +4,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { deflateSync, inflateSync, crc32 } from 'node:zlib';
-import { PDFDocument, PDFName, PDFDict, PDFArray, PDFNull, PDFRawStream, PDFNumber, PDFObjectParser, PDFParser, PDFRef, PDFHexString, PDFString, degrees, decodePDFRawStream, PDFImage, PngEmbedder, BlendMode } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFDict, PDFArray, PDFNull, PDFRawStream, PDFInvalidObject, PDFNumber, PDFObjectParser, PDFParser, PDFRef, PDFHexString, PDFString, degrees, decodePDFRawStream, PDFImage, PngEmbedder, BlendMode } from 'pdf-lib';
 import ObjectStreamModule from 'pdf-lib/cjs/core/parser/PDFObjectStreamParser.js';
 import DecodeStreamModule from 'pdf-lib/cjs/core/streams/DecodeStream.js';
 import KeywordsModule from 'pdf-lib/cjs/core/syntax/Keywords.js';
@@ -13,9 +13,9 @@ import { flattenAnnotations, stripUnpresented } from './presented-content.mjs';
 import { complexForm } from './appearance-text.mjs';
 
 const { operation, bytes, input, limits, supportedCharacters } = workerData;
-// Only sealing lays out text here. Avoid loading the font library in workers
+// Only sealing and the certificate lay out text here. Avoid loading the font library in workers
 // which will never use it.
-const { printable:formatText, typedSignatureSupported, formatDate, layoutText } = operation==='seal' ? await import('./font-text.mjs') : {};
+const { printable:formatText, typedSignatureSupported, formatDate, layoutText } = operation==='seal' || operation==='certificate' ? await import('./font-text.mjs') : {};
 const supported = new Set(supportedCharacters);
 const name = PDFName.of;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -866,11 +866,44 @@ function writer(pdf, font) {
   };
 }
 
-async function seal(pdf, geometries) {
+/** Remembers where it was written. Looking for it afterwards could find the same bytes in the uploaded document. */
+class SignatureDictionary extends PDFInvalidObject {
+  copyBytesInto(buffer, offset) {
+    this.writtenAt = offset;
+    return super.copyBytesInto(buffer, offset);
+  }
+}
+
+/** Saves the PDF with an invisible signature field and an empty place for the signature, which is made outside this worker. */
+async function saveWithPlace(pdf, options) {
+  const { reservedBytes, signedAt } = input.signing, { context, catalog } = pdf, width = 10;
+  const time = `D:${signedAt.replace(/\D/g, '').slice(0, 14)}Z`;
+  const before = `<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /ETSI.CAdES.detached /M (${time}) /ByteRange [0${' '.repeat(3 * (width + 1))}] /Contents `;
+  const place = `<${'0'.repeat(reservedBytes * 2)}>`;
+  // This kind of object never goes into a compressed stream, where its bytes could not be found.
+  const dictionary = new SignatureDictionary(Buffer.from(`${before}${place} >>`, 'latin1'));
+  const page = pdf.getPage(0);
+  const field = context.register(context.obj({ Type: 'Annot', Subtype: 'Widget', FT: 'Sig', T: PDFString.of('Signature'), V: context.register(dictionary), P: page.ref, Rect: [0, 0, 0, 0], F: 132 }));
+  page.node.addAnnot(field);
+  catalog.set(name('AcroForm'), context.obj({ Fields: [field], SigFlags: 3 }));
+  catalog.set(name('Extensions'), context.obj({ ESIC: { BaseVersion: '1.7', ExtensionLevel: 5 } }));
+  const saved = await pdf.save(options);
+  const start = dictionary.writtenAt + before.length, end = start + place.length;
+  const range = [start, end, saved.length - end].map(value => ` ${String(value).padEnd(width)}`).join('');
+  saved.set(Buffer.from(range, 'latin1'), dictionary.writtenAt + before.indexOf('[0') + 2);
+  return { bytes: saved, start, end };
+}
+
+function confirmedStatement() {
   // An office draft is confirmed when it is sent, after it was created.
   const statement = input.evidence.find(event => event.type === 'sent' && event.statement)?.statement
     ?? input.evidence.find(event => event.type === 'created')?.statement;
   if (!statement || statement.agreedBy !== input.confirmedBy) refuse('internal_error');
+  return statement;
+}
+
+async function seal(pdf, geometries) {
+  confirmedStatement();
   const font = await fontFor(pdf), images = new Map();
   const signers = new Map(input.signers.map(signer => [signer.signerId, signer]));
   if (input.placement.mode === 'fields') {
@@ -896,7 +929,15 @@ async function seal(pdf, geometries) {
       }
     }
   }
+  if (input.signing) return saveWithPlace(pdf, { updateFieldAppearances: false });
   const sealed = await pdf.save({ updateFieldAppearances: false }), sealedSha256 = hash(sealed);
+  const certificate = await certify(sealedSha256);
+  return { sealed, sealedSha256, certificate, certificateSha256: hash(certificate) };
+}
+
+/** Writes the certificate PDF. It names the hash of the finished PDF, so that one has to be ready, with its signature. */
+async function certify(sealedSha256) {
+  const statement = confirmedStatement(), signers = new Map(input.signers.map(signer => [signer.signerId, signer]));
   const certificateDoc = await PDFDocument.create({ updateMetadata: false });
   const certificateFont = await fontFor(certificateDoc), write = writer(certificateDoc, certificateFont);
   const certificateName = value => printedName(String(value).replace(/[\s\p{White_Space}]+/gu, ' ').trim());
@@ -910,6 +951,12 @@ async function seal(pdf, geometries) {
   write('Presented document SHA-256'); write(input.presentedSha256);
   write('Sealed SHA-256'); write(sealedSha256);
   write('The detached Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact ' + (filled ? 'filled-in document' : 'original document') + ', presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.');
+  if (input.signing) {
+    const { subject, issuer, serialNumber, sha256 } = input.signing.certificate;
+    write('The sealed PDF and this certificate each contain a digital signature of the organisation that runs this service. It is not the personal signature of anybody named here.');
+    write(`Signing certificate of the service: “${subject}”`); write(`Issued by: “${issuer}”`);
+    write(`Serial number: ${serialNumber}`); write('SHA-256 of the signing certificate'); write(sha256);
+  }
   write(`Sender name supplied with the request: ${certificateName(input.senderName)}`); write(`Statement accepted with the supplied name ${certificateName(statement.agreedBy)}`);
   write(statement.version); write(statement.text);
   for (const signer of input.signers) {
@@ -956,8 +1003,7 @@ async function seal(pdf, geometries) {
       write(event.statement.text);
     }
   }
-  const certificate = await certificateDoc.save();
-  return { sealed, sealedSha256, certificate, certificateSha256: hash(certificate) };
+  return input.signing ? saveWithPlace(certificateDoc) : certificateDoc.save();
 }
 
 try {
@@ -968,6 +1014,8 @@ try {
     if (hash(bytes) !== input.presentedSha256) unreadable();
     const { coveredWords } = await import('./page-words.mjs');
     parentPort.postMessage({ value: await coveredWords(bytes, input.pages, input.boxes) });
+  } else if (operation === 'certificate') {
+    parentPort.postMessage({ value: await certify(input.sealedSha256) });
   } else {
     const originalSha256 = hash(bytes);
     if (operation !== 'inspect' && originalSha256 !== input.presentedSha256) unreadable();

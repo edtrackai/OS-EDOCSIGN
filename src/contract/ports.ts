@@ -489,6 +489,24 @@ export interface SealedFiles {
   certificateSha256: string;
 }
 
+/** What a reader needs to recognise the certificate that the finished PDFs are signed with. */
+export type SigningCertificate = NonNullable<EvidenceEvent['signingCertificate']>;
+
+/** A saved PDF with an empty place for its digital signature, from the `<` at `start` up to and with the `>` before `end`. */
+export interface PdfWithPlace { bytes: Uint8Array; start: number; end: number }
+
+/** Puts the organisation's digital signature into finished PDFs. There is none unless the operator set a certificate. */
+export interface PdfSigner {
+  readonly certificate: SigningCertificate;
+  /** How many bytes the place in the PDF has to hold. */
+  readonly reservedBytes: number;
+  state(now: Date): { state: 'valid'; daysLeft: number } | { state: 'too_early' } | { state: 'expired' };
+  /** Throws `unavailable` when the certificate has expired or is not valid yet. */
+  assertValid(now: Date): void;
+  /** Fills the place and checks the result. May wait for an outside signer, so never call it while holding a place in the PDF queue. */
+  sign(pdf: PdfWithPlace, signal?: AbortSignal): Promise<Uint8Array>;
+}
+
 /** One line of filled-in text. `x` and `y` are where its letters start and stand, from the top-left corner of the page. */
 export interface PrintedLine { page: number; x: number; y: number; size: number; text: string }
 export interface FilledPdf { pages: PageInfo[]; presented: Uint8Array; presentedSha256: string }
@@ -521,8 +539,9 @@ export interface PdfEngine {
   layoutValues(blanks: readonly Blank[], values: Values): { values: Values; lines: PrintedLine[] };
   /** Prints the lines on a presented PDF. The result is a new presented PDF. */
   fill(presented: Uint8Array, presentedSha256: string, lines: PrintedLine[]): Promise<FilledPdf>;
-  /** The same input must give identical bytes, so a retry after a crash is safe. */
-  seal(input: SealInput): Promise<SealedFiles>;
+  /** Without `signing`, the same input must give identical bytes. With it, each call gives other bytes, because of the time and
+   * the signature. A retry after a crash is safe in both cases: the files are saved together with their hashes or not at all. */
+  seal(input: SealInput, signing?: { signer: PdfSigner; signedAt: string; signal?: AbortSignal }): Promise<SealedFiles>;
 }
 
 // --- signing lifecycle ----------------------------------------------------------------

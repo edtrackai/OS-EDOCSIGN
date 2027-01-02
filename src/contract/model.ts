@@ -908,9 +908,12 @@ export const EvidenceEventSchema = z.object({
   reason: z.string().nullable(),
   /** Only for `created`, and only when the request was made from a template. */
   template: TemplateRecordSchema.optional(),
+  /** Only for `completed`, and only when the service put a digital signature into the finished PDFs: the certificate that it is from. */
+  signingCertificate: z.object({subject:z.string(),issuer:z.string(),serialNumber:z.string(),sha256:Sha256Schema}).optional(),
 }).superRefine((event,ctx)=>{
   if((event.type==='signed')!==(event.signature!==null))ctx.addIssue({code:'custom',path:['signature'],message:'Only a signed event records a signature'});
   if((event.type==='completed')!==(event.files!==null))ctx.addIssue({code:'custom',path:['files'],message:'Only a completed event records the finished file hashes'});
+  if(event.type!=='completed'&&event.signingCertificate)ctx.addIssue({code:'custom',path:['signingCertificate'],message:'Only a completed event records the signing certificate'});
   const signature=event.signature;
   if(signature&&(signature.method==='typed'?(signature.typedName===null||signature.imageSha256!==null):(signature.typedName!==null||signature.imageSha256===null)))
     ctx.addIssue({code:'custom',path:['signature'],message:'Record the typed name or the drawing hash, according to the signature method'});

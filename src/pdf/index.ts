@@ -4,7 +4,8 @@ import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
 import { assertBlanks, assertValueFormats, formatValue, layoutValues } from './blanks.js';
-import { EsignError, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+import { createHash } from 'node:crypto';
+import { EsignError, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
 const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
@@ -12,6 +13,7 @@ const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
 // A single process-wide queue bounds the combined memory of PDF jobs.
 const pdfQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 2, capacity: Infinity };
 const imageQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 1, capacity: 8 };
+const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let activeJobs = 0, contentionEpoch = 0;
 const inspectionHeadroom = 512 * 1024 * 1024;
 const complexDocument = () => new EsignError('document_unreadable', {issues:[{path:'document',message:'This PDF is too complex to inspect. Print it to a new PDF or split it into smaller documents.'}]});
@@ -30,8 +32,10 @@ export function formatName(name: string): string {
   return printable(name, nameCharacters ??= new Set(fontCharacters()), true);
 }
 
-type WorkerInput = SealInput | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
-function run<T>(operation: 'inspect' | 'seal' | 'signature_image' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
+/** All that the worker learns about the digital signature. It reads files from strangers, so it never gets a key. */
+interface SigningPlace { reservedBytes: number; signedAt: string; certificate: SigningCertificate }
+type WorkerInput = SealInput & { signing?: SigningPlace; sealedSha256?: string } | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
+function run<T>(operation: 'inspect' | 'seal' | 'certificate' | 'signature_image' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
   const image = operation === 'signature_image';
   const queue = image ? imageQueue : pdfQueue;
   if (queue.waiting.length >= queue.capacity) return Promise.reject(new EsignError('unavailable'));
@@ -46,12 +50,14 @@ function run<T>(operation: 'inspect' | 'seal' | 'signature_image' | 'fill' | 'wo
       const epoch = contentionEpoch;
       const enoughMemory = process.availableMemory() >= inspectionHeadroom;
       const isolated = () => (operation === 'inspect' || operation === 'words') && enoughMemory && activeJobs === 1 && epoch === contentionEpoch && process.availableMemory() >= inspectionHeadroom;
-      const sealing = operation === 'seal', heavy = sealing || operation === 'fill';
+      const sealing = operation === 'seal' || operation === 'certificate', heavy = sealing || operation === 'fill';
       let worker: Worker;
       try {
         worker = new Worker(existsSync(workerUrl) ? workerUrl : sourceUrl, {
           workerData: { operation, bytes, input, limits: LIMITS, supportedCharacters: sealing ? fontCharacters() : undefined },
           // A combined 20 MB, 200-page, 100,000-object job used under 125 MiB of live heap.
+          // Its parent's settings hold keys and passwords.
+          env: {},
           resourceLimits: { maxOldGenerationSizeMb: heavy ? 384 : 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
         });
       } catch {
@@ -158,8 +164,16 @@ export function createPdfEngine(): PdfEngine {
       }) });
     },
     fill: (presented, presentedSha256, lines) => run<FilledPdf>('fill', presented, { presentedSha256, lines }),
-    async seal(input) {
-      return run<SealedFiles>('seal', input.presented, input);
+    async seal(input, signing) {
+      if (!signing) return run<SealedFiles>('seal', input.presented, input);
+      const { signer, signedAt, signal } = signing;
+      const withPlace = { ...input, signing: { reservedBytes: signer.reservedBytes, signedAt, certificate: signer.certificate } };
+      // Two jobs for the worker, with no place in its queue taken while somebody else is asked for a signature.
+      const sealed = await signer.sign(await run<PdfWithPlace>('seal', input.presented, withPlace), signal);
+      const sealedSha256 = hash(sealed), nothing = new Uint8Array();
+      signal?.throwIfAborted();
+      const certificate = await signer.sign(await run<PdfWithPlace>('certificate', nothing, { ...withPlace, presented: nothing, sealedSha256 }), signal);
+      return { sealed, sealedSha256, certificate, certificateSha256: hash(certificate) };
     },
   };
 }
