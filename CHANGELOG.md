@@ -9,7 +9,7 @@ Somebody who had never seen the project built it into a small program with nothi
 - The list of documents shows who signs, so documents with the same title can be told apart.
 - After the last signature the page finds out by itself when the signed files are ready. The page for the files explains them in plain words.
 - `docs/connect.md` begins with a short way from nothing to the first signed document in your own software, with a smallest program for Node, PHP and Python. Its commands are tried word for word before every release.
-- `insufficient_scope` names the permission that the key does not have, and the connection files for Node, PHP and Python put the sentence of the service into their error. They also say clearly when a new customer has no name. Copy them again to get this.
+- `insufficient_scope` names the permission that the key does not have, and the connection files for Node, PHP and Python put the sentence of the service into their error, always as one line without control signs. They also say clearly when a new customer has no name. Copy them again to get this.
 - When the address of your software is missing in `OFFICE_FRAME_ORIGINS`, a sentence says which address to add, in place of an empty frame. Copy `osedocsign-frame.js` again to get this. Links to the office screens end with `&tells=1` now: pass them on unchanged.
 - A webhook address that is not public https is refused with a sentence that says why. Python on Windows no longer waits two seconds for each call to `localhost`, and the example programs in PHP and Python take their port from `PORT`.
 - The mail catcher of the local trial keeps working, with its emails, when the service is stopped, restarted or gets a changed setting.
