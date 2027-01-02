@@ -285,7 +285,7 @@ async function trial() {
         await submit();
     }
     async function journey(index) {
-        const record = { index, expected: index % 5 === 0 ? 'voided' : index % 5 === 1 ? 'declined' : 'completed', people: [], id: null };
+        const record = { index, expected: index % 10 === 5 ? 'expired' : index % 5 === 0 ? 'voided' : index % 5 === 1 ? 'declined' : 'completed', people: [], id: null };
         records.push(record);
         try {
             const pdf = await PDFDocument.create();
@@ -329,6 +329,12 @@ async function trial() {
             }
             if (record.expected === 'voided')
                 await api(path + '/void', { method: 'POST', ...jbody({ reason: 'Trial cancellation' }), reconcile: async () => { const r = await get(record.id); return r.status === 'voided' ? {} : null; } });
+            else if (record.expected === 'expired') {
+                // Nobody waits for days here. The services find out by themselves that the time is over.
+                await until(async () => (await sql(`UPDATE esign.requests SET data=jsonb_set(data,'{request,expiresAt}',to_jsonb(to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
+                  WHERE id=$1 AND data->'request'->>'status'='in_progress' RETURNING id`, [record.id])).length, 'end of time ' + index);
+                await until(async () => (await get(record.id)).status === 'expired', 'expiry ' + index);
+            }
             else if (record.expected === 'declined')
                 await linkCall(first, '/decline', { method: 'POST', ...jbody({ reason: 'Trial refusal' }), accept: [204], reconcile: () => recordedOutcome(first, 'declined') });
             else if (index % 2) {
@@ -367,7 +373,7 @@ async function trial() {
         assert.equal(evidence.filter(e => e.type === 'sent').length, 1);
         assert.ok(evidence.some(e => e.type === 'placement_changed'));
         assert.ok(evidence.findIndex(e => e.type === 'created') < evidence.findIndex(e => e.type === 'sent'));
-        for (const type of ['completed', 'declined', 'voided'])
+        for (const type of ['completed', 'declined', 'voided', 'expired'])
             assert.equal(evidence.filter(e => e.type === type).length, record.expected === type ? 1 : 0);
         if (record.resent)
             assert.equal(evidence.filter(e => e.type === 'resent').length, 1);
@@ -381,7 +387,7 @@ async function trial() {
             if (person.signed)
                 assert.ok(evidence.some(e => e.type === 'document_delivered' && e.signerId === signer.id && e.occurredAt <= signed[0].occurredAt));
         }
-        const expectedEvents = { sent: 'request.sent', document_delivered: 'request.viewed', signed: 'request.signer_signed', completed: 'request.completed', declined: 'request.declined', voided: 'request.voided' };
+        const expectedEvents = { sent: 'request.sent', document_delivered: 'request.viewed', signed: 'request.signer_signed', completed: 'request.completed', declined: 'request.declined', voided: 'request.voided', expired: 'request.expired' };
         const expectedCounts = new Map();
         for (const e of evidence) {
             const type = expectedEvents[e.type];
@@ -441,15 +447,17 @@ async function trial() {
                 }
             }
         }
-        else
-            for (const p of record.people) {
-                const signer = result.signers.find(s => s.key === p.key);
-                if (signer.status !== 'declined' && mail.some(m => m.recipient === p.email && m.text.includes('/sign/'))) {
-                    const id = '<' + sha256(Buffer.from(record.id + '.' + signer.id + '.' + result.status)) + '@example.com>';
-                    const wording = result.status === 'voided' ? 'was cancelled' : 'A decline was recorded';
-                    assert.ok(mail.some(m => m.recipient === p.email && m.id === id && m.text.includes(wording)), 'Missing outcome email for ' + p.key + ' (' + result.status + ')');
-                }
-            }
+        // How it ended. The words of an email can change, so what counts is its Message-ID: it says for which request, signer and ending it is.
+        const secrets = (await sql("SELECT data->'signerSecrets' AS secrets FROM esign.requests WHERE id=$1", [record.id]))[0].secrets;
+        for (const p of record.people) {
+            const signer = result.signers.find(s => s.key === p.key), mine = mail.filter(m => m.recipient === p.email);
+            const files = secrets.find(s => s.signerId === signer.id).filesTokenHash;
+            const id = '<' + sha256(Buffer.from(record.id + '.' + signer.id + '.' + result.status + (result.status === 'completed' ? '.' + files.slice(0, 16) : ''))) + '@example.com>';
+            const invited = mine.some(m => m.text.includes('/sign/')), endings = [...new Set(mine.filter(m => !m.text.includes('/sign/')).map(m => m.id))];
+            // Whoever declined knows it. An invitation that never arrived may have been tried, and then there can be an email or not.
+            const wanted = signer.status === 'declined' ? [] : result.status === 'completed' || invited ? [id] : endings.length ? [id] : [];
+            assert.deepEqual(endings, wanted, 'Wrong emails about the end for ' + p.key + ' (' + result.status + ')');
+        }
         record.checked = true;
     }
     try {

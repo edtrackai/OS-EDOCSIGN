@@ -76,3 +76,27 @@ it.skipIf(!databaseUrl)('says that the time is over, and a long title does not f
     expect(text).toBe('Hello Signer 0,\n\nNot everybody signed “'+title+'” from Sender in time. Nobody can sign it any more, and you do not need to do anything.');
   }finally{await f.db.close();}
 });
+
+it.skipIf(!databaseUrl).each(['completed','declined','voided','expired'] as const)('everybody gets the email about the end once when it is %s, also after a failed try and when the job comes back',async ending=>{
+  const f=await fixture();
+  try{
+    const r=await f.create([1,1]);await f.invite();
+    if(ending==='voided')await f.service.voidRequest(f.caller,r.id,'Cancelled',origin);
+    else if(ending==='declined')await f.service.decline(r.id,f.token(0),{},origin);
+    else if(ending==='expired'){f.advance(91*86400000);await f.service.expireDue(100);}
+    else{await f.sign(r.id,f.token(0));await f.sign(r.id,f.token(1));await f.finalise(r.id);}
+    const jobs=(await f.db.store.system.claimJobs(100,60,['notify_outcome'])).map(({job})=>job);
+    expect(jobs).toHaveLength(ending==='declined'?1:2);
+    for(const job of jobs){
+      if(job.kind!=='notify_outcome')throw new Error('Wrong job');
+      const before=f.messages.length;
+      f.failMail();await expect(f.service.runNotifyOutcome(job)).rejects.toThrow();
+      await f.service.runNotifyOutcome(job);
+      // As when a server stops after the email and before it has written down that the job is done.
+      await f.service.runNotifyOutcome(job);await f.service.runNotifyOutcome(job);
+      const mine=f.messages.slice(before);
+      expect([mine.length,new Set(mine.map(({messageId})=>messageId)).size]).toEqual([2,1]);
+      expect(mine[0]!.messageId.startsWith(r.id+'.'+job.signerId+'.'+ending)).toBe(true);
+    }
+  }finally{await f.db.close();}
+});

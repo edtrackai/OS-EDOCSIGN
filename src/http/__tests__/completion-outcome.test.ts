@@ -11,7 +11,7 @@ it.skipIf(!databaseUrl)('an API cancellation using the sealing-failure prefix re
     const link = new URL(await until(() => f.mailbox('signer@example.com')));
     const token = new URLSearchParams(link.hash.slice(1)).get('t');
     await client.voidRequest(request.id, 'Sealing failed: test');
-    const notice = await until(() => f.mail.find(m => m.text.includes('The signing request has ended') || m.text.includes('was cancelled')));
+    const notice = await until(() => f.mail.find(m => !m.text.includes('/sign/')));
     expect(notice.text).toContain('was cancelled');
     expect(notice.text).not.toContain('We could not produce a signed PDF');
     const response = await fetch(f.config.baseUrl + '/link/sign/' + request.id + '/outcome', { headers: { authorization: 'Bearer ' + token } });
