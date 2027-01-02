@@ -23,7 +23,7 @@ const cases={
   settle_closure:'account-bound closure',
   closures_to_do:'cross-account worker for closed accounts',
   erase_step:'one step of an erase whose time has come',
-  hold_erasures:'operator hold of every erase after a restore',
+  begin_service:'start of the service, with or without sending',
   claim_jobs:'cross-account job worker',
   lock_failed_finalise:'account-bound failure recovery',
   extend_claim:'current worker claim only',
@@ -44,7 +44,7 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     // Nothing is closed without an account, a product never is, and nothing that is open can be erased.
     expect((await result("SELECT esign.close_account('cancel','x') AS value"))[0].value).toBe('missing');
     for(const a of accounts)await asAccount(sql,a,async()=>{
-      for(const [call,value] of [["close_account('cancel','x')",'product'],["plan_erase('x','operator',0,true)",'open'],['reopen_account(true)',false],[`erase_step('${a}')`,false],['hold_erasures()',0]] as const)
+      for(const [call,value] of [["close_account('cancel','x')",'product'],["plan_erase('x','operator',0,true)",'open'],['reopen_account(true)',false],[`erase_step('${a}')`,false],['begin_service(true)',0]] as const)
         expect((await result(`SELECT esign.${call} AS value`))[0].value,call).toBe(value);
     });
     const available=await result("SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='esign' AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY p.proname");

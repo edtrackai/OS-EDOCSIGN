@@ -605,7 +605,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async retryFailedJobs() { return (await call('retry_failed_jobs',[])).rows[0]?.retry_failed_jobs; },
     async listClosures(limit) { return (await call('closures_to_do',[limit])).rows.map(r=>({accountId:r.account_id as string,erase:r.erase as boolean})); },
     eraseStep: account => transaction(pool,account,async c => { await query(c,LONG.statement); return (await query(c,'SELECT esign.erase_step($1) AS more',[account],LONG.answer)).rows[0]!.more as boolean; }),
-    async holdErasures() { return (await call('hold_erasures',[])).rows[0]?.hold_erasures; },
+    async beginService(held) { return (await call('begin_service',[held])).rows[0]?.begin_service; },
     async cleanUp(now) { await call('clean_up',[now]); },
     async hitRateLimit(key,limit,windowSeconds,now) { return (await call('rate',[key,limit,windowSeconds,now])).rows[0]?.rate; },
   };

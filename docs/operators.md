@@ -249,6 +249,8 @@ with your notes, or ask the software: it has kept the id of every account that i
 sudo osedocsign operator erase-account ACCOUNT_ID --again
 ```
 
+This works only until `send-waiting`. Later, [close and erase](#erase-a-customer) them in the ordinary way, which also tells the people who still had something to sign.
+
 An erase that was only planned when the backup was made does not happen by itself after a restore, because it can have been called back since then. `send-waiting` names those accounts.
 
 ### Go back to a backup on the same server
@@ -695,7 +697,7 @@ sudo osedocsign operator closed-accounts
 - `account` shows the name of the account, how many documents it sent, how many of these are finished or still out for signing, when the last one was sent, and until when people were promised their download links.
 - `close-account` ends everything that is open. With `finish` documents that are out for signing can still be finished; with `cancel` instead they are cancelled, and the people who were invited are told.
 - `erase-account` shows the same as `account`, asks for the name, and then plans the erase: after `ERASE_AFTER_DAYS`, 30 unless you changed it, and not before the last of those links ends. You can write another number of days
-  after the id. With `0` it happens at once, if no such link is left; `--end-file-links` at the end does not wait for them. `--again` instead of the days erases at once, also an account that is open, and tells nobody, also not people who still have something to sign. It is only for an account that was erased before and [came back with a backup](#restore-on-an-empty-server).
+  after the id. With `0` it happens at once, if no such link is left; `--end-file-links` at the end does not wait for them. `--again` instead of the days erases at once, also an account that is open, and tells nobody, also not people who still have something to sign. It works only while nothing is sent after a restore, and is only for an account that was erased before and [came back with a backup](#restore-on-an-empty-server).
 - `reopen-account` opens it again and takes a planned erase back, until the erase has begun.
 - `closed-accounts` lists every account that is closed, will be erased or was erased, and who asked for it: the id of a key, or `operator`.
 
@@ -759,7 +761,7 @@ otherwise the rest of them goes out at once, also what was sent after the backup
 `end-sign-ins` ends everything that was open when the backup was made: office screens, sign-ins and codes. People who were removed since then, and devices that were lost, are back; see
 them with `person list` and remove them again before you let anybody in.
 
-Accounts that were erased since the backup are back, and open. Run `closed-accounts` on the database in use before you replace it, and erase them again in the restored one with `erase-account ACCOUNT_ID --again` before it may send anything.
+Accounts that were erased since the backup are back, and open. Run `closed-accounts` on the database in use before you replace it, and erase them again in the restored one with `erase-account ACCOUNT_ID --again`, after its first start with `--outgoing-work=hold` and before it may send anything.
 The start with `--outgoing-work=hold` also takes back every erase that was planned in the backup. Ask for those again that are still wanted.
 
 Verify a known completed request and its downloaded file hashes using the original account's key and the restored service URL. Stop the restored service when done. Preserve compromised public keys, the link key, webhook encryption key and proof seed along with any retired keys.

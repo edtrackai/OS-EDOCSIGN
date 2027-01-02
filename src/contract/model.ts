@@ -210,8 +210,8 @@ export const AccountStandingSchema = z.object({
   /** From then on it is erased and cannot be opened again. Null while nobody asked for that. */
   eraseAt: IsoInstantSchema.nullable(),
   erasedAt: IsoInstantSchema.nullable(),
-  /** Requests that were sent, and of these the finished ones and the ones that are still out. */
-  documents: z.number().int(),
+  /** Requests that were sent, and of these the finished ones and the ones that are still out. Null, as the two below, while the account is open. */
+  documents: z.number().int().nullable(),
   finished: z.number().int().nullable(),
   open: z.number().int().nullable(),
   lastSentAt: IsoInstantSchema.nullable(),

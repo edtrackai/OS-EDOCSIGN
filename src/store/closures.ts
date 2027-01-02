@@ -11,6 +11,8 @@ export const closureTables = `
   CREATE TABLE IF NOT EXISTS esign.closures (account_id text PRIMARY KEY, product_id text, closed_at timestamptz NOT NULL, closed_by text NOT NULL,
     requests text NOT NULL CHECK(requests IN ('finish','cancel')), settled boolean NOT NULL DEFAULT false, erase_at timestamptz, erase_asked_by text, erase_started timestamptz,
     documents integer, erased_at timestamptz, held text CHECK(held IN ('planned','erased')));
+  -- Whether the service was started without sending, as after a restore. Each start writes it down.
+  ALTER TABLE esign.schema_version ADD COLUMN IF NOT EXISTS held boolean NOT NULL DEFAULT false;
   CREATE INDEX IF NOT EXISTS customers_account_idx ON esign.customers ((data->>'customerId'));
 `;
 /** Nothing new can come into a closed account through these. The rest only follows from them. */
@@ -105,7 +107,7 @@ export async function addClosures(admin: pg.ClientBase, role: string): Promise<v
     END`],
     ['closures_to_do', 'l integer', 'TABLE(account_id text,erase boolean)', `BEGIN RETURN QUERY SELECT c.account_id,coalesce(c.erase_at<=clock_timestamp(),false) FROM esign.closures c
       WHERE c.erased_at IS NULL AND (NOT c.settled OR c.erase_at<=clock_timestamp()) ORDER BY c.closed_at LIMIT l; END`],
-    ['hold_erasures', '', 'integer', `DECLARE k integer; BEGIN ${HOLD_ERASURES}; GET DIAGNOSTICS k=ROW_COUNT; RETURN k; END`],
+    ['begin_service', 'h boolean', 'integer', `DECLARE k integer := 0; BEGIN UPDATE esign.schema_version SET held=h; IF h THEN ${HOLD_ERASURES}; GET DIAGNOSTICS k=ROW_COUNT; END IF; RETURN k; END`],
   ];
   await admin.query(`
     ALTER TABLE esign.closures ENABLE ROW LEVEL SECURITY;

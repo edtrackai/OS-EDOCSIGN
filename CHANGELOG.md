@@ -6,7 +6,7 @@
 - A customer can leave. Software with many customers can close the account of one, open it again and erase it, with the scope `accounts:manage` that it already has. In a closed account nothing new begins, and finished files stay available. See [When a customer leaves](docs/connect.md#when-a-customer-leaves).
 - An erase needs the id and the name of the account, happens 30 days later by default (`ERASE_AFTER_DAYS`) and not before the download links end that signers were promised, and can be called back until then. It takes everything of the customer. One row stays, without anything about a person.
 - New answer `account_closed` (409) of every call that would start something in a closed account.
-- `GET /v1/accounts/{accountReference}` shows where an account stands and how much is in it. `GET /v1/documents/{documentId}/file` gives the PDF of a template back, so that a customer can take everything along.
+- `GET /v1/accounts/{accountReference}` shows where an account stands and, once it is closed, how much is in it. `GET /v1/documents/{documentId}/file` gives the PDF of a template back, so that a customer can take everything along.
 - The operator has the commands `account`, `close-account`, `reopen-account`, `erase-account` and `closed-accounts`, and `delete-template`, which erases a template with all its versions and PDFs.
 - After a restore on the same server, customers who were erased since the backup come back shut, and `send-waiting` names them. No planned erase happens by itself after a restore.
 - The certificate no longer promises that the sender can get a file from the service for ever.

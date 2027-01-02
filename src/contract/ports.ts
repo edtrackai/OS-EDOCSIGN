@@ -689,8 +689,8 @@ export interface SystemStore {
   listClosures(limit: number): Promise<{ accountId: string; erase: boolean }[]>;
   /** One small step of an erase whose time has come. False when there is nothing to do for now. Can be repeated after a crash. */
   eraseStep(accountId: string): Promise<boolean>;
-  /** After a restore: every planned erase has to be asked for again. Returns how many there were. */
-  holdErasures(): Promise<number>;
+  /** At each start: whether anything goes out. When it does not, as after a restore, every planned erase has to be asked for again. Returns how many there were. */
+  beginService(held: boolean): Promise<number>;
   /** Deletes rate-limit windows, office sessions, sign-ins and their codes older than a day and idempotency records older than 30 days. */
   cleanUp(now: string): Promise<void>;
 

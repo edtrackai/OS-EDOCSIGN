@@ -456,8 +456,8 @@ const { eraseAt } = await signing.call('POST', '/v1/accounts/customer-7/erase', 
 It is refused while documents are still out for signing. Otherwise it happens 30 days later, or after the number of days that the operator has set, which is at least 7. It also waits for the end of the last
 download link that somebody was promised; with `endFileLinks: true` it does not. Asking again never makes it later. Until `eraseAt` you can still open the account, and then nothing is erased.
 
-`GET /v1/accounts/customer-7` shows at any time what would go: how many documents were sent (`documents`), how many of them are `finished` and still `open`,
-when the last one was sent (`lastSentAt`), and until when people were promised their links (`fileLinksUntil`).
+Once the account is closed, `GET /v1/accounts/customer-7` shows what would go: how many documents were sent (`documents`), how many of them are `finished` and still `open`,
+when the last one was sent (`lastSentAt`), and until when people were promised their links (`fileLinksUntil`). While the account is open, these are `null`.
 
 When the time has come, everything of this customer is erased: documents, certificates, evidence, templates, logo, people, tables, webhooks and whatever waits to be sent. From the first moment of that
 no email and no webhook goes out any more, and it cannot be taken back. Only one row stays, without anything about a person: the id of the account, when and by which key it was closed and erased, and the number of documents.

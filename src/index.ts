@@ -92,7 +92,9 @@ export async function startService(config: Config, options: {
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
     const signIn = config.signIn ? { closed: options.holdOutgoing === true, baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
     const batches = createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey: config.linkKey, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay: config.accountEmailsPerDay, languages });
-    if (options.holdOutgoing) { const stopped = await batches.stopAll(); if (stopped) logger.warn('batches_stopped', { count: stopped }); const erases = await store.system.holdErasures(); if (erases) logger.warn('erasures_held', { count: erases }); }
+    if (options.holdOutgoing) { const stopped = await batches.stopAll(); if (stopped) logger.warn('batches_stopped', { count: stopped }); }
+    const erases = await store.system.beginService(options.holdOutgoing === true);
+    if (erases) logger.warn('erasures_held', { count: erases });
     const accounts = createAccountService({ store, signing, batches, clock, logger, eraseAfterDays: config.eraseAfterDays });
     const app = createHttpApp({ signIn, signing, accounts, keys, office, templates, batches, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), languages, trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, batches, accounts, webhooks, clock, logger, retryDelaySeconds });

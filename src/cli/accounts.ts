@@ -55,12 +55,13 @@ export async function runAccountCommand(args: string[], { store, adminUrl, clock
     const before = await accounts.find(id);
     show(before);
     if (before.status === 'erased') return;
+    if (again) await onlyWhileHeld(adminUrl, id);
     if (before.status === 'open' && !again) throw new CommandError('Close the account first: close-account');
     write('All of it will be erased for good: documents, certificates, evidence, templates, people and keys. A backup that was made before still has it.');
     if (again) write('Nobody will be told, also not people who still have something to sign. Use --again only for an account that was erased before a backup was restored.');
     const name = (await ask('Type the name of the account to confirm: ')).trim();
     if (name !== before.name) throw new CommandError('This is not the name of the account. Nothing will be erased.');
-    if (again) { await accounts.close(id, { requests: 'finish' }); await shut(adminUrl, id); }
+    if (again) { await onlyWhileHeld(adminUrl, id); await accounts.close(id, { requests: 'finish' }); await onlyWhileHeld(adminUrl, id, true); }
     const planned = await accounts.erase(id, { name, days, endFileLinks });
     if (Date.parse(planned.eraseAt!) > Date.now()) {
       write(`It will be erased ${day(planned.eraseAt)}. Until then reopen-account takes it back.`);
@@ -92,11 +93,14 @@ async function askOnTerminal(question: string) {
   try { return await prompt.question(question); } finally { prompt.close(); }
 }
 
-/** As `keepShut` does it in a database that comes back beside the one that knows of the erase. */
-async function shut(connectionString: string, id: string) {
+/** Nothing erases an account that is open and at work with one command. With `shut` it marks the account as `keepShut` does it in a database that comes back beside the one that knows of the erase. */
+async function onlyWhileHeld(connectionString: string, id: string, shut = false) {
   const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
   await client.connect();
-  try { await client.query("UPDATE esign.closures SET settled=true,held='erased' WHERE account_id=$1 AND erased_at IS NULL", [id]); }
+  try {
+    const { rowCount } = await client.query(shut ? "UPDATE esign.closures SET settled=true,held='erased' WHERE account_id=$1 AND erased_at IS NULL AND (SELECT held FROM esign.schema_version)" : 'SELECT 1 FROM esign.schema_version WHERE held', shut ? [id] : []);
+    if (!rowCount) throw new CommandError(`--again works only after a restore, until send-waiting. Now emails and webhooks go out. Instead, use close-account ${id} cancel, which also tells the people who still have something to sign, and then erase-account ${id} 0 --end-file-links.`);
+  }
   finally { await client.end(); }
 }
 

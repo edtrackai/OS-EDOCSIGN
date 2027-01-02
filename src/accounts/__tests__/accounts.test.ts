@@ -76,7 +76,7 @@ test.skipIf(!databaseUrl)('a closed account takes nothing new, whoever asks and 
     const other = await f.customer(f.two, 'customer-1', 'Somebody else');
     expect(await f.accounts.isClosed(other.id)).toBe(false);
     expect((await f.draft(other.caller)).status).toBe('in_progress');
-    expect(await f.accounts.reopen(f.one, 'customer-1')).toMatchObject({ status: 'open', closedAt: null });
+    expect(await f.accounts.reopen(f.one, 'customer-1')).toMatchObject({ status: 'open', closedAt: null, documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null });
     expect((await f.signing.sendRequest(caller, waiting.id, origin)).status).toBe('in_progress');
   } finally { await f.close(); }
 }, 60_000);
@@ -367,6 +367,14 @@ test.skipIf(!databaseUrl)('the operator sees what will go before the name is ask
     // One that came back with a backup: still open, and somebody still has something to sign. Nobody hears of it.
     const back = await f.customer(f.one, 'back', 'Came back');
     await f.draft(back.caller);
+    // Only while nothing goes out. Also when the sending is released between the question and the answer.
+    lines.length = 0;
+    await expect(run(['erase-account', back.id, '--again'], 'Came back')).rejects.toThrow(`close-account ${back.id} cancel`);
+    expect(lines).not.toContain('ASKED');
+    await f.store.system.beginService(true);
+    await expect(runAccountCommand(['erase-account', back.id, '--again'], { store: f.store, adminUrl: f.db.adminUrl, clock: f.clock, eraseAfterDays: 30, pause: 10, write() {}, ask: async () => { await f.store.system.beginService(false); return 'Came back'; } })).rejects.toThrow('only after a restore');
+    expect((await f.accounts.find(f.one, 'back')).status).toBe('open');
+    await f.store.system.beginService(true);
     await expect(run(['erase-account', back.id, '--again'], 'Wrong')).rejects.toThrow('not the name');
     expect((await f.accounts.find(f.one, 'back')).status).toBe('open');
     const mails = f.mail.length;

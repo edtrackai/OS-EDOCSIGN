@@ -77,4 +77,15 @@ grep -A1 'were erased and will be back, shut' "$space/said" | grep "$account"
 server send-waiting --confirm 'the old server is off' | grep "ERASED BEFORE: $name"
 server operator erase-account "$account" 0 --end-file-links --confirm "$name"
 server operator closed-accounts | grep "^$account  erased"
+
+step 'The short way to erase again works only while nothing is sent'
+refuses 'There is no account' server operator erase-account "acc_$(printf 'a%.0s' {1..26})" --again --confirm "$name"
+server restore "$backup" --confirm "$address"
+server operator reopen-account "$account"
+server operator erase-account "$account" --again --confirm "$name" | grep 'The account was erased'
+server restore "$backup" --confirm "$address"
+server operator reopen-account "$account"
+server send-waiting --confirm 'the old server is off'
+refuses "close-account $account cancel" server operator erase-account "$account" --again --confirm "$name"
+client same last
 server status

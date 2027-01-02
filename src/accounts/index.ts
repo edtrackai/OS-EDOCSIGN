@@ -11,11 +11,13 @@ export function createAccountService({ store, signing, batches, clock, logger, e
 }): AccountService {
   const refuse = (code: 'invalid_state' | 'invalid_request', path: string, message: string) => new EsignError(code, { issues: [{ path, message }] });
   const statusOf = (closure: StoredClosure | null): AccountStanding['status'] => !closure ? 'open' : closure.erasedAt ? 'erased' : closure.eraseStarted ? 'erasing' : 'closed';
-  const standing = (id: string, reference: string | null) => store.forAccount(id, async (tx): Promise<AccountStanding> => {
+  /** The numbers are worked out from every request, so only for an account that is closed, or when the operator asks. */
+  const standing = (id: string, reference: string | null, count = false) => store.forAccount(id, async (tx): Promise<AccountStanding> => {
     const closure = await tx.getClosure(), status = statusOf(closure);
     const { closedAt = null, requests = null, eraseAt = null, erasedAt = null } = closure ?? {};
     if (status === 'erased') return { id, reference: null, name: null, status, closedAt, requests, eraseAt, erasedAt, documents: closure!.documents ?? 0, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
-    const { name } = await tx.getAccount(), summary = await tx.summariseAccount();
+    const { name } = await tx.getAccount();
+    const summary = closure || count ? await tx.summariseAccount() : { documents: null, finished: null, open: null, lastSentAt: null, fileLinksUntil: null };
     // While it is being erased the numbers get smaller. This one was counted at the beginning.
     return { id, reference, name, status, closedAt, requests, eraseAt, erasedAt, ...summary, documents: closure?.documents ?? summary.documents };
   });
@@ -95,7 +97,7 @@ export function createAccountService({ store, signing, batches, clock, logger, e
     },
     isClosed: accountId => store.forAccount(accountId, async tx => await tx.getClosure() !== null),
     forOperator: {
-      find: id => standing(id, null),
+      find: id => standing(id, null, true),
       async close(id, { requests }) { await close(id, requests, 'operator'); return standing(id, null); },
       async reopen(id) { await reopen(id, true); return standing(id, null); },
       async erase(id, { name, days, endFileLinks }) { await erase(id, { name, by: 'operator', days, endFileLinks }); return standing(id, null); },
