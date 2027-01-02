@@ -61,10 +61,10 @@ export const API_ROUTES = {
   /** The logo and the colour of the account, for the pages and emails that its signers see. */
   getLook: { method: 'GET', path: '/v1/account/look', scope: 'look:manage', status: 200 },
   saveLook: { method: 'PUT', path: '/v1/account/look', scope: 'look:manage', status: 200 },
-  /** Body is the raw picture (`image/png`). */
   /** The language for the people who sign, in every new request that does not say another one. */
   getAccountLanguage: { method: 'GET', path: '/v1/account/language', scope: 'look:manage', status: 200 },
   saveAccountLanguage: { method: 'PUT', path: '/v1/account/language', scope: 'look:manage', status: 200 },
+  /** Body is the raw picture (`image/png`). */
   saveLogo: { method: 'PUT', path: '/v1/account/look/logo', scope: 'look:manage', status: 200 },
   deleteLogo: { method: 'DELETE', path: '/v1/account/look/logo', scope: 'look:manage', status: 204 },
 

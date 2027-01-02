@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import { integration, until } from '../../__tests__/integration-fixture.js';
 import { createPdfEngine } from '../../pdf/index.js';
 import { createLookService } from '../index.js';
-import { EsignError, SENDER_CONFIRMATION } from '../../contract/index.js';
+import { ApiScopeSchema, EsignError, SENDER_CONFIRMATION } from '../../contract/index.js';
 import { createClient, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { migrate } from '../../store/index.js';
@@ -22,6 +22,18 @@ async function setting() {
   const kept = async (accountId: string) => (await admin.query('SELECT logo FROM esign.looks WHERE account_id=$1', [accountId])).rows[0]?.logo as Buffer;
   return { f, service, admin, get, view, logo, kept, async close() { await admin.end(); await f.close(); } };
 }
+
+test.skipIf(!databaseUrl)('only a key with the permission for the look reads or changes the language of a customer', async () => {
+  const t = await setting();
+  try {
+    const account = await t.service.keys.createAccount('Example');
+    for (const scope of ApiScopeSchema.options) {
+      const { plaintext } = await t.service.keys.createKey({ accountId: account.id, label: scope, scopes: [scope], expiresAt: null });
+      const call = async (method: string) => (await fetch(t.f.config.baseUrl + '/v1/account/language', { method, headers: { authorization: 'Bearer ' + plaintext, 'content-type': 'application/json' }, ...(method === 'PUT' ? { body: '{"language":"en-GB"}' } : {}) })).status;
+      expect([scope, await call('GET'), await call('PUT')]).toEqual([scope, ...Array<number>(2).fill(scope === 'look:manage' ? 200 : 403)]);
+    }
+  } finally { await t.close(); }
+}, 30_000);
 
 test.skipIf(!databaseUrl)('each customer of a product has a look of its own, and nobody can get that of another', async () => {
   const t = await setting();
