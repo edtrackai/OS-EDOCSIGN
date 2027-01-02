@@ -571,7 +571,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [install, questions, certificate, oldest-compose, restore, restore-live, batches, old-server, behind-nginx, upgrade, from 0.7.0, from 0.9.0, from 0.10.0, from 0.11.0, from 0.12.0, from 0.13.0, from 0.14.0, faults, first-hour,
+        scenario: [install, questions, certificate, oldest-compose, restore, restore-live, batches, old-server, behind-nginx, upgrade, from 0.7.0, from 0.9.0, from 0.10.0, from 0.11.0, from 0.12.0, from 0.13.0, from 0.14.0, from 0.15.0, faults, first-hour,
           own-address, settings, reminders, people, owner-role, newer-script,
           fails-once before, fails-once after, fails-once other,
           cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
