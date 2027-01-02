@@ -1,16 +1,45 @@
 # OS-EDOCSIGN
 
-An open-source, self-hosted service for simple electronic signatures. Software connects through an HTTP API; signers use private browser links. The sender decides whether simple electronic signatures meet the legal requirements for each document.
+[![Checks](https://github.com/edtrackai/OS-EDOCSIGN/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/edtrackai/OS-EDOCSIGN/actions/workflows/ci.yml?query=branch%3Amain) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Send it a PDF and the people who need to sign. It emails each person a private link, collects their
-signatures in the order you choose, and gives you back:
+An open-source, self-hosted service that adds simple electronic signatures to your own software.
 
-- a **sealed PDF** with every signature on it,
-- a **certificate** showing recorded signer details, submitted signatures, statements and event times,
-- an **evidence trail** you can keep, and
-- a separate **Ed25519 proof file** that binds all four PDF hashes to the service key and recorded completion time.
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/office-boxes-dark.webp"><img src="docs/pictures/office-boxes.webp" alt="A tenancy agreement inside other software, behind a sidebar item. Four boxes show where the tenant and the landlord sign and where the date goes."></picture>
 
-> **Early version.** Try it with disposable documents and review it before using it for real contracts.
+**For developers** whose users send documents to sign: leases, offers, consent forms. You run the service, and the documents are stored in your own PostgreSQL database. Your users stay in your software and need no other account.
+
+- **Ready-made screens** for [inside your software](docs/connect.md): upload a PDF, place the boxes, send, follow progress, download.
+- **An [HTTP API](#http-api)** for everything that software does by itself, with an OpenAPI description and signed [webhooks](#webhooks).
+- **A signing page made for phones.** People open a private link from an email, read, and [type or draw](#limits) their signature. No account.
+- **[Things to fill in](#what-signers-fill-in)**: ticks, texts, dates, amounts and initials.
+- **[Templates](#templates)** with [blanks](#blanks) that your records fill in, behind [a button of your own](#a-button-on-a-record-of-your-software).
+- **[Reminders](#reminders)** by email, signing in an order you choose, and a [logo and colour](#logo-and-colour) for each customer.
+- **Finished files**: the signed PDF, a certificate of what was recorded, and a [proof file](#verify-completed-files) to check later that they are unchanged.
+- **Your own [digital signature](docs/operators.md#a-digital-signature-inside-the-finished-pdfs)** inside those PDFs, if you have a certificate for it.
+
+More pictures: [signing on a phone](docs/pictures/signing-phone.webp) ([dark](docs/pictures/signing-phone-dark.webp)), [the list of documents](docs/pictures/office-documents.webp), [the signed files](docs/pictures/signed-files.webp).
+
+## How it works
+
+```text
+your software ── PDF, names ──> OS-EDOCSIGN ── email with a private link ──> signer
+      ^                              │  ^                                      │
+      └── webhook: it is signed ─────┘  └────────────── signature ─────────────┘
+```
+
+Your software uploads a PDF and names the signers, or people do it in the screens. You give exact boxes, let a person place them, or have a signature page added at the end.
+When everybody has signed, your software gets a signed webhook and downloads the finished files.
+[`client.mjs`](examples/outside-client/client.mjs) shows the whole conversation using nothing but HTTP. The exact formats are in [`src/contract`](src/contract).
+
+## Three ways to begin
+
+1. **[Try it on your computer](#running-it)** with one script. It needs Docker, Node 22 and pnpm, and sends no real email. Then [try the screens](#try-the-office-screens).
+2. **[Put it on a server](#put-it-on-a-server)** with one script. It needs only Docker on Linux, and sets up the database, HTTPS and daily backups.
+3. **[Connect your software](docs/connect.md)** in about twenty lines of code, with a [working example](examples/connect).
+
+> **Early version.** Try it with disposable documents and review it before using it for real contracts. The sender decides whether simple electronic signatures meet the legal requirements for each document.
+
+Not affiliated with Docusign, Inc. Faults and ideas: [Issues](https://github.com/edtrackai/OS-EDOCSIGN/issues). Security: [report it privately](SECURITY.md).
 
 ## Not included and not tested
 
@@ -25,24 +54,6 @@ Not included:
 - Outcome notices to people who were never contacted about a request. An invitation skipped before its sending attempt is recorded does not count as contact. Once the sending attempt is recorded, delivery may have begun and the person can receive an outcome notice.
 
 Not tested on physical phones, with screen readers, with a commercial email provider, in print, under very heavy load, or by an outside security company. Browser and bounded load tests are included, but their results do not establish production capacity.
-
-## How it works
-
-1. Your software uploads a supported PDF: `POST /v1/documents`.
-2. It names the signers and where they sign: `POST /v1/signature-requests`. You can give exact
-   positions, let a person pick them on a hosted page, or have a signature page added at the end.
-3. Each signer can open their link, download and read the presented document, see where other signatures will be placed, and draw or type a signature.
-4. Your software can receive signed webhooks and download the finished files.
-
-For a document you send again and again, make a [template](#templates) once. After that you only name the people.
-
-Or let people do it themselves: show the ready-made **office screens** inside your own software, for
-example behind a sidebar item. They upload a PDF, name the people who sign, put the boxes on the pages,
-check, send, follow progress and download the signed files. [Connect your software](docs/connect.md)
-explains it in about twenty lines of code, with a [working example](examples/connect).
-
-[`examples/outside-client/client.mjs`](examples/outside-client/client.mjs) shows the whole
-conversation using nothing but HTTP. The exact formats are in [`src/contract`](src/contract).
 
 ## Running it
 
