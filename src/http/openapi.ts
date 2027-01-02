@@ -73,8 +73,8 @@ function errorResponse(status:number,codes:readonly c.ErrorCode[]) {
 const additionalErrors:Partial<Record<c.ApiRouteName|c.LinkRouteName,c.ErrorCode[]>> = {
   uploadDocument:['document_too_large','unsupported_media_type','document_unreadable','document_encrypted',
     'document_already_signed','document_too_many_pages','document_page_too_large','document_active_content','document_hidden_content','document_incomplete_appearance','storage_limit'],
-  createRequest:['field_out_of_bounds','storage_limit','email_limit'],createRequestFromTemplate:['field_out_of_bounds','storage_limit','email_limit','template_archived','document_too_large'],
-  createTemplate:['field_out_of_bounds','template_limit','template_reference_used'],saveTemplate:['field_out_of_bounds','template_archived','template_changed'],
+  createRequest:['field_out_of_bounds','storage_limit','email_limit'],createRequestFromTemplate:['field_out_of_bounds','storage_limit','email_limit','template_archived','document_too_large','document_unreadable'],
+  createTemplate:['field_out_of_bounds','document_unreadable','template_limit','template_reference_used'],saveTemplate:['field_out_of_bounds','document_unreadable','template_archived','template_changed'],
   replacePlacement:['invalid_state','field_out_of_bounds'],
   createPlacementSession:['invalid_state'],sendRequest:['invalid_state','storage_limit','email_limit'],resendRequest:['invalid_state','email_limit'],voidRequest:['invalid_state'],
   readFile:['not_ready','document_too_large'],

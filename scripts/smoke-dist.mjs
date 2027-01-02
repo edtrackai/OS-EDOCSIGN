@@ -9,7 +9,7 @@ import { readConfig } from '../dist/config/index.js';
 
 const output = execFileSync(process.execPath, ['dist/index.js', '--help'], { encoding: 'utf8' });
 assert.match(output, /create-account/);
-for (const file of ['pdf/DejaVuSans.ttf', 'pdf/engine.mjs', 'page/client/index.html', 'page/client/sign.js']) {
+for (const file of ['pdf/DejaVuSans.ttf', 'pdf/engine.mjs', 'pdf/page-words.mjs', 'page/client/index.html', 'page/client/sign.js']) {
   assert.ok((await stat('dist/' + file)).size > 0);
 }
 const databaseUrl = process.env.TEST_DATABASE_URL;

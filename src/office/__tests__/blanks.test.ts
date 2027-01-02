@@ -306,3 +306,34 @@ test.skipIf(!databaseUrl)('making a PDF takes an upload place, and a call that g
     expect((await admin.query("SELECT count(*)::int AS n FROM esign.idempotency WHERE data->'response'='null'::jsonb")).rows[0].n).toBe(0);
   } finally { for (const upload of slow) upload.destroy(); await close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('the longest texts can still be signed to the end, and erasing the request leaves nothing of them', async () => {
+  const { t, admin, boss, ann, use, close } = await setup();
+  try {
+    const pdf = await PDFDocument.create();
+    for (let n = 0; n < 4; n++) pdf.addPage([820, 820]);
+    const document = await boss.ok('uploadOfficeDocument', { query: '?filename=long.pdf' }, await pdf.save()) as { id: string };
+    const long = [1, 2, 3, 4].map(page => ({ key: 'part' + page, label: 'Part ' + page, kind: 'lines', size: 6, boxes: [{ page, x: 10, y: 10, width: 800, height: 800 }] }));
+    const template = await boss.ok('createOfficeTemplate', {}, { name: 'Long', documentId: document.id, title: 'Long', roles: [{ key: 'tenant', label: 'Tenant', order: 1 }], blanks: long }) as Template;
+    const blobs = async () => (await admin.query('SELECT id FROM esign.blobs ORDER BY id')).rows;
+    const before = await blobs();
+    // None of these letters is in the font, so each is printed as a code of eight.
+    const values = Object.fromEntries(long.map(({ key }) => [key, 'Findme ' + '\u738b'.repeat(2493)]));
+    const wanted = use({ template: { id: template.id, version: 1 }, values });
+    await refused(ann.call('createOfficeDraftFromTemplate', {}, { ...wanted, values: { ...values, part1: values.part1 + 'x' } }), 400, 'invalid_request');
+    const draft = await ann.ok('createOfficeDraftFromTemplate', {}, wanted) as OfficeRequest;
+    expect(draft.warnings.map(({ code }) => code)).toEqual(Array(4).fill('value_printed_as_codes'));
+    await ann.ok('sendOfficeRequest', { requestId: draft.id }, ann.seen(draft));
+    await signFromLink(await until(() => t.f.mailbox('ben@example.com')));
+    await finished(ann, draft.id);
+    expect((await words(await file(ann, draft.id, 'sealed'))).split('Findme')).toHaveLength(5);
+    expect((await words(await file(ann, draft.id, 'certificate'))).split('Findme').length).toBeGreaterThan(4);
+
+    await until(async () => (await admin.query("SELECT 1 FROM esign.jobs LIMIT 1")).rowCount ? undefined : true);
+    await deleteRecord(admin, t.account.accountId, 'request', draft.id, 'Asked to be forgotten', draft.id, new Date().toISOString());
+    expect(await blobs()).toEqual(before);
+    const tables = (await admin.query("SELECT table_name AS name FROM information_schema.tables WHERE table_schema='esign' AND table_name<>'blobs'")).rows as { name: string }[];
+    expect(tables.length).toBeGreaterThan(10);
+    for (const { name } of tables) expect((await admin.query(`SELECT count(*)::int AS n FROM esign.${name} row WHERE row::text LIKE '%Findme%'`)).rows[0].n, name).toBe(0);
+  } finally { await close(); }
+}, 120_000);

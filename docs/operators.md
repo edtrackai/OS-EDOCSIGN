@@ -218,3 +218,5 @@ step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
+Version 0.4.0 starts with the database of 0.5.0, but it knows nothing of blanks and would send the form without the texts.
+Do not go back to it once a template has blanks.
