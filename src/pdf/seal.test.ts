@@ -24,20 +24,6 @@ it('seals 20 distinct signers sharing an email, with deterministic output and a 
     expect(text).toContain('Confirming person'); expect(text).toContain(input.originalSha256); expect(text).toContain(input.presentedSha256); expect(text).toContain(result.sealedSha256);
   } finally { await cert.cleanup(); }
 }, 25000);
-it('finishes with every reminder that there can be, and says on the certificate what they are', async () => {
-  const input = await fixture();
-  const first = input.signers[0]!, event = input.evidence[0]!;
-  input.signers = Array.from({ length:20 }, (_, i) => ({ ...first, signerId: String(i), name: `Signer ${i}` }));
-  input.evidence = [event, ...Array.from({ length:100 }, (_, i) => ({ ...event, id: `evt_reminder${i}`, type: 'reminded' as const, signerId: String(i%20), statement: null, signature: null, reason: null }))];
-  const { certificate } = await engine.seal(input);
-  const doc = await getDocument({data:certificate}).promise;
-  try {
-    let text = '';
-    for (let page=1; page<=doc.numPages; page++) text += (await (await doc.getPage(page)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ');
-    expect(text.match(/reminder accepted by mail server/gi)).toHaveLength(100);
-    expect(text).toContain('evt_reminder99');
-  } finally { await doc.cleanup(); }
-}, 25000);
 it('refuses a changed presented document', async () => {
   const input = await fixture(); input.presentedSha256 = '0'.repeat(64);
   await expect(engine.seal(input)).rejects.toMatchObject({code:'document_unreadable'});

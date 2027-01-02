@@ -42,7 +42,7 @@ const sections = [15, 12.5], records = [15, 12.5, 9.5];
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const spoken = (time: string) => { const [, year, month, day, clock] = /^(\d+)-(\d+)-(\d+)T([\d:]+)/.exec(time)!; return `${Number(day)} ${months[Number(month) - 1]} ${year}, ${clock} UTC`; };
 const words: Partial<Record<EvidenceEvent['type'], string>> = { created: 'created', sent: 'request started', invited: 'invitation accepted by mail server', link_opened: 'signing link used', document_delivered: 'document released for download', signed: 'signature recorded',
-  placement_changed: 'placement changed', invite_failed: 'invitation send attempt failed', resent: 'replacement links issued' };
+  placement_changed: 'placement changed', invite_failed: 'invitation send attempt failed', resent: 'replacement links issued', reminded: 'reminder accepted by mail server' };
 
 /** Every recorded fact, in the block of the person or the event that it is about. */
 function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certificate?: { subject: string; issuer: string; serialNumber: string; sha256: string }) {
@@ -329,5 +329,5 @@ it('finishes with the most events that are printed in full, for 20 people with t
   // The room that is set aside for a request has 1 MiB for everything that is not a drawing.
   expect(certificate.length).toBeLessThan(900_000);
   expect(lines.filter(({ text }) => text.startsWith('Event ID: '))).toHaveLength(input.evidence.length);
-  expect(lines.filter(({ text }) => text === 'Reminded')).toHaveLength(100);
+  expect(lines.filter(({ text }) => text === 'Reminder accepted by mail server')).toHaveLength(100);
 }, 90_000);

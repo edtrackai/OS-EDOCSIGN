@@ -1,4 +1,4 @@
-import type { Blank, EvidenceEvent, Placement, PlacementInput, RequestFile, RequestStatus, Signer, Template, TemplateRole } from '../../contract/index.js';
+import type { Blank, EvidenceEvent, Placement, PlacementInput, RequestFile, RequestStatus, SignatureRequest, Signer, Template, TemplateRole } from '../../contract/index.js';
 export const statusNames: Record<RequestStatus, string>;
 type Progress = { status: RequestStatus; sentAt: string | null };
 export function statusOf(request: Progress): string;
@@ -25,3 +25,7 @@ export function fileName(title: string, file: RequestFile): string;
 export function describeBoxes(placement: Placement, signers: Pick<Signer, 'id' | 'name'>[]): string[];
 export function describeBoxes(placement: PlacementInput, roles: Pick<TemplateRole, 'key' | 'label'>[]): string[];
 export function officeMessage(error: unknown): string;
+export function remindName(days: number | null | undefined): string;
+export function remindChoices(now: number | null | undefined): number[];
+export function endsBefore(days: number | null, expiresAt: string, now?: number): boolean;
+export function describeReminders(request: { reminders?: SignatureRequest['reminders']; expiresAt: string }, now?: number): string;
