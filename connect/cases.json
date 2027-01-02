@@ -184,6 +184,7 @@
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "{\"error\":{\"code\":500,\"message\":\"Oops\",\"issues\":null}}" }], "error": { "own": true, "status": 500, "code": "unexpected_answer", "issues": [] } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200, "body": "{}" }], "error": { "own": true, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 200, "body": "5" }], "error": { "own": true, "code": "unexpected_answer" } },
+      { "call": "call", "give": ["GET", "/v1/templates", { "customer": "{a}" }], "trouble": [{ "status": 200, "body": "5" }], "error": { "own": true, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 204 }], "error": { "own": true, "code": "unexpected_answer" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"odd\",\"issues\":[1,null]}}" }], "error": { "own": true, "status": 400, "code": "odd" } },
       { "call": "link", "give": ["{ann}", "{a}"], "trouble": [{ "status": 500, "body": "{\"error\":\"Oops\"}" }], "error": { "own": true, "status": 500, "code": "unexpected_answer" } },

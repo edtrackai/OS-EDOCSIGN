@@ -44,14 +44,16 @@
     { "without": "one registration at a time", "from": "(this.#turns.get(id) ?? Promise.resolve())", "to": "Promise.resolve()", "red": "two first links at the same moment register one webhook" },
     { "without": "the check that a PDF is bytes", "from": "if (!(pdf instanceof Uint8Array))", "to": "if (false)", "red": "only bytes are stored as a PDF" },
     { "without": "the check of the answer", "from": "if (!answer || typeof answer !== 'object')", "to": "if (false)", "red": "something else than a signing service answers" },
+    { "without": "the type of a logo", "from": "png ? 'image/png' : ", "to": "", "red": "reminders, a logo and a colour" },
     { "without": "waiting for the first of two calls", "from": "code === 'idempotency_in_progress' ? 10 :", "to": "code === 'idempotency_in_progress' ? 1 :", "red": "a button that was pressed twice waits for the answer of the first call" },
-    { "without": "the type of a logo", "from": "png ? 'image/png' : ", "to": "", "red": "reminders, a logo and a colour" }
+    { "without": "the check that a link came", "from": "if (!link?.url) throw unexpected();", "to": "", "red": "something else than a signing service answers" }
   ],
   "php": [
     { "without": "more time for a file", "from": "$file || str_contains($path, '/files/') ? 60 : 10", "to": "10", "red": "a file has more time than another call" },
     { "without": "leaving out a proxy for this computer", "from": "if (str_starts_with($this->url, 'http:')) {", "to": "if (false) {", "red": "the first link for a new customer makes the account" },
     { "without": "the type of a logo", "from": "(str_starts_with($body, \"\\x89\") ? 'image/png' : 'application/pdf')", "to": "'application/pdf'", "red": "reminders, a logo and a colour" },
     { "without": "keeping the person", "from": "[...$more, 'person' => $person]", "to": "['person' => $person, ...$more]", "red": "a link can have the id of a record, a role that does not exist is refused, and nothing replaces the person" },
+    { "without": "the check that a link came", "from": "isset($link['url']) ? $link : throw self::unexpected()", "to": "$link", "red": "something else than a signing service answers" },
     { "without": "the check of the answer", "from": "if ($answer !== '' && !is_array($read)) {", "to": "if (false) {", "red": "something else than a signing service answers" },
     { "without": "hiding the key from the list of calls when no answer came", "from": "#[\\SensitiveParameter] array $headers, ?string $body", "to": "array $headers, ?string $body", "red": "a service that is not there, or too slow, is an error in time" },
     { "without": "hiding the secrets of webhooks from the list of calls", "from": "#[\\SensitiveParameter] array $secrets", "to": "array $secrets", "red": "a webhook that was changed is refused" },
@@ -106,6 +108,7 @@
     { "without": "keeping the person", "from": "{**(more or {}), \"person\": person}", "to": "{\"person\": person, **(more or {})}", "red": "a link can have the id of a record, a role that does not exist is refused, and nothing replaces the person" },
     { "without": "one registration at a time", "from": "with self._turns.setdefault(id, threading.Lock()):", "to": "if True:", "red": "two first links at the same moment register one webhook" },
     { "without": "the check that a PDF is bytes", "from": "if not isinstance(pdf, bytes):", "to": "if False:", "red": "only bytes are stored as a PDF" },
+    { "without": "the check that a link came", "from": "if not isinstance(link, dict) or not link.get(\"url\"):", "to": "if False:", "red": "something else than a signing service answers" },
     { "without": "the check of the answer", "from": "if not isinstance(answer, (dict, list)):", "to": "if False:", "red": "something else than a signing service answers" },
     { "without": "noticing an empty answer", "from": " < 300 and content:", "to": " < 300:", "red": "something else than a signing service answers" },
     { "without": "the check that the code of an error is one of the service", "from": "code if isinstance(code, str) else", "to": "code if code else", "red": "something else than a signing service answers" },
