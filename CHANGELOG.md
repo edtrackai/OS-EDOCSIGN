@@ -8,7 +8,7 @@
 - New answer `account_closed` (409) of every call that would start something in a closed account.
 - `GET /v1/accounts/{accountReference}` shows where an account stands and, once it is closed, how much is in it. `GET /v1/documents/{documentId}/file` gives the PDF of a template back, so that a customer can take everything along.
 - The operator has the commands `account`, `close-account`, `reopen-account`, `erase-account` and `closed-accounts`, and `delete-template`, which erases a template with all its versions and PDFs.
-- After a restore on the same server, customers who were erased since the backup come back shut, and `send-waiting` names them. No planned erase happens by itself after a restore.
+- After a restore on the same server, customers who were erased since the backup come back shut, and `send-waiting` names them. That is still known after several restores, also of a backup from before they were customers. No planned erase happens by itself after a restore.
 - The certificate no longer promises that the sender can get a file from the service for ever.
 - On the page for signing, a second press after **Next** signs only when the last step could be seen for a moment, also when the page hangs.
 - In a language that writes amounts with a comma, the page for signing shows the amount in that way too, beside the English one that is printed.

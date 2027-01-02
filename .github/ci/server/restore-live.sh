@@ -5,6 +5,9 @@
 folder=$space/server
 start_others
 install_first
+server backup
+# From before there was any customer. The name keeps it apart from the later ones.
+mv "$folder"/backups/manual-*.backup "$space/before.backup"
 client sign first
 cp "$space/key" "$space/good-key"
 server backup
@@ -65,6 +68,8 @@ step 'A customer leaves after a backup, and the backup brings them back shut'
 server backup
 # shellcheck disable=SC2012 # The script chose these names.
 backup=$(ls -t "$folder"/backups/manual-*.backup | head -n 1)
+customer=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT data->>'customerId' FROM esign.customers")
+[ "$account" = "$customer" ] || wrong 'the account is not the one of the customer'
 name=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT data->>'name' FROM esign.accounts WHERE id='$account'")
 refuses 'Close the account first' server operator erase-account "$account" 0 --confirm "$name"
 server operator close-account "$account" cancel
@@ -77,6 +82,14 @@ grep -A1 'were erased and will be back, shut' "$space/said" | grep "$account"
 server send-waiting --confirm 'the old server is off' | grep "ERASED BEFORE: $name"
 server operator erase-account "$account" 0 --end-file-links --confirm "$name"
 server operator closed-accounts | grep "^$account  erased"
+
+step 'That is still known after a backup from before there was this customer'
+server restore "$space/before.backup" --confirm "$address"
+[ "$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc 'SELECT count(*) FROM esign.customers')" = 0 ] || wrong 'the backup already had the customer'
+server operator closed-accounts | grep "^$account  erased"
+server restore "$backup" --confirm "$address" | tee "$space/said"
+grep -A1 'were erased and will be back, shut' "$space/said" | grep "$account"
+server send-waiting --confirm 'the old server is off' | grep "ERASED BEFORE: $name"
 
 step 'The short way to erase again works only while nothing is sent'
 refuses 'There is no account' server operator erase-account "acc_$(printf 'a%.0s' {1..26})" --again --confirm "$name"

@@ -271,7 +271,7 @@ it('brings nobody back to life who was erased, and erases nobody because of an o
     }
   }, name);
   const closure = (name: string, id: string, rest: Record<string, unknown> = {}) => withAdmin(client => client.query(`INSERT INTO esign.closures SELECT r.* FROM jsonb_populate_record(null::esign.closures,$1) r`,
-    [{ account_id: id, closed_at: '2026-12-01T00:00:00Z', closed_by: 'operator', requests: 'finish', settled: true, ...rest }]), name);
+    [{ account_id: id, closed_at: '2026-12-01T00:00:00Z', closed_by: 'operator', requests: 'finish', settled: true, cancelled: 0, ...rest }]), name);
   const past = '2026-12-31T00:00:00Z';
   await closure(live, ids.gone, { erased_at: past, documents: 3, product_id: 'acc_product' });
   await closure(live, ids.half, { erase_at: past, erase_started: past }); await closure(incoming, ids.half, { erase_at: past, erase_started: past });
@@ -283,8 +283,12 @@ it('brings nobody back to life who was erased, and erases nobody because of an o
   expect(text).toMatch(/closed after the backup and will be open again\..*\n {2}acc_later Name of acc_later(\n\S|$)/);
   expect(text).toMatch(/opened again after the backup and will be closed\..*\n {2}acc_again Name of acc_again(\n\S|$)/);
 
+  // Before the restored one was touched, and after it, as `use-old` shows it.
+  const planned = /planned and will not happen by itself\..*\n {2}acc_planned Name of acc_planned(\n\S|$)/;
+  expect(text).toMatch(planned);
   // The command that a restore goes through, and then the swap. An erase in between still counts.
   await migrateDatabase(incoming);
+  expect(compareDatabases(await describeDatabase(live), await describeDatabase(incoming)).join('\n')).toMatch(planned);
   await closure(live, ids.stays, { erased_at: past, documents: 0 });
   await deleteDatabase(aside);
   await swapDatabase(incoming, aside);
@@ -304,9 +308,42 @@ it('brings nobody back to life who was erased, and erases nobody because of an o
     await store.forAccount(ids.gone, tx => tx.planErase({ name: 'Name of acc_gone', by: 'operator', days: 0, endFileLinks: true }));
     while (await store.system.eraseStep(ids.gone));
     expect(await marks()).not.toContain(ids.gone);
-    expect(await store.forAccount(ids.half, tx => tx.reopenAccount(true))).toBe(false);
-    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(false))).toBe(false);
-    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(true))).toBe(true);
+    expect(await store.forAccount(ids.half, tx => tx.reopenAccount(true))).toBeNull();
+    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(false))).toBeNull();
+    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(true))).toBe(0);
   } finally { await store.close(); }
+}, 30_000);
+
+it('still knows who was erased after a restore of a backup that is older than the account', async () => {
+  const past = new Date('2026-12-31T00:00:00Z'), ids = ['acc_w_erased', 'acc_x_half', 'acc_y_held'];
+  const restore = async (fill?: (client: pg.Client) => Promise<unknown>) => {
+    await prepareDatabase(incoming, true);
+    await migrateDatabase(incoming);
+    if (fill) await withAdmin(fill, incoming);
+    const said = compareDatabases(await describeDatabase(live), parseDescription(JSON.stringify(await describeDatabase(incoming)))).join('\n');
+    await deleteDatabase(aside);
+    await swapDatabase(incoming, aside);
+    return said;
+  };
+  await restore();
+  await withAdmin(async client => {
+    for (const id of ids.slice(1)) await client.query("INSERT INTO esign.accounts VALUES($1,$1,'{}')", [id]);
+    await client.query(`INSERT INTO esign.closures(account_id,product_id,closed_at,closed_by,requests,settled,erase_at,erase_asked_by,erase_started,documents,erased_at,held) VALUES
+      ($1,'acc_product',$4,'key_a','cancel',true,$4,'key_b',$4,7,$4,NULL),($2,NULL,$4,'key_a','cancel',true,$4,'key_b',$4,3,NULL,NULL),($3,NULL,$4,'key_a','finish',true,NULL,NULL,NULL,NULL,NULL,'erased')`, [...ids, past]);
+  });
+  // Too old: none of them was there yet.
+  await restore();
+  const closures = () => withAdmin(async client => (await client.query('SELECT * FROM esign.closures WHERE account_id=ANY($1) ORDER BY 1', [ids])).rows);
+  const row = { product_id: null, closed_at: past, closed_by: 'key_a', requests: 'cancel', settled: true, erase_at: past, erase_asked_by: 'key_b', erase_started: past, cancelled: 0, held: null };
+  expect(await closures()).toEqual([{ ...row, account_id: ids[0], product_id: 'acc_product', documents: 7, erased_at: past }, { ...row, account_id: ids[1], documents: 3, erased_at: expect.any(Date) },
+    { ...row, account_id: ids[2], requests: 'finish', erase_at: null, erase_asked_by: null, erase_started: null, documents: null, erased_at: expect.any(Date) }]);
+  // And then the newer one, with all of them, open and with something to send.
+  const said = await restore(async client => { for (const id of ids) await client.query(`INSERT INTO esign.accounts VALUES('${id}','${id}','{"name":"Name of ${id}"}'); INSERT INTO esign.jobs(account_id,id,data,due) VALUES('${id}','${id}','{"kind":"notify_outcome"}',now())`); });
+  for (const id of ids) expect(said.slice(said.indexOf('These accounts were erased and will be back, shut'))).toContain(`${id} Name of ${id}`);
+  expect((await closures()).map(({ account_id, held, erased_at }) => [account_id, held, erased_at])).toEqual(ids.map(id => [id, 'erased', null]));
+  const waits = (await waiting()).join('\n');
+  for (const id of ids) expect(waits).toContain(`ERASED BEFORE: Name of ${id}`);
+  const store = await createPostgresStore(serviceAddress());
+  try { expect(await store.system.claimJobs(10, 60)).toEqual([]); } finally { await store.close(); }
 }, 30_000);
 });

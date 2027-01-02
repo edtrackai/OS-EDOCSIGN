@@ -107,17 +107,21 @@ export const endSignIns = () => withAdmin(async client => { await client.query(E
 async function erasedAccounts(): Promise<Record<string, unknown>[]> {
   try {
     return await withAdmin(async client => (await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present
-      ? (await client.query("SELECT account_id,product_id,closed_at,closed_by,requests FROM esign.closures WHERE erased_at IS NOT NULL OR erase_started IS NOT NULL OR held='erased'")).rows : []);
+      ? (await client.query("SELECT * FROM esign.closures WHERE erased_at IS NOT NULL OR erase_started IS NOT NULL OR held='erased'")).rows : []);
   } catch (error) { if ((error as { code?: string }).code === '3D000') return []; throw error; }
 }
 /**
  * An account that was erased after the backup is back with it. It comes back shut: its links do not work and nothing of it goes out.
  * The operator decides whether it is erased again, because sometimes it is the reason for the restore.
+ * When the backup is older than the account, only the row of its erase comes along, so that a later restore still knows of it.
  * Done at the last moment, when the service is off, so that no erase is missed.
  */
 async function keepShut(client: pg.Client) {
   if (!(await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present) return;
-  for (const { account_id, product_id, closed_at, closed_by, requests } of await erasedAccounts()) {
+  for (const { account_id, product_id, closed_at, closed_by, requests, erase_at, erase_asked_by, erase_started, cancelled, documents, erased_at } of await erasedAccounts()) {
+    await client.query(`INSERT INTO esign.closures(account_id,product_id,closed_at,closed_by,requests,settled,erase_at,erase_asked_by,erase_started,cancelled,documents,erased_at)
+      SELECT $1,$2,$3,$4,$5,true,$6,$7,$8,$9,$10,coalesce($11::timestamptz,date_trunc('milliseconds',clock_timestamp())) WHERE NOT EXISTS(SELECT 1 FROM esign.accounts WHERE account_id=$1) ON CONFLICT DO NOTHING`,
+      [account_id, product_id, closed_at, closed_by, requests, erase_at, erase_asked_by, erase_started, cancelled, documents, erased_at]);
     const { rowCount } = await client.query(`INSERT INTO esign.closures(account_id,product_id,closed_at,closed_by,requests,settled,held) SELECT $1,$2,$3,$4,$5,true,'erased' FROM esign.accounts WHERE account_id=$1
       ON CONFLICT(account_id) DO UPDATE SET settled=true,held='erased',erase_at=NULL WHERE closures.erased_at IS NULL`, [account_id, product_id, closed_at, closed_by, requests]);
     if (rowCount) await client.query('DELETE FROM esign.jobs WHERE account_id=$1', [account_id]);
@@ -215,7 +219,7 @@ const DescriptionSchema = z.object({
   keys: z.array(z.object({ id: z.string(), label: text, account: text, revoked: z.boolean() })), endpoints: z.array(z.object({ id: z.string(), url: text })),
   requests: z.array(z.object({ id: z.string(), status: text })), documents: z.array(z.object({ id: z.string() })), deletions: z.array(z.object({ id: z.string(), kind: z.string() })),
   looks: z.array(z.object({ id: z.string(), account: text, look: z.string() })),
-  closures: z.array(z.object({ id: z.string(), account: text, erased: z.boolean() })).default([]), templates: z.array(z.object({ id: z.string() })).default([]), accounts: z.array(z.object({ id: z.string(), name: text })).default([]),
+  closures: z.array(z.object({ id: z.string(), account: text, erased: z.boolean(), planned: z.boolean() })).default([]), templates: z.array(z.object({ id: z.string() })).default([]), accounts: z.array(z.object({ id: z.string(), name: text })).default([]),
   people: z.array(z.object({ id: z.string(), email: text, name: text, account: text, role: text, removed: z.boolean(), devices: z.array(z.string()) })),
 });
 export type Description = z.infer<typeof DescriptionSchema>;
@@ -233,7 +237,7 @@ export const describeDatabase = (name?: string): Promise<Description> => withAdm
   // And one from before 0.16.0 has no closed accounts.
   const closures = Boolean((await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present), templates = Boolean((await client.query("SELECT to_regclass('esign.templates') AS present")).rows[0].present);
   return {
-    closures: !closures ? [] : await rows("SELECT c.account_id AS id,a.data->>'name' AS account,(c.erased_at IS NOT NULL OR c.erase_started IS NOT NULL OR c.held IS NOT DISTINCT FROM 'erased') AS erased FROM esign.closures c LEFT JOIN esign.accounts a ON a.account_id=c.account_id ORDER BY 1"),
+    closures: !closures ? [] : await rows("SELECT c.account_id AS id,a.data->>'name' AS account,(c.erased_at IS NOT NULL OR c.erase_started IS NOT NULL OR c.held IS NOT DISTINCT FROM 'erased') AS erased,(c.erase_at IS NOT NULL OR c.held IS NOT DISTINCT FROM 'planned') AS planned FROM esign.closures c LEFT JOIN esign.accounts a ON a.account_id=c.account_id ORDER BY 1"),
     accounts: await rows("SELECT id,data->>'name' AS name FROM esign.accounts ORDER BY id"),
     templates: !templates ? [] : await rows('SELECT id FROM esign.templates'),
     keys: await rows("SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id"),
@@ -268,6 +272,7 @@ export function compareDatabases(before: Description, after: Description): strin
     [...current.deletions].filter(([id]) => restored.requests.has(id) || restored.documents.has(id) || after.templates.some(row => row.id === id)).map(([id, kind]) => `${kind} ${id}`));
   const closedNow = new Map(before.closures.map(row => [row.id, row])), closedThen = new Map(after.closures.map(row => [row.id, row])), names = new Map(after.accounts.map(row => [row.id, row.name]));
   list('These accounts were erased and will be back, shut. send-waiting says how to erase them again:', before.closures.filter(({ id, erased }) => erased && names.has(id)).map(({ id }) => `${id} ${names.get(id)}`));
+  list('The erase of these accounts was planned and will not happen by itself. If it is still wanted, ask for it again with: osedocsign operator erase-account', after.closures.filter(({ id, erased, planned }) => planned && !erased && !before.closures.some(row => row.id === id && row.erased)).map(({ id, account }) => `${id} ${account}`));
   list('These accounts were closed after the backup and will be open again. Close them again with: osedocsign operator close-account', before.closures.filter(({ id, erased }) => !erased && !closedThen.has(id) && names.has(id)).map(({ id, account }) => `${id} ${account}`));
   list('These accounts were opened again after the backup and will be closed. Open them with: osedocsign operator reopen-account', after.closures.filter(({ id, erased }) => !erased && !closedNow.has(id) && before.accounts.some(row => row.id === id)).map(({ id, account }) => `${id} ${account}`));
   const looks = new Map(after.looks.map(row => [row.id, row.look]));
