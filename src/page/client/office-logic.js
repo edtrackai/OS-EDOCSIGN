@@ -25,7 +25,7 @@ export function localTime(instant) {
 
 const history = {
   created: 'Draft made', sent: 'Sent', invited: 'Invitation accepted by the mail server', invite_failed: 'An invitation could not be sent',
-  link_opened: 'Link opened', document_delivered: 'Document downloaded for reading', placement_changed: 'Boxes changed', signed: 'Signed',
+  reminded: 'Reminder accepted by the mail server', link_opened: 'Link opened', document_delivered: 'Document downloaded for reading', placement_changed: 'Boxes changed', signed: 'Signed',
   declined: 'Declined', resent: 'New links sent', voided: 'Cancelled', expired: 'Ran out of time', completed: 'Signed files ready',
   completion_failed: 'The signed files could not be made',
 };
@@ -33,6 +33,17 @@ export function describeEvent(event, signers) {
   const who = signers.find(signer => signer.id === event.signerId)?.name ?? event.person?.name;
   const reason = event.reason && ['declined', 'voided'].includes(event.type) ? ' – “' + event.reason + '”' : '';
   return localTime(event.occurredAt) + ': ' + (history[event.type] ?? event.type) + (who ? ' (' + who + ')' : '') + reason;
+}
+
+/** How often people are reminded, in words. Software may have set another number than the screens offer. */
+export const remindName = days => !days ? 'Never' : days === 1 ? 'Every day' : days === 7 ? 'Every week' : 'Every ' + days + ' days';
+export const remindChoices = now => [...new Set([0, 2, 3, 7, now ?? 0])].sort((a, b) => a - b);
+/** No reminder goes out in the last twelve hours. */
+export const endsBefore = (days, expiresAt, now = Date.now()) => days > 0 && now + days * 86_400_000 > Date.parse(expiresAt) - 43_200_000;
+export function describeReminders({ reminders, expiresAt }, now) {
+  if (!reminders) return 'none, reminders are off';
+  if (reminders.nextAt) return localTime(reminders.nextAt);
+  return endsBefore(reminders.everyDays, expiresAt, now) ? 'none, because the time to sign ends before that' : 'none is planned at the moment';
 }
 
 /** How the turns are shared out: everybody at once, one after another, or a mix that only other software makes. */

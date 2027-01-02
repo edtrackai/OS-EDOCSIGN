@@ -2,7 +2,7 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeReminders, describeSigner, endsBefore, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
 import { asksSomething, openBoxes } from './inputs.js';
 import { templateScreens } from './office-templates.js';
 
@@ -134,6 +134,14 @@ function turnsControl(parent, now) {
   return { value: () => turns.value, moved() { if (turns.value === 'kept') turns.value = 'ordered'; } };
 }
 
+/** How often people are reminded, or null for never. */
+function remindControl(parent, now) {
+  const often = control(parent, 'Remind people who have not signed', 'select');
+  for (const days of remindChoices(now)) element('option', remindName(days) + (days ? ', at most 5 times' : ''), often).value = String(days);
+  often.value = String(now ?? 0);
+  return { field: often, value: () => Number(often.value) || null };
+}
+
 // --- the list ---------------------------------------------------------------------
 
 let filter = '';
@@ -184,7 +192,10 @@ async function details(requestId, message = '') {
   text(about, 'Sender shown to the signers', request.senderName);
   if (me.role === 'manager') text(about, 'Made by', request.ownerName ?? 'other software');
   text(about, request.sentAt ? 'Sent' : 'Made', localTime(request.sentAt ?? request.createdAt));
-  if (request.status === 'in_progress') text(about, 'Can be signed until', localTime(request.expiresAt));
+  if (request.status === 'in_progress') {
+    text(about, 'Can be signed until', localTime(request.expiresAt));
+    text(about, 'Next reminder', describeReminders(request));
+  }
   if (request.completedAt) text(about, 'Finished', localTime(request.completedAt));
   element('h2', 'People', about);
   const people = element('ol', undefined, about);
@@ -216,6 +227,9 @@ async function details(requestId, message = '') {
       try { await call('resendOfficeRequest', { requestId }); }
       catch (error) { throw error.code === 'email_limit' ? { code: 'email_limit', message: 'Wait at least a minute between emails. If you see this again tomorrow morning too, the daily limit has been reached.' } : error; }
     }, () => details(requestId, 'New links are on their way. The earlier links no longer work.')));
+    const everyDays = request.reminders ? null : 3;
+    button(everyDays ? 'Remind every 3 days' : 'Stop reminders', buttons, () => doing.run('Saving…', () => call('changeOfficeReminders', { requestId, body: { everyDays } }),
+      () => details(requestId, everyDays ? 'Reminders are on. Whoever has not signed gets one every 3 days, at most 5.' : 'Reminders are off. Nobody gets one any more.')));
     const reason = control(change, 'Reason for cancelling (the people you contacted are told that it was cancelled)');
     reason.maxLength = 500;
     button('Cancel this document', change, () => doing.run('Cancelling…', async () => {
@@ -234,7 +248,7 @@ async function details(requestId, message = '') {
 
 // --- a new document ---------------------------------------------------------------------
 
-const blank = () => ({ rows: [{ name: '', email: '' }], together: 'together', file: null, title: '', message: '', senderName: me.accountName, days: 14 });
+const blank = () => ({ rows: [{ name: '', email: '' }], together: 'together', file: null, title: '', message: '', senderName: me.accountName, days: 14, remind: 3 });
 const started = draft => Boolean(draft && (draft.file || draft.title.trim() || draft.message.trim() || draft.rows.some(row => row.name.trim() || row.email.trim()) || Object.values(draft.values ?? {}).some(value => value.trim())));
 /** A form that was left without finishing it. It is kept until the page closes. */
 let unfinished = null;
@@ -243,7 +257,7 @@ let unfinished = null;
 const fromTemplate = (t, before = blank()) => {
   const roles = orderOf(t.roles);
   return { ...before, template: { ...t, roles }, rows: roles.map(() => ({ name: '', email: '' })), atEnd: t.placement.mode !== 'fields', file: null, documentId: undefined,
-    title: t.title, message: t.message ?? '', days: t.expiresInDays, blanks: t.blanks ?? [], values: {} };
+    title: t.title, message: t.message ?? '', days: t.expiresInDays, remind: t.remindEveryDays, blanks: t.blanks ?? [], values: {} };
 };
 /** Puts the choice of a template above the form, once there is one to choose. */
 async function offerTemplates(parent, form) {
@@ -296,8 +310,8 @@ async function openStart(message = '', key) {
 }
 /** The form with what the software knows. `wrong` is why it could not be made as it is. */
 function startedForm({ form, issues }) {
-  const { title, message, senderName, expiresInDays, template, people, values, documentId, filename, signers, placement } = form;
-  const common = { title, message, senderName, days: expiresInDays, fromStart: true, wrong: { code: 'invalid_request', issues } };
+  const { title, message, senderName, expiresInDays, remindEveryDays, template, people, values, documentId, filename, signers, placement } = form;
+  const common = { title, message, senderName, days: expiresInDays, remind: remindEveryDays, fromStart: true, wrong: { code: 'invalid_request', issues } };
   // These fields have one line, and a browser would join the words.
   const row = ({ name, email, key, order }) => ({ name: name.replace(/\s+/g, ' ').trim(), email: email.trim(), key, order });
   if (template) return { ...fromTemplate(template), ...common, rows: people.map(row), values: Object.fromEntries(template.blanks?.map(({ key, kind }) => [key, kind === 'lines' ? values[key] ?? '' : (values[key] ?? '').replace(/\s+/g, ' ').trim()]) ?? []) };
@@ -460,7 +474,7 @@ function newDocument(draft) {
         if (stop.signal.aborted) throw { code: 'left' };
         draft.documentId = id;
       }
-      const common = { title: draft.title, senderName: draft.senderName, expiresInDays: draft.days, ...(usesBlanks() ? { values: draft.values } : {}) };
+      const common = { title: draft.title, senderName: draft.senderName, expiresInDays: draft.days, remindEveryDays: draft.remind, ...(usesBlanks() ? { values: draft.values } : {}) };
       const body = template ? { template: { id: template.id, version: template.version }, ...common, message: draft.message, ...templatePeople(template.roles, draft.rows),
         signaturePage: template.placement.mode === 'fields' && (draft.atEnd || draft.rows.length > fixed) }
         : { documentId: draft.documentId, ...common, ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
@@ -559,6 +573,8 @@ async function placeBoxes(requestId, start) {
   button('Back without saving', back, () => check(requestId));
 }
 
+/** What was chosen on the last screen, for drafts that were not sent yet. */
+const chosenReminders = new Map();
 async function check(requestId, message = '') {
   const alive = enter('Check and send', 'Loading the document…');
   let pdf, view;
@@ -593,11 +609,11 @@ async function check(requestId, message = '') {
   const change = element('div', undefined, about); change.className = 'actions';
   button('Change where they sign', change, () => boxes(requestId));
   if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement, signers: request.signers }, documentId: request.documentId, file: null,
-    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together, blanks: request.blanks, values: request.template?.values,
+    title: request.title, message: request.message ?? '', senderName: request.senderName, days, remind: remind.value(), together, blanks: request.blanks, values: request.template?.values,
     rows: signers.map(({ name, email, key, order }) => ({ name, email, key, order })) }));
   // What was filled in belongs to this document only, and a template is kept for good.
   if (me.role === 'manager' && !request.template?.values) button('Save as template', change, () => templates.edit('draft:' + requestId, { fromDraft: true, name: '', documentId: request.documentId, filename: boxed.filename, pages: boxed.pages,
-    title: request.title, message: request.message ?? '', expiresInDays: days, roles: signers.map(({ name, key, order }) => ({ label: '', was: name, key, order })),
+    title: request.title, message: request.message ?? '', expiresInDays: days, remindEveryDays: remind.value(), roles: signers.map(({ name, key, order }) => ({ label: '', was: name, key, order })),
     placement: carryBoxes(boxed.placement, signers, signers) }));
 
   let shown = false;
@@ -605,6 +621,12 @@ async function check(requestId, message = '') {
   view = ready.viewer(content, pdf, boxed.pages, () => placed, (_page, _unread, rendered) => { shown ||= rendered; update(); });
   const last = element('section', undefined, content);
   element('h2', 'Confirm and send', last);
+  const remind = remindControl(last, chosenReminders.has(requestId) ? chosenReminders.get(requestId) : request.reminders?.everyDays);
+  const noTime = element('p', '', last); noTime.id = 'no-time'; noTime.setAttribute('role', 'status');
+  remind.field.setAttribute('aria-describedby', noTime.id);
+  const fits = () => { noTime.textContent = endsBefore(remind.value(), request.expiresAt, Date.parse(request.createdAt)) ? 'The time to sign ends before the first reminder, so none goes out.' : ''; };
+  remind.field.addEventListener('change', () => { chosenReminders.set(requestId, remind.value()); fits(); });
+  fits();
   const label = element('label', undefined, last);
   const agree = element('input', undefined, label); agree.type = 'checkbox';
   element('span', confirmation.statement, label);
@@ -623,7 +645,7 @@ async function check(requestId, message = '') {
     doing.run('Sending…', async () => {
       // Always what the service says, never a guess: an answer can be lost, and a draft can be deleted elsewhere.
       try {
-        await call('sendOfficeRequest', { requestId, body: { documentSha256: request.hashes.presented, placementRevision: boxed.revision, confirmation: { version: confirmation.version, accepted: true } } });
+        await call('sendOfficeRequest', { requestId, body: { documentSha256: request.hashes.presented, placementRevision: boxed.revision, remindEveryDays: remind.value(), confirmation: { version: confirmation.version, accepted: true } } });
       } catch (error) {
         if (error.code === 'placement_changed') return () => check(requestId, officeMessage(error));
         if (error.code !== 'connection' && error.code !== 'invalid_state') throw error;
@@ -653,7 +675,7 @@ async function check(requestId, message = '') {
 
 // --- templates, for managers ---------------------------------------------------------------
 
-const templates = templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, leaving: work => { leave = work; }, busy: () => started(unfinished), use: useTemplate });
+const templates = templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, remindControl, leaving: work => { leave = work; }, busy: () => started(unfinished), use: useTemplate });
 
 // --- opening --------------------------------------------------------------------------
 

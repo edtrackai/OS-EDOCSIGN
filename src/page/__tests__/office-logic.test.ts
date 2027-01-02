@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { RequestStatusSchema } from '../../contract/index.js';
-import { blankBoxes, blankPeople, blanksFrom, carryBoxes, describeBlanks, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, signersFrom, splitBoxes, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from '../client/office-logic.js';
+import { blankBoxes, blankPeople, blanksFrom, carryBoxes, describeBlanks, describeBoxes, describeEvent, describeReminders, describeSigner, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, rolesFrom, signersFrom, splitBoxes, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from '../client/office-logic.js';
 
 test('every status has a name people understand', () => {
   expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
@@ -109,4 +109,14 @@ test('problems name the person or field they belong to', () => {
   expect(officeMessage({ code: 'placement_changed', message: 'x' })).toContain('Check the document again');
   expect(officeMessage(new TypeError('secret detail of the browser'))).toBe('Something went wrong. Please try again.');
   expect(officeMessage(undefined)).toBe('Something went wrong. Please try again.');
+});
+
+test('says when the next reminder goes out, and why there is none', () => {
+  const now = Date.parse('2027-01-02T12:00:00Z'), expiresAt = '2027-01-16T12:00:00Z', reminders = { everyDays: 3, sent: 1, nextAt: '2027-01-05T12:00:00Z' };
+  expect(describeReminders({ expiresAt, reminders }, now)).toBe(localTime(reminders.nextAt));
+  expect(describeReminders({ expiresAt, reminders: { ...reminders, nextAt: null } }, now)).toBe('none is planned at the moment');
+  expect(describeReminders({ expiresAt: '2027-01-05T23:59:59Z', reminders: { ...reminders, nextAt: null } }, now)).toBe('none, because the time to sign ends before that');
+  for (const off of [{ reminders: null }, {}]) expect(describeReminders({ expiresAt, ...off }, now)).toBe('none, reminders are off');
+  expect([undefined, null, 1, 3, 7].map(remindName)).toEqual(['Never', 'Never', 'Every day', 'Every 3 days', 'Every week']);
+  expect([remindChoices(null), remindChoices(5), remindChoices(7)]).toEqual([[0, 2, 3, 7], [0, 2, 3, 5, 7], [0, 2, 3, 7]]);
 });

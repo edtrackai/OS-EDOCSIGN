@@ -1,14 +1,14 @@
 import { button, content, control, element, status } from './dom.js';
 import { readTab, writeTab } from './session.js';
 import { asksSomething, closeBoxes } from './inputs.js';
-import { blankBoxes, blankKinds, blankPeople, blanksFrom, describeBlanks, describeBoxes, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, splitBoxes, titleFrom, turnsOf } from './office-logic.js';
+import { blankBoxes, blankKinds, blankPeople, blanksFrom, describeBlanks, describeBoxes, localTime, officeMessage, orderOf, remindName, roleBoxes, rolesFrom, splitBoxes, titleFrom, turnsOf } from './office-logic.js';
 
 /**
  * The screens for managers: making a template, changing it and putting it away. `office` has what these
  * screens share with the others. Nothing is saved before the last step, and what was started is kept
  * until the page closes.
  */
-export function templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, leaving, busy, use }) {
+export function templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, remindControl, leaving, busy, use }) {
   const unfinished = new Map();
 
   async function list(message = '') {
@@ -38,6 +38,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     text(parent, 'Title of each document', t.title);
     if (t.message) { const line = text(parent, 'Message', t.message); line.className = 'transcript'; }
     text(parent, 'Days to sign', String(t.expiresInDays));
+    text(parent, 'Remind people who have not signed', remindName(t.remindEveryDays).toLowerCase());
     const turns = turnsOf(t.roles);
     element('h2', t.roles.length === 1 ? 'Who signs' : turns === 'together' ? 'They sign in any order' : 'They sign one after another', parent);
     const roles = element('ul', undefined, parent);
@@ -175,10 +176,11 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     const title = control(extra, 'Title of each document'); title.maxLength = 200; title.value = draft.title;
     const message = control(extra, 'Message (you can leave this empty)', 'textarea'); message.maxLength = 2000; message.rows = 4; message.value = draft.message;
     const days = control(extra, 'Days to sign (1 to 90)', 'input', 'number'); days.min = '1'; days.max = '90'; days.step = '1'; days.value = String(draft.expiresInDays);
+    const remind = remindControl(extra, draft.remindEveryDays);
 
     function store() {
       keep(); keepBlanks();
-      Object.assign(draft, { name: name.value, title: title.value, message: message.value, expiresInDays: days.valueAsNumber, together: turns.value() });
+      Object.assign(draft, { name: name.value, title: title.value, message: message.value, expiresInDays: days.valueAsNumber, remindEveryDays: remind.value(), together: turns.value() });
     }
     const stop = new AbortController();
     leaving(() => { store(); stop.abort(); });
@@ -291,7 +293,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
       if (change.inert) return;
       change.inert = true;
       doing.run('Saving…', async () => {
-        const body = { name: draft.name, documentId: draft.documentId, title: draft.title, expiresInDays: draft.expiresInDays, ...(draft.message.trim() ? { message: draft.message } : {}),
+        const body = { name: draft.name, documentId: draft.documentId, title: draft.title, expiresInDays: draft.expiresInDays, ...(draft.remindEveryDays ? { remindEveryDays: draft.remindEveryDays } : {}), ...(draft.message.trim() ? { message: draft.message } : {}),
           roles: draft.roles.map(({ key, label, order }) => ({ key, label, order })), placement: draft.placement, ...(draft.blanks.length ? { blanks: blanksFrom(draft.blanks) } : {}), ...(draft.baseVersion ? { baseVersion: draft.baseVersion } : {}) };
         // The same template again gives the same version, also when the first answer was lost.
         const shape = JSON.stringify(body);
