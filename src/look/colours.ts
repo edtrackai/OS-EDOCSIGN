@@ -2,8 +2,10 @@ import type { LookColours } from '../contract/index.js';
 
 /** What words and lines stand on, as in page.css. Each pair is a box and the page around it. */
 export const GROUNDS = { light: ['#ffffff', '#eef1f4'], dark: ['#20262d', '#14191e'] } as const;
-/** The least difference that people with weak eyes need to read words (WCAG 2.2, AA). */
+/** The least difference that people with weak eyes need to read words (WCAG 2.2, AA), for the letters on a button in any colour. */
 export const READABLE = 4.5;
+/** For words in the colour on our own pages (AAA), because thin letters look weaker than they measure. */
+export const EASY = 7;
 
 const parts = (colour: string) => [1, 3, 5].map(at => parseInt(colour.slice(at, at + 2), 16));
 function luminance(colour: string): number {
@@ -19,7 +21,7 @@ export function contrast(a: string, b: string): number {
 function readable(colour: string, grounds: readonly string[], towards: 0 | 255): string {
   for (let step = 0; ; step++) {
     const made = '#' + parts(colour).map(value => Math.round(value + (towards - value) * step / 50).toString(16).padStart(2, '0')).join('');
-    if (step === 50 || grounds.every(ground => contrast(made, ground) >= READABLE)) return made;
+    if (step === 50 || grounds.every(ground => contrast(made, ground) >= EASY)) return made;
   }
 }
 

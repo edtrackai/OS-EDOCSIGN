@@ -16,7 +16,6 @@ input[type=checkbox] { float: left; height: 24px; min-height: 0; margin: .6rem .
 input[type=checkbox] + span { display: block; overflow: hidden; padding-block: .6rem; }
 button { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); padding: .45rem .8rem; border-radius: .3rem; cursor: pointer; }
 button.primary { background: var(--own-button, var(--accent)); color: var(--own-button-text, var(--surface)); }
-button:disabled { opacity: .65; cursor: default; }
 :focus-visible { outline: 3px solid #bf6c00; outline-offset: 3px; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-block: .75rem; }
 .page-frame { overflow: auto; max-width: 100%; }
@@ -36,7 +35,8 @@ button:disabled { opacity: .65; cursor: default; }
 
 summary { min-height: 24px; cursor: pointer; }
 
-button[aria-disabled=true] { opacity: .65; cursor: default; }
+/* Not ready yet. Never by opacity: the words have to stay readable in every colour. */
+button:disabled, button[aria-disabled=true] { color: var(--muted); background: var(--surface); border: 1px dashed var(--edge); cursor: default; }
 .box.editable { pointer-events: auto; touch-action: none; cursor: move; }
 .box-handle { position: absolute; width: 24px; height: 24px; touch-action: none; color: #a54a00; background: #ffffffb0; border: 1px solid #a54a00; }
 .move-handle { cursor: move; text-align: center; line-height: 22px; font-weight: bold; }

@@ -2,7 +2,8 @@ import { writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Page } from 'playwright-core';
 import { until } from '../../__tests__/integration-fixture.js';
-import { LOGO_CID, SENDER_CONFIRMATION } from '../../contract/index.js';
+import { SENDER_CONFIRMATION } from '../../contract/index.js';
+import { logoCid } from '../../mail/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { officeBrowser } from './browser-fixture.js';
 
@@ -72,8 +73,8 @@ check('shows the logo next to the sender and the colour on the button, from open
   await ready(page); await shown(page);
   await named(page);
   expect(await page.locator('.logo img').getAttribute('alt')).toBe('');
-  expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(11, 93, 78)');
-  expect(await styles(page, 'button.primary', 'color')).toBe('rgb(255, 255, 255)');
+  expect(await styles(page, 'button.primary:enabled:not([aria-disabled=true])', 'backgroundColor')).toBe('rgb(11, 93, 78)');
+  expect(await styles(page, 'button.primary:enabled:not([aria-disabled=true])', 'color')).toBe('rgb(255, 255, 255)');
   expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
   await sign(page);
   await page.getByRole('heading', { name: /signed|signature/i }).waitFor();
@@ -101,7 +102,7 @@ for (const [what, answer] of [['never comes', 'hang'], ['fails', 'fail'], ['is n
     expect(await page.locator('.logo').evaluate(node => (node as unknown as { clientHeight: number }).clientHeight)).toBe(44);
     expect(await page.locator('.logo img').count()).toBe(0);
     // Black letters on yellow.
-    expect(await styles(page, 'button.primary', 'color')).toBe('rgb(0, 0, 0)');
+    expect(await styles(page, 'button.primary:enabled:not([aria-disabled=true])', 'color')).toBe('rgb(0, 0, 0)');
     await sign(page);
     await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
     await page.close();
@@ -128,7 +129,7 @@ check('an account without a look has pages as before', async () => {
   const page = await visit(link, { before: page => page.route('**/logo', route => { asked++; return route.continue(); }) });
   await ready(page);
   expect([asked, await page.locator('.logo').count(), await page.evaluate("document.documentElement.getAttribute('style')")]).toEqual([0, 0, null]);
-  expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(23, 74, 128)');
+  expect(await styles(page, 'button.primary:enabled:not([aria-disabled=true])', 'backgroundColor')).toBe('rgb(23, 74, 128)');
   await page.close();
 });
 
@@ -143,7 +144,7 @@ check('no email is wider than a phone, with a look and without', async () => {
     for (const mail of mine()) {
       expect(Boolean(mail.logo)).toBe(dressed);
       const letter = await b.browser.newPage({ viewport: { width: 390, height: 500 } });
-      await letter.setContent('<!doctype html><meta name="viewport" content="width=device-width">' + mail.html.replace('cid:' + LOGO_CID, 'data:image/png;base64,' + Buffer.from(mail.logo ?? []).toString('base64')));
+      await letter.setContent('<!doctype html><meta name="viewport" content="width=device-width">' + mail.html.replace('cid:' + logoCid(mail.messageId), 'data:image/png;base64,' + Buffer.from(mail.logo ?? []).toString('base64')));
       const [needed, there] = await letter.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]') as [number, number];
       expect(needed, mail.subject).toBeLessThanOrEqual(there);
       await shot(letter, `email-${name}-${mail.text.includes('/files/') ? 'files' : 'sign'}`);
@@ -178,11 +179,15 @@ check('letters can be read on the picture itself, in hard colours, light and dar
       const page = await visit(link, { dark });
       await ready(page);
       for (const name of ['More', 'Make text readable', 'Next']) seen[[colour, dark ? 'dark' : 'light', name].join(' ')] = Math.round(await seenContrast(page, name) * 100) / 100;
+      // The same buttons while they are not ready yet.
+      await page.evaluate("document.querySelectorAll('button').forEach((button, i) => i % 2 ? button.disabled = true : button.setAttribute('aria-disabled', 'true'))");
+      for (const name of ['More', 'Next']) seen[[colour, dark ? 'dark' : 'light', name, 'not ready'].join(' ')] = Math.round(await seenContrast(page, name) * 100) / 100;
+      if (colour === '#c2410c') await shot(page, 'not-ready-' + (dark ? 'dark' : 'light'));
       await page.close();
     }
   }
   if (process.env.OFFICE_SCREENSHOTS) writeFileSync(process.env.OFFICE_SCREENSHOTS + '/look-contrast.json', JSON.stringify(seen, null, 1));
-  expect(Object.entries(seen).filter(([, value]) => value < 4.5)).toEqual([]);
+  expect(Object.entries(seen).filter(([name, value]) => value < (name.endsWith('Next') ? 4.5 : 7))).toEqual([]);
   // Taking a picture in WebKit adds a style, which the page refuses. The other tests here notice a style of our own.
 }, /^Refused to apply a stylesheet/);
 
@@ -199,7 +204,7 @@ check('shows both in the office screens', async () => {
     const { link } = await invite('shot-' + name), mail = b.f.mail.find(each => each.to.email === `shot-${name}@example.com`)!;
     for (const dark of [false, true]) {
       const letter = await b.browser.newPage({ viewport: { width: 390, height: 360 }, colorScheme: dark ? 'dark' : 'light' });
-      await letter.setContent('<meta name="color-scheme" content="light dark">' + mail.html.replace('cid:' + LOGO_CID, 'data:image/png;base64,' + Buffer.from(mail.logo!).toString('base64')));
+      await letter.setContent('<meta name="color-scheme" content="light dark">' + mail.html.replace('cid:' + logoCid(mail.messageId), 'data:image/png;base64,' + Buffer.from(mail.logo!).toString('base64')));
       await shot(letter, `email-${name}-${dark ? 'dark' : 'light'}`); await letter.close();
     }
     for (const width of [360, 390, 1280]) for (const dark of [false, true]) {
