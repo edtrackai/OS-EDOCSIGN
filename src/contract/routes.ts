@@ -46,6 +46,15 @@ export const API_ROUTES = {
   /** The same as `createRequest`, with the document, the roles and the boxes of a template. */
   createRequestFromTemplate: { method: 'POST', path: '/v1/signature-requests/from-template', scope: 'requests:write', status: 201, idempotent: true },
 
+  /** One template to many people. With `check: true` it only checks and answers 200. */
+  createBatch: { method: 'POST', path: '/v1/batches', scope: 'requests:write', status: 201, idempotent: true },
+  getBatch: { method: 'GET', path: '/v1/batches/:batchId', scope: 'requests:read', status: 200 },
+  listBatchRows: { method: 'GET', path: '/v1/batches/:batchId/rows', scope: 'requests:read', status: 200 },
+  /** Nothing more is sent after the answer. What was sent stays valid. */
+  stopBatch: { method: 'POST', path: '/v1/batches/:batchId/stop', scope: 'requests:write', status: 200 },
+  /** Sends what did not go out. Never makes a second request for a row. */
+  continueBatch: { method: 'POST', path: '/v1/batches/:batchId/continue', scope: 'requests:write', status: 200 },
+
   /** Makes the account of one customer, or gives it a new name. Only for a key that serves a whole product. */
   saveAccount: { method: 'PUT', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
 
@@ -217,4 +226,5 @@ export const PATH_ID_KINDS = {
   requestId: 'request',
   endpointId: 'webhookEndpoint',
   templateId: 'template',
+  batchId: 'batch',
 } as const satisfies Record<string, IdKind>;

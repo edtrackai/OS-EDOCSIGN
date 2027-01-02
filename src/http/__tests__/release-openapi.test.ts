@@ -32,7 +32,7 @@ it('describes sender confirmation, filename limits, webhook delivery and only po
   expect(d.paths['/v1/signature-requests/{requestId}'].get.responses[507]).toBeUndefined();
   expect(d.paths['/v1/signature-requests/{requestId}'].get.responses[400].content['application/json'].schema.properties.error.properties.code.enum).not.toContain('idempotency_key_required');
   expect(d.paths['/v1/signature-requests'].post.responses[507]).toBeDefined();
-  expect(d.webhooks.signatureRequestEvent.post.requestBody.content['application/json'].schema.properties).toHaveProperty('type');
+  expect(d.webhooks.signatureRequestEvent.post.requestBody.content['application/json'].schema.anyOf.map((form:any)=>Object.keys(form.properties.data.properties)[0])).toEqual(['requestId','batchId']);
   expect(d.webhooks.signatureRequestEvent.post.description).toContain('remainder of the 10-second delivery budget');
   expect(d.webhooks.signatureRequestEvent.post.description).toContain('same webhook-id');
 });

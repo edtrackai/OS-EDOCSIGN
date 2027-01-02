@@ -1,7 +1,7 @@
 import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { EsignError } from '../contract/index.js';
-import type { AccountTx, BatchActor, BatchService, BatchStopReason, BlobStore, Caller, Clock, ErrorCode, IdGenerator, Job, Logger, PdfEngine, RequestOrigin, SigningService, Store, StoredBatch, StoredBatchRow } from '../contract/index.js';
+import type { AccountTx, Batch, BatchActor, BatchService, BatchStopReason, BlobStore, Caller, Clock, ErrorCode, IdGenerator, Job, Logger, PdfEngine, PrepareBatchInput, RequestOrigin, SigningService, Store, StoredBatch, StoredBatchRow } from '../contract/index.js';
 import { BATCH_LIMITS, checkRows, planEmails, rowContent, storageNeeded, type BatchRow } from './check.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -36,11 +36,14 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
   });
 
   const enqueue = (tx: AccountTx, { accountId, id, round }: StoredBatch, row: number, runAt?: string) => tx.enqueue({ kind: 'send_batch_row', accountId, batchId: id, row, round }, runAt);
+  /** Software that asked for it learns that no more will come. */
+  const tell = async (tx: AccountTx, { accountId, id, endedAt }: StoredBatch, status: 'finished' | 'stopped') => tx.enqueue({ kind: 'fan_out_event', accountId,
+    event: { id: ids.next('event'), type: 'batch.finished', occurredAt: endedAt!, data: { batchId: id, status, ...await tx.countBatchRows(id) } } });
   /** Goes on with the next row that waits, or finishes. Saves the batch. */
   const goOn = async (tx: AccountTx, batch: StoredBatch) => {
     const row = await tx.nextBatchRow(batch.id);
     batch.waiting = null;
-    if (row === null) { batch.state = 'finished'; batch.endedAt = now(); batch.history.push({ action: 'finished', at: batch.endedAt }); }
+    if (row === null) { batch.state = 'finished'; batch.endedAt = now(); batch.history.push({ action: 'finished', at: batch.endedAt }); await tell(tx, batch, 'finished'); }
     else await enqueue(tx, batch, row);
     await tx.updateBatch(batch);
     return batch;
@@ -57,6 +60,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     Object.assign(batch, { state: 'stopped', round: batch.round + 1, waiting: null, stoppedFor, endedAt: at } satisfies Partial<StoredBatch>);
     batch.history.push({ action: 'stopped', at, ...actor });
     await tx.updateBatch(batch);
+    await tell(tx, batch, 'stopped');
     return batch;
   };
   /** Asked again for each row. What is missing never reads as "still allowed". */
@@ -66,42 +70,85 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     return confirmed?.person && confirmed.signedInWith && member && member.removedAt === null ? null : 'person_removed';
   };
 
-  return {
-    async prepare(caller, { template: choice, rows, ...settings }) {
-      const { use, made, pages, pdfBytes } = await store.forAccount(caller.accountId, async tx => {
-        const template = await tx.getTemplate(choice);
-        if (!template) throw new EsignError('not_found');
-        if (template.archived) throw new EsignError('template_archived');
-        const use = { id: template.id, version: choice.version ?? template.version }, made = await tx.getTemplateVersion(use);
-        const document = made && await tx.getDocument(made.documentId);
-        if (!made || !document) throw new EsignError('not_found');
-        return { use, made, pages: document.pages, pdfBytes: await blobs.size(caller.accountId, document.presentedBlobKey) ?? 0 };
-      });
-      const { right, wrong, issues, issueCount, repeated } = await checkRows({ made, pages, rows, pdf });
-      if (issueCount) return { batch: null, issues, issueCount, wrong };
+  const load = async (tx: AccountTx, { accountId }: Caller, choice: PrepareBatchInput['template']) => {
+    const template = await tx.getTemplate(choice);
+    if (!template) throw new EsignError('not_found');
+    if (template.archived) throw new EsignError('template_archived');
+    const use = { id: template.id, version: choice.version ?? template.version }, made = await tx.getTemplateVersion(use);
+    const document = made && await tx.getDocument(made.documentId);
+    if (!made || !document) throw new EsignError('not_found');
+    return { use, made, pages: document.pages, pdfBytes: await blobs.size(accountId, document.presentedBlobKey) ?? 0 };
+  };
+  type Loaded = Awaited<ReturnType<typeof load>>;
+  const check = async ({ accountId }: Caller, { use, made, pages }: Loaded, rows: readonly unknown[]) => {
+    const result = await checkRows({ made, pages, rows, pdf }), contents = result.right.map(({ row }) => row);
+    return { ...result, contents, fingerprints: contents.map(row => fingerprint(accountId, use.id, row)) };
+  };
+  type Checked = Awaited<ReturnType<typeof check>>;
+  const checkOrRefuse = async (caller: Caller, loaded: Loaded, rows: readonly unknown[]) => {
+    const found = await check(caller, loaded, rows), { issues, issueCount } = found;
+    if (issueCount) throw new EsignError('invalid_request', { issues, issueCount });
+    return found;
+  };
+  /** Refuses what could never go out, or would take too long or too much room. */
+  const admit = async (tx: AccountTx, caller: Caller, settings: Pick<StoredBatch, 'senderName' | 'expiresInDays' | 'remindEveryDays'>, { use, made, pdfBytes }: Loaded, { contents, fingerprints }: Checked) => {
+    const recipients = contents.map(row => row.people.map(({ email }) => email)), at = now();
+    const plan = planEmails(recipients, accountEmailsPerDay, await tx.emailsUsed(at.slice(0, 10), [...new Set(recipients.flat())]));
+    if (plan.refused === 'days') throw refuse(`With the emails that batches may send in a day this would take ${plan.needed} days, and ${BATCH_LIMITS.days} is the most. Send fewer rows, or ask the operator for a larger allowance.`);
+    if (plan.refused) throw refuse(plan.refused === 'address' ? 'One address is in this row more often than it may get emails from batches in a day.' : 'This row needs more emails than batches may send in a day. Ask the operator for a larger allowance.', `rows.${plan.row}`);
+    const needed = storageNeeded({ rows: contents.length, signers: made.roles.length, pdfBytes, filled: !!made.blanks?.length });
+    if (accountStorageBytes && await tx.storageUsed() + needed > accountStorageBytes) throw new EsignError('storage_limit');
+    const before = new Map((await tx.findSentRows(fingerprints, new Date(Date.parse(at) - 30 * DAY).toISOString())).map(row => [row.fingerprint, row.at]));
+    const batch: StoredBatch = { id: ids.next('batch'), accountId: caller.accountId, state: 'checked', round: 0, template: use, rows: contents.length,
+      contentSha256: createHash('sha256').update(canonical([use, settings, contents])).digest('hex'), ...settings, preparedBy: actorOf(caller), confirmed: null, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [] };
+    return { batch, days: plan.days, sentBefore: fingerprints.flatMap((each, index) => before.has(each) ? [{ row: index + 1, at: before.get(each)! }] : []) };
+  };
+  const save = (tx: AccountTx, batch: StoredBatch, { contents, fingerprints }: Checked) => tx.insertBatch(batch, contents.map((content, index) => ({ content, fingerprint: fingerprints[index]! })));
+  const stillThere = async (tx: AccountTx, id: string) => { if ((await tx.getTemplate({ id }, 'use'))?.archived !== false) throw new EsignError('template_archived'); };
+  const shown = ({ id, state, template, senderName, rows, waiting, stoppedFor, createdAt, confirmed, endedAt }: StoredBatch, counts: Batch['counts']): Batch =>
+    ({ id, status: state, template, senderName, rows, counts, waiting, stoppedFor, createdAt, confirmedAt: confirmed?.at ?? null, endedAt });
 
-      const contents = right.map(({ row }) => row), fingerprints = contents.map(row => fingerprint(caller.accountId, use.id, row));
-      const recipients = contents.map(row => row.people.map(({ email }) => email)), at = now();
-      const batch: StoredBatch = { id: ids.next('batch'), accountId: caller.accountId, state: 'checked', round: 0, template: use, rows: contents.length,
-        contentSha256: createHash('sha256').update(canonical([use, settings, contents])).digest('hex'), ...settings, preparedBy: actorOf(caller), confirmed: null, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [] };
+  return {
+    async prepare(caller, { template, rows, ...settings }) {
+      const loaded = await store.forAccount(caller.accountId, tx => load(tx, caller, template)), found = await check(caller, loaded, rows);
+      if (found.issueCount) return { batch: null, issues: found.issues, issueCount: found.issueCount, wrong: found.wrong };
       return store.forAccount(caller.accountId, async tx => {
-        const plan = planEmails(recipients, accountEmailsPerDay, await tx.emailsUsed(at.slice(0, 10), [...new Set(recipients.flat())]));
-        if (plan.refused === 'days') throw refuse(`With the emails that batches may send in a day this would take ${plan.needed} days, and ${BATCH_LIMITS.days} is the most. Send fewer rows, or ask the operator for a larger allowance.`);
-        if (plan.refused) throw refuse(plan.refused === 'address' ? 'One address is in this row more often than it may get emails from batches in a day.' : 'This row needs more emails than batches may send in a day. Ask the operator for a larger allowance.', `rows.${plan.row}`);
-        const needed = storageNeeded({ rows: contents.length, signers: made.roles.length, pdfBytes, filled: !!made.blanks?.length });
-        if (accountStorageBytes && await tx.storageUsed() + needed > accountStorageBytes) throw new EsignError('storage_limit');
-        const before = new Map((await tx.findSentRows(fingerprints, new Date(Date.parse(at) - 30 * DAY).toISOString())).map(row => [row.fingerprint, row.at]));
-        await tx.insertBatch(batch, contents.map((content, index) => ({ content, fingerprint: fingerprints[index]! })));
-        return { batch, days: plan.days, repeated, sentBefore: fingerprints.flatMap((each, index) => before.has(each) ? [{ row: index + 1, at: before.get(each)! }] : []) };
+        const admitted = await admit(tx, caller, settings, loaded, found);
+        await save(tx, admitted.batch, found);
+        return { ...admitted, repeated: found.repeated };
       });
     },
+    async planSend(caller, { template, rows }, tx) {
+      const loaded = await load(tx, caller, template);
+      return async () => ({ batchRows: { loaded, found: await checkOrRefuse(caller, loaded, rows) } });
+    },
+    async send(caller, { template: _template, rows: _rows, check: _check, senderConfirmation, ...settings }, origin, tx, checked) {
+      const { loaded, found } = checked.batchRows as { loaded: Loaded; found: Checked };
+      await stillThere(tx, loaded.use.id);
+      const { batch, days, sentBefore } = await admit(tx, caller, settings, loaded, found);
+      await save(tx, batch, found);
+      await start(tx, batch, 'confirmed', caller, senderConfirmation!.confirmedBy, origin);
+      return { batch: shown(batch, await tx.countBatchRows(batch.id)), days, sentBefore };
+    },
+    async checkOnly(caller, { template, rows, check: _check, senderConfirmation: _confirmation, ...settings }) {
+      const loaded = await store.forAccount(caller.accountId, tx => load(tx, caller, template)), found = await checkOrRefuse(caller, loaded, rows);
+      const { days, sentBefore } = await store.forAccount(caller.accountId, tx => admit(tx, caller, settings, loaded, found));
+      return { batch: null, days, sentBefore };
+    },
+    view: (caller, id) => store.forAccount(caller.accountId, async tx => shown(visible(caller, await tx.getBatch(id)), await tx.countBatchRows(id))),
+    listRows: (caller, id, { status, limit, cursor }) => store.forAccount(caller.accountId, async tx => {
+      visible(caller, await tx.getBatch(id));
+      const data = await tx.listBatchRows(id, { status, after: Number(cursor ?? 0), limit: limit + 1 }), more = data.length > limit;
+      if (more) data.pop();
+      return { data, nextCursor: more ? String(data.at(-1)!.row) : null };
+    }),
 
     confirm: (caller, id, { contentSha256, confirmedBy }, origin) => change(caller, id, async (tx, batch) => {
       if (!preparedIt(caller, batch)) throw new EsignError('not_found');
       if (batch.contentSha256 !== contentSha256) throw refuse('This is not what was checked. Check the table again.', 'contentSha256', 'invalid_state');
       // Pressed twice, or the first answer was lost.
       if (batch.state !== 'checked') return batch;
-      if ((await tx.getTemplate({ id: batch.template.id }, 'use'))?.archived !== false) throw new EsignError('template_archived');
+      await stillThere(tx, batch.template.id);
       return start(tx, batch, 'confirmed', caller, confirmedBy, origin);
     }),
     stop: (caller, id) => change(caller, id, async (tx, batch) => {

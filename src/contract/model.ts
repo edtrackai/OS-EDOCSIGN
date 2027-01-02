@@ -13,6 +13,8 @@ export const LIMITS = {
   downloadPieceBytes: 512 * 1024,
   documentPages: 200,
   signers: 20,
+  /** Rows of one batch. */
+  batchRows: 500,
   fields: 200,
   /** Base64 length of a drawn signature PNG data URL. */
   signatureImageChars: 1_000_000,
@@ -752,6 +754,82 @@ export const CreateRequestFromTemplateSchema = z
   .strict()
   .superRefine(checkPeople);
 export type CreateRequestFromTemplateInput = z.infer<typeof CreateRequestFromTemplateSchema>;
+
+// --- batches --------------------------------------------------------------------
+
+const SenderConfirmationManySchema = z
+  .object({ version: z.literal(SENDER_CONFIRMATION_MANY.version), accepted: z.literal(true), confirmedBy: nameSchema })
+  .strict();
+/** One template sent to many people. Each row becomes one ordinary request, in the order of the rows. */
+export const CreateBatchSchema = z
+  .object({
+    template: TemplateChoiceSchema,
+    senderName: nameSchema,
+    /** As in `CreateRequestFromTemplateSchema`, and the same for all rows. */
+    expiresInDays: ExpiryDaysSchema.optional(),
+    remindEveryDays: RemindDaysSchema.optional(),
+    /** Each has `people` and, when wanted, `values`, `title`, `message` and `metadata`, as in `CreateRequestFromTemplateSchema`. One mistake in any row refuses all of them. */
+    rows: z.array(z.unknown()).min(1).max(LIMITS.batchRows),
+    /** True only checks. Nothing is stored or sent. */
+    check: z.boolean().default(false),
+    /** By somebody who read `SENDER_CONFIRMATION_MANY`. Only a check can leave it out. */
+    senderConfirmation: SenderConfirmationManySchema.optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.check && !value.senderConfirmation) ctx.addIssue({ code: 'custom', path: ['senderConfirmation'], message: 'Needed to send. Only a check can leave it out' });
+  });
+export type CreateBatchInput = z.infer<typeof CreateBatchSchema>;
+export const ContinueBatchSchema = z.object({ senderConfirmation: SenderConfirmationManySchema }).strict();
+
+/** `checked` is one that somebody prepared in the office screens and did not send. It is deleted after a day. */
+const BatchStatusSchema = z.enum(['checked', 'running', 'stopped', 'finished']);
+const BatchRowStatusSchema = z.enum(['waiting', 'sent', 'failed']);
+export const BatchSchema = z.object({
+  id: idSchema('batch'),
+  status: BatchStatusSchema,
+  template: TemplateUseSchema,
+  senderName: z.string(),
+  rows: z.number().int(),
+  counts: z.object({ waiting: z.number().int(), sent: z.number().int(), failed: z.number().int() }),
+  /** Why nothing can be sent at the moment, since when, and when it is tried again. Null when nothing is in the way. */
+  waiting: z.object({ reason: z.string(), since: IsoInstantSchema, until: IsoInstantSchema }).nullable(),
+  /** Why the service stopped it by itself. Null when it was not stopped, or somebody stopped it. */
+  stoppedFor: z.string().nullable(),
+  createdAt: IsoInstantSchema,
+  /** The newest confirmation. */
+  confirmedAt: IsoInstantSchema.nullable(),
+  endedAt: IsoInstantSchema.nullable(),
+});
+export type Batch = z.infer<typeof BatchSchema>;
+export const CreatedBatchSchema = z.object({
+  /** Null after a check. */
+  batch: BatchSchema.nullable(),
+  /** How many rows and emails go out on each day, when nothing else uses the daily allowances. The first one is today and can be empty. */
+  days: z.array(z.object({ rows: z.number().int(), emails: z.number().int() })),
+  /** Rows that the same people got with the same texts in the last 30 days, or that wait in a running batch. Counted from 1. */
+  sentBefore: z.array(z.object({ row: z.number().int(), at: IsoInstantSchema })),
+});
+export type CreatedBatch = z.infer<typeof CreatedBatchSchema>;
+export const BatchRowViewSchema = z.object({
+  /** Counted from 1. */
+  row: z.number().int(),
+  status: BatchRowStatusSchema,
+  /** What was made of it, and how far that is. Null until it is sent. */
+  requestId: idSchema('request').nullable(),
+  requestStatus: RequestStatusSchema.nullable(),
+  /** Why it failed: the code of an error, `erased` or `interrupted`. */
+  reason: z.string().nullable(),
+});
+export type BatchRowView = z.infer<typeof BatchRowViewSchema>;
+export const ListBatchRowsQuerySchema = z
+  .object({
+    status: BatchRowStatusSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.string().regex(/^[1-9]\d{0,5}$/).optional(),
+  })
+  .strict();
+export type ListBatchRowsQuery = z.infer<typeof ListBatchRowsQuerySchema>;
 /** This is the document that the session was opened with, completed by the person. It can be made once. */
 const FromStartSchema = z.literal(true).optional();
 /** Always makes a draft, from exactly the version the person saw. */
@@ -962,6 +1040,8 @@ export const SignatureRequestSchema = z.object({
   metadata: MetadataSchema,
   /** The template this was made from. Absent for everything else. */
   template: TemplateRecordSchema.optional(),
+  /** The batch that made this, and which of its rows this is, counted from 1. Absent for everything else. */
+  batch: z.object({ id: idSchema('batch'), row: z.number().int() }).optional(),
   expiresAt: IsoInstantSchema.nullable(),
   /**
    * Absent when reminders were never asked for, and null when they were stopped. `sent` counts all people together.
@@ -1264,7 +1344,7 @@ export type DeclineInput = z.infer<typeof DeclineSchema>;
 
 // --- webhooks -----------------------------------------------------------------
 
-export const WebhookEventTypeSchema = z.enum([
+const RequestEventTypeSchema = z.enum([
   'request.sent',
   /** The service recorded release of the complete verified presented document for download by this signer, immediately before yielding its last piece. This does not establish receipt or reading. */
   'request.viewed',
@@ -1274,6 +1354,11 @@ export const WebhookEventTypeSchema = z.enum([
   'request.declined',
   'request.voided',
   'request.expired',
+]);
+export type RequestEventType = z.infer<typeof RequestEventTypeSchema>;
+export const WebhookEventTypeSchema = z.enum([...RequestEventTypeSchema.options,
+  /** A batch sent everything that it could, or was stopped. The only event that is not about one request. */
+  'batch.finished',
 ]);
 export type WebhookEventType = z.infer<typeof WebhookEventTypeSchema>;
 
@@ -1307,9 +1392,9 @@ export type WebhookEndpoint = z.infer<typeof WebhookEndpointSchema>;
  * separated by a space. `webhook-id` stays the same across retries.
  * `examples/outside-client/client.mjs` shows the receiving side.
  */
-export const WebhookEventSchema = z.object({
+export const WebhookEventSchema = z.union([z.object({
   id: idSchema('event'),
-  type: WebhookEventTypeSchema,
+  type: RequestEventTypeSchema,
   occurredAt: IsoInstantSchema,
   data: z.object({
     requestId: idSchema('request'),
@@ -1317,5 +1402,17 @@ export const WebhookEventSchema = z.object({
     signerId: idSchema('signer').nullable(),
     metadata: MetadataSchema,
   }),
-});
+}), z.object({
+  id: idSchema('event'),
+  type: z.literal('batch.finished'),
+  occurredAt: IsoInstantSchema,
+  data: z.object({
+    batchId: idSchema('batch'),
+    status: z.enum(['finished', 'stopped']),
+    /** How many rows were sent, were left out because of a fault, and were never tried. */
+    sent: z.number().int(),
+    failed: z.number().int(),
+    waiting: z.number().int(),
+  }),
+})]);
 export type WebhookEvent = z.infer<typeof WebhookEventSchema>;

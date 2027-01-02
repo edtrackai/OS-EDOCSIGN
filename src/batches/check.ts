@@ -6,12 +6,14 @@ import type { EmailsUsed, ErrorIssue, PageInfo, PdfEngine, StoredTemplateVersion
 
 /** One template to many people. A batch is one table, and each of its rows becomes one document. */
 export const BATCH_LIMITS = {
-  rows: 500,
+  rows: LIMITS.batchRows,
   /** An answer names at most this many mistakes, and says how many there are. */
   issues: 200,
   days: 7,
   /** How many batches of an account may be sending at the same time. */
   running: 10,
+  /** Tables that are checked or sent in an hour, for an account through the API. Each one is up to 500 documents. */
+  tablesPerHour: 60,
   /** A batch that could not send a single row for this long stops. */
   waitDays: 3,
   /** What the emails of batches and reminders leave of the allowance of one address, for what a person sends. */

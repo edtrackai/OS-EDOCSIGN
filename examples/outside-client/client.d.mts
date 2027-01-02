@@ -1,4 +1,4 @@
-import type { AccountLook, CreateOfficeSessionInput, CreateRequestFromTemplateInput, CreateSignatureRequestInput, CreateTemplateInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput, SaveTemplateInput, Template, TemplateSummary } from '../../src/contract/index.js';
+import type { AccountLook, Batch, BatchRowView, CreateBatchInput, CreatedBatch, CreateOfficeSessionInput, CreateRequestFromTemplateInput, CreateSignatureRequestInput, CreateTemplateInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput, SaveTemplateInput, Template, TemplateSummary } from '../../src/contract/index.js';
 export function sha256(bytes: Uint8Array): string;
 export function createClient(options: { baseUrl: string; apiKey: string; account?: string }): {
   uploadPdf(bytes: Uint8Array, filename: string, key?: string): Promise<Document>;
@@ -15,6 +15,11 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   changeReminders(id: string, everyDays: number | null): Promise<SignatureRequest>;
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
+  createBatch(input: Omit<CreateBatchInput, 'check' | 'rows'> & { check?: boolean; rows: (Pick<CreateRequestFromTemplateInput, 'people'> & Partial<Pick<CreateRequestFromTemplateInput, 'values' | 'title' | 'message' | 'metadata'>>)[] }, key?: string): Promise<CreatedBatch>;
+  getBatch(id: string): Promise<Batch>;
+  listBatchRows(id: string, query?: string): Promise<Page<BatchRowView>>;
+  stopBatch(id: string): Promise<Batch>;
+  continueBatch(id: string, senderConfirmation: NonNullable<CreateBatchInput['senderConfirmation']>): Promise<Batch>;
   createTemplate(input: Partial<CreateTemplateInput> & Pick<CreateTemplateInput, 'name' | 'documentId' | 'title' | 'roles'>, key?: string): Promise<Template>;
   listTemplates(): Promise<TemplateSummary[]>;
   getTemplate(id: string, version?: number): Promise<Template>;

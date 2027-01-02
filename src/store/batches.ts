@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { EsignError } from '../contract/index.js';
-import type { BatchRowState, BatchStanding, BatchTx, StoredBatch, StoredBatchRow } from '../contract/index.js';
+import type { BatchRowState, BatchRowView, BatchStanding, BatchTx, StoredBatch, StoredBatchRow } from '../contract/index.js';
 
 export const BATCH_TABLES = ['batches', 'batch_rows'] as const;
 
@@ -91,6 +91,10 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       const { rowCount } = await q(`UPDATE esign.batch_rows SET state=$3,request_id=coalesce($4,request_id),reason=$5,changed_at=$6,data=CASE WHEN $3='sent' THEN NULL ELSE data END
         WHERE batch_id=$1 AND row=$2 AND state='waiting'`, [batchId, row, end.state, sent ? end.requestId : null, sent ? null : end.reason, now]);
       if (!rowCount) throw new Error('Record not found');
+    },
+    async listBatchRows(batchId, { status, after, limit }) {
+      return (await q(`SELECT r.row,r.state AS status,r.request_id AS "requestId",x.data->'request'->>'status' AS "requestStatus",r.reason FROM esign.batch_rows r
+        LEFT JOIN esign.requests x ON x.account_id=r.account_id AND x.id=r.request_id WHERE r.batch_id=$1 AND r.row>$2 AND ($3::text IS NULL OR r.state=$3) ORDER BY r.row LIMIT $4`, [batchId, after, status ?? null, limit])).rows as BatchRowView[];
     },
     async countBatchRows(batchId) {
       const counts: Record<BatchRowState, number> = { waiting: 0, sent: 0, failed: 0 };

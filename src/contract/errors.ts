@@ -96,7 +96,7 @@ export interface ErrorIssue {
 }
 
 export interface ErrorBody {
-  error: { code: ErrorCode; message: string; requestId?: string; issues?: ErrorIssue[] };
+  error: { code: ErrorCode; message: string; requestId?: string; issues?: ErrorIssue[]; issueCount?: number };
 }
 
 /** The only error type modules throw on purpose. Anything else becomes `internal_error`. */
@@ -104,13 +104,15 @@ export class EsignError extends Error {
   readonly code: ErrorCode;
   readonly status: number;
   readonly issues: ErrorIssue[] | undefined;
+  readonly issueCount: number | undefined;
 
-  constructor(code: ErrorCode, options: { issues?: ErrorIssue[]; cause?: unknown } = {}) {
+  constructor(code: ErrorCode, options: { issues?: ErrorIssue[]; /** For a table with more mistakes than are named. */ issueCount?: number; cause?: unknown } = {}) {
     super(ERROR_DEFINITIONS[code].message, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'EsignError';
     this.code = code;
     this.status = ERROR_DEFINITIONS[code].status;
     this.issues = options.issues;
+    this.issueCount = options.issueCount;
   }
 
   toBody(requestId?: string): ErrorBody {
@@ -120,7 +122,8 @@ export class EsignError extends Error {
         message: this.message,
         ...(requestId ? { requestId } : {}),
         // Nobody reads more of them, and a long answer costs time and memory.
-        ...(this.issues ? { issues: this.issues.slice(0, 50) } : {}),
+        ...(this.issues ? { issues: this.issues.slice(0, this.issueCount === undefined ? 50 : 200) } : {}),
+        ...(this.issueCount === undefined ? {} : { issueCount: this.issueCount }),
       },
     };
   }

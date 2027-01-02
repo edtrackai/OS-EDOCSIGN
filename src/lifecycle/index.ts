@@ -11,7 +11,7 @@ import {
 import type {
   BatchRowContent, StoredBatch, Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredSignerSecret, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, FinaliseJob, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, RequestEventType, Job, FinaliseJob, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -82,7 +82,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       signerId:null,apiKeyId:null,ip:null,userAgent:null,statement:null,signature:null,files:null,reason:null,...extra,occurredAt});
     return occurredAt;
   };
-  const event = async (tx: AccountTx,r: StoredRequest,type: WebhookEventType,occurredAt:string,signerId: string | null = null) => tx.enqueue({
+  const event = async (tx: AccountTx,r: StoredRequest,type: RequestEventType,occurredAt:string,signerId: string | null = null) => tx.enqueue({
     kind:'fan_out_event',accountId:r.accountId,event:{id:ids.next('event'),type,occurredAt,
       data:{requestId:r.request.id,status:r.request.status,signerId,metadata:r.request.metadata}},
   });
@@ -98,7 +98,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...(c.signedInWith?{signedInWith:c.signedInWith}:{}),...o});
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
   /** The request as callers see it. Without the setting it has no `reminders` at all, so older requests stay as they were. */
-  const shown = (r: StoredRequest): SignatureRequest => r.remindEveryDays===undefined?r.request:{...r.request,reminders:r.remindEveryDays===null?null:
+  const shown = (r: StoredRequest): SignatureRequest => r.batch?{...reminded(r),batch:{id:r.batch.id,row:r.batch.row}}:reminded(r);
+  const reminded = (r: StoredRequest): SignatureRequest => r.remindEveryDays===undefined?r.request:{...r.request,reminders:r.remindEveryDays===null?null:
     {everyDays:r.remindEveryDays,sent:r.signerSecrets.reduce((sum,s)=>sum+(s.reminder?.sent??0),0),nextAt:nextReminder(r),...undelivered(r)}};
   const undelivered = (r: StoredRequest) => {
     const people=r.request.status==='in_progress'?r.signerSecrets.filter(s=>s.tokenHash&&s.reminder&&s.reminder.tries>=LIMITS.reminderTries&&s.reminder.sent<LIMITS.reminders).length:0;

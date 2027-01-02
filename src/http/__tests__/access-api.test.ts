@@ -8,6 +8,7 @@ import { accessFixture,request,refusal,sameRefusal,nonexistent,fileMatches,type 
 type Case = {path:(a:Tenant)=>string;body?:(a:Tenant)=>unknown;file?:true;idempotent?:true};
 const requestPath=(id:string)=>'/v1/signature-requests/'+id;
 const templatePath=(id:string)=>'/v1/templates/'+id;
+const batchPath=(id:string)=>'/v1/batches/'+id;
 const endpointPath=(id:string)=>'/v1/webhook-endpoints/'+id;
 const cases={
   uploadDocument:{path:()=>'/v1/documents?filename=scoped.pdf',body:()=>new Uint8Array(),idempotent:true},
@@ -30,6 +31,11 @@ const cases={
   archiveTemplate:{path:a=>templatePath(a.template.id)+'/archive'},
   restoreTemplate:{path:a=>templatePath(a.template.id)+'/restore'},
   createRequestFromTemplate:{path:()=>'/v1/signature-requests/from-template',body:a=>a.fromTemplate({id:a.template.id}),idempotent:true},
+  createBatch:{path:()=>'/v1/batches',body:a=>a.batchInput({id:a.template.id}),idempotent:true},
+  getBatch:{path:a=>batchPath(a.batch.id)},
+  listBatchRows:{path:a=>batchPath(a.batch.id)+'/rows'},
+  stopBatch:{path:a=>batchPath(a.batch.id)+'/stop'},
+  continueBatch:{path:a=>batchPath(a.batch.id)+'/continue',body:a=>({senderConfirmation:a.batchInput({id:a.template.id}).senderConfirmation})},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
   getLook:{path:()=>'/v1/account/look'},
   saveLook:{path:()=>'/v1/account/look',body:a=>({accentColor:a.accentColor})},
@@ -64,7 +70,7 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         const denied=await request(base,route.method,path,mine.keys[wrongScope],body,'scope-denied-'+kind);
         expect((await refusal(denied,403)).code,kind).toBe('insufficient_scope');
         if(c.path(mine)!==c.path(other)){
-          const foreign=c.path(other),missing=foreign.replace(/(?:doc|req|whe|tpl)_[a-z0-9]{26}/,id=>nonexistent(id));
+          const foreign=c.path(other),missing=foreign.replace(/(?:doc|req|whe|tpl|bat)_[a-z0-9]{26}/,id=>nonexistent(id));
           expect(missing).not.toBe(foreign);
           const key=c.idempotent&&'foreign-'+kind;
           await sameRefusal(await request(base,route.method,foreign,mine.keys[route.scope],body,key),
@@ -77,6 +83,8 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         if(kind==='createRequestFromTemplate')for(const [theirs,nobodys] of [[{id:other.template.id},{id:nonexistent(other.template.id)}],[{reference:other.template.reference!},{reference:'missing'}],[{id:mine.template.id,version:99},{id:mine.template.id,version:98}]])
           await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],mine.fromTemplate(theirs!),'foreign-'+JSON.stringify(theirs)),
             await request(base,route.method,path,mine.keys[route.scope],mine.fromTemplate(nobodys!),'missing-'+JSON.stringify(nobodys)));
+        if(kind==='createBatch')await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],mine.batchInput({id:other.template.id}),'foreign-batch'),
+          await request(base,route.method,path,mine.keys[route.scope],mine.batchInput({id:nonexistent(other.template.id)}),'missing-batch'));
         if(kind==='createTemplate')await sameRefusal(await request(base,route.method,path,mine.keys[route.scope],other.templateInput('foreign'),'foreign-document'),
           await request(base,route.method,path,mine.keys[route.scope],{...mine.templateInput('missing'),documentId:nonexistent(other.document.id)},'missing-document'));
         if(kind==='getRequest'){
@@ -112,8 +120,10 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         if(kind==='listWebhookEndpoints')expect(answer.every((e:{id:string})=>e.id!==(mine===a?b:a).endpoint.id)).toBe(true);
         if(['getLook','saveLook','saveLogo'].includes(kind))expect(answer).toEqual({accentColor:mine.accentColor,logo:mine.logoSize,changedAt:expect.any(String),changedByApiKeyId:expect.any(String)});
         if(kind==='listEvidence')expect(answer.every((e:{documentSha256:string})=>e.documentSha256===mine.document.presentedSha256)).toBe(true);
+        if(kind==='getBatch')expect(answer).toMatchObject({id:mine.batch.id,rows:1,counts:{waiting:1}});
+        if(kind==='listBatchRows')expect(answer).toEqual({data:[{row:1,status:'waiting',requestId:null,requestStatus:null,reason:null}],nextCursor:null});
         if(c.idempotent){
-          answers.push(answer);
+          answers.push(answer.batch??answer);
           expect(await (await request(base,route.method,path,mine.keys[route.scope],body,'scoped-'+kind)).json()).toEqual(answer);
         }
       }

@@ -386,6 +386,11 @@ The following are the machine endpoints. Braces mark path parameters.
 | `GET /v1/signature-requests/{requestId}/files/{file}` | requests:read |
 | `POST /v1/signature-requests/from-template` | requests:write |
 | `POST /v1/templates` | templates:write |
+| `POST /v1/batches` | requests:write |
+| `GET /v1/batches/{batchId}` | requests:read |
+| `GET /v1/batches/{batchId}/rows` | requests:read |
+| `POST /v1/batches/{batchId}/stop` | requests:write |
+| `POST /v1/batches/{batchId}/continue` | requests:write |
 | `GET /v1/templates` | templates:read |
 | `GET /v1/templates/{templateId}` | templates:read |
 | `POST /v1/templates/{templateId}/versions` | templates:write |

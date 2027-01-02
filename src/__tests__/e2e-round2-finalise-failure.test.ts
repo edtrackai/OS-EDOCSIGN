@@ -23,7 +23,7 @@ it.skipIf(!databaseUrl)('reports permanent finishing failure once, retries it af
       await admin.query("UPDATE esign.jobs SET tries=7 WHERE account_id=$1 AND data->>'requestId'=$2 AND data->>'kind'='finalise_request'",[accountId,request.id]);
       service=await f.start();
       await until(async()=> (await client.getRequest(request.id)).problem==='completion_failed'?true:undefined);
-      const failureEvents=()=>f.deliveries.map(item=>verifyWebhook({secret:endpoint.secret,...item})).filter(e=>e.data.requestId===request.id&&e.type==='request.completion_failed');
+      const failureEvents=()=>f.deliveries.map(item=>verifyWebhook({secret:endpoint.secret,...item})).filter(e=>e.type==='request.completion_failed'&&e.data.requestId===request.id);
       await until(()=>failureEvents().length===1?true:undefined);
       await f.stop(service);
       await admin.query('UPDATE esign.blobs SET bytes=$3 WHERE account_id=$1 AND id=$2',[accountId,key,saved]);
@@ -32,7 +32,7 @@ it.skipIf(!databaseUrl)('reports permanent finishing failure once, retries it af
       if(action==='retry'){
         await operator(f,'retry-failed');await f.stop(service);service=await f.start();
         expect((await completed(client,request.id)).problem).toBeNull();
-        await until(()=>f.deliveries.some(item=>{const event=verifyWebhook({secret:endpoint.secret,...item});return event.data.requestId===request.id&&event.type==='request.completed';})?true:undefined);
+        await until(()=>f.deliveries.some(item=>{const event=verifyWebhook({secret:endpoint.secret,...item});return event.type==='request.completed'&&event.data.requestId===request.id;})?true:undefined);
       }else{
         await operator(f,'end-failed',accountId,request.id,'Test failure ending');
         expect(await client.getRequest(request.id)).toMatchObject({status:'voided',problem:null});

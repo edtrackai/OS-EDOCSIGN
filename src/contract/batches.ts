@@ -1,5 +1,5 @@
-import type { CreateRequestFromTemplateInput, OfficePerson, OfficeRole, TemplateUse } from './model.js';
-import type { Caller, Job, RequestOrigin, SignInMethod } from './ports.js';
+import type { Batch, BatchRowView, CreateBatchInput, CreatedBatch, CreateRequestFromTemplateInput, ListBatchRowsQuery, OfficePerson, OfficeRole, Page, TemplateUse } from './model.js';
+import type { AccountTx, Caller, Job, PdfWork, RequestOrigin, SignInMethod } from './ports.js';
 import type { ErrorCode, ErrorIssue } from './errors.js';
 
 /** One template sent to many people. Each row of the table becomes one ordinary request. */
@@ -75,6 +75,8 @@ export interface BatchTx {
   /** The texts are erased as soon as the row became a request. */
   endBatchRow(batchId: string, row: number, end: { state: 'sent'; requestId: string } | { state: 'failed'; reason: string }, now: string): Promise<void>;
   countBatchRows(batchId: string): Promise<Record<BatchRowState, number>>;
+  /** In the order of the table, after this one. */
+  listBatchRows(batchId: string, query: { status?: BatchRowState; after: number; limit: number }): Promise<BatchRowView[]>;
   /** Rows that failed wait again, and so do those whose invitation no mail server ever accepted. Returns how many. */
   retryBatchRows(batchId: string, now: string): Promise<number>;
   /** What was used of the allowances of that day. */
@@ -104,8 +106,19 @@ export type PreparedBatch = { batch: null; issues: ErrorIssue[]; issueCount: num
   sentBefore: { row: number; at: string }[];
 }
 
+/** What the check of a table found out. Only `BatchService` looks inside. */
+export interface CheckedBatch { readonly batchRows: unknown }
+
 /** An office sender reaches only their own batches, and everybody else's look as if they did not exist. */
 export interface BatchService {
+  /** For software: checks and sends in one call. The rows are checked outside of any transaction, and a mistake in one of them refuses all. */
+  planSend(caller: Caller, input: CreateBatchInput, tx: AccountTx): Promise<PdfWork<CheckedBatch>>;
+  send(caller: Caller, input: CreateBatchInput, origin: RequestOrigin, tx: AccountTx, checked: CheckedBatch): Promise<CreatedBatch>;
+  /** The same answer, and nothing is stored. */
+  checkOnly(caller: Caller, input: CreateBatchInput): Promise<CreatedBatch>;
+  /** As software sees a batch. */
+  view(caller: Caller, id: string): Promise<Batch>;
+  listRows(caller: Caller, id: string, query: ListBatchRowsQuery): Promise<Page<BatchRowView>>;
   prepare(caller: Caller, input: PrepareBatchInput): Promise<PreparedBatch>;
   /** Only for whoever prepared it, and only with the fingerprint of what was checked. A second time it changes nothing. */
   confirm(caller: Caller, id: string, input: { contentSha256: string; confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;

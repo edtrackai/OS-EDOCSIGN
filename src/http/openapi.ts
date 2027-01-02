@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import * as c from '../contract/index.js';
+import { BATCH_LIMITS, BatchRowSchema } from '../batches/check.js';
 import { defaultDownloadTimeouts, downloadLimits } from './downloads.js';
 
 const schemas = {
@@ -7,6 +8,11 @@ const schemas = {
   getDocument: c.DocumentSchema,
   createRequest: c.SignatureRequestSchema,
   createRequestFromTemplate: c.SignatureRequestSchema,
+  createBatch: c.CreatedBatchSchema,
+  getBatch: c.BatchSchema,
+  listBatchRows: z.object({ data: z.array(c.BatchRowViewSchema), nextCursor: z.string().nullable() }),
+  stopBatch: c.BatchSchema,
+  continueBatch: c.BatchSchema,
   createTemplate: c.TemplateSchema,
   listTemplates: z.array(c.TemplateSummarySchema),
   getTemplate: c.TemplateSchema,
@@ -44,6 +50,9 @@ const schemas = {
 const inputs = {
   createRequest: c.CreateSignatureRequestSchema,
   createRequestFromTemplate: c.CreateRequestFromTemplateSchema,
+  // Each row is checked by itself, so that every mistake can be named. Here it has its real form.
+  createBatch: c.CreateBatchSchema.safeExtend({ rows: z.array(BatchRowSchema).min(1).max(c.LIMITS.batchRows) }),
+  continueBatch: c.ContinueBatchSchema,
   createTemplate: c.CreateTemplateSchema,
   saveTemplate: c.SaveTemplateSchema,
   replacePlacement: c.ReplacePlacementSchema,
@@ -76,6 +85,7 @@ function errorResponse(status:number,codes:readonly c.ErrorCode[]) {
       code:z.enum(definitions.map(([code])=>code) as [string,...string[]]),
       message:z.string(),requestId:z.string().optional(),
       issues:z.array(z.object({path:z.string(),message:z.string()})).optional(),
+      issueCount:z.number().int().optional().meta({description:'Only for a batch: how many mistakes there are. issues names the first 200.'}),
     })}))}},
   };
 }
@@ -84,6 +94,7 @@ const additionalErrors:Partial<Record<c.ApiRouteName|c.LinkRouteName,c.ErrorCode
   uploadDocument:['document_too_large','unsupported_media_type','document_unreadable','document_encrypted',
     'document_already_signed','document_too_many_pages','document_page_too_large','document_active_content','document_hidden_content','document_incomplete_appearance','storage_limit'],
   createRequest:['field_out_of_bounds','storage_limit','email_limit','signing_certificate_invalid'],createRequestFromTemplate:['field_out_of_bounds','storage_limit','email_limit','signing_certificate_invalid','template_archived','document_too_large','document_unreadable'],
+  createBatch:['field_out_of_bounds','storage_limit','template_archived','batch_limit'],stopBatch:['invalid_state'],continueBatch:['invalid_state','batch_limit'],
   createTemplate:['field_out_of_bounds','document_unreadable','template_limit','template_reference_used'],saveTemplate:['field_out_of_bounds','document_unreadable','template_archived','template_changed'],
   replacePlacement:['invalid_state','field_out_of_bounds'],
   createOfficeSession:['template_archived','field_out_of_bounds'],createPlacementSession:['invalid_state'],sendRequest:['invalid_state','storage_limit','email_limit','signing_certificate_invalid'],resendRequest:['invalid_state','email_limit'],changeReminders:['invalid_state'],voidRequest:['invalid_state'],
@@ -113,6 +124,8 @@ export function openapi() {
         parameters.push({ in: 'query', name: key, ...(key==='cursor'?{description:'Pass the previous page’s nextCursor unchanged for the same account and status filter. It continues from the last creation time and ID, even if that record has been deleted.'}:{}), schema: schema(value, 'output') });
       }
     }
+    if (name === 'listBatchRows') for (const [key, value] of Object.entries(c.ListBatchRowsQuerySchema.shape))
+      parameters.push({ in: 'query', name: key, ...(key==='cursor'?{description:'Pass the previous page’s nextCursor unchanged.'}:{}), schema: schema(value, 'output') });
     const input = inputs[name as keyof typeof inputs];
     const output = schemas[name as keyof typeof schemas];
     const binary = { type: 'string', format: 'binary' };
@@ -126,6 +139,7 @@ export function openapi() {
       : input ? { required: name!=='rotateWebhookSecret', ...(name==='createRequest'?{description:'Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION.statement+' Version: '+c.SENDER_CONFIRMATION.version+'. Signer keys must be unique within a request. Field signer values refer to those keys; a sent fields placement requires a signature box for every signer. Boxes cannot overlap. placement.inputs is what a signer fills in while signing, each with a key that is different from that signer’s other keys: a checkbox, a text, a date or an amount. Nothing that does not fit is accepted from the signer, so give a text a box that can hold its maxLength. The answers come back in signers[].answers of getRequest and nowhere else. Every signer and the sender get the finished PDF and the certificate with them. Metadata has at most '+c.LIMITS.metadataKeys+' entries.'}:name==='createRequestFromTemplate'?{description:'Name the template by id or by reference, and exactly one person for each of its roles. Without a version the newest is used. What is left out of title, message, expiresInDays and remindEveryDays comes from the template. Extra people are allowed; when the template has boxes this needs signaturePage: true, which leaves all its boxes out and lets everybody sign on a page added at the end. When the template has blanks, values has the text for each by its key: a date as 2027-01-31, an amount as 1250.50. The texts are printed on a new PDF, which is what people read and sign. A text that is missing, wrong or too long for its place is refused with the path values.<key>, and nothing is saved. Show the sender the confirmation described for createRequest first, for every request: a template never stores it.'}:name==='createTemplate'||name==='saveTemplate'?{description:'A field’s signer is the key of a role. With fields, every role needs a signature box. Boxes cannot overlap. placement.inputs works as in createRequest; such a template can only be used with its own roles and without a signature page. blanks are the places for texts that are filled in for each request. Each text is printed at exactly the size of its blank, in points. A box may cover lines of dots or underscores, but not words; words in a picture cannot be found. Every version has all its blanks, so leaving them out of a change removes them.'+(name==='saveTemplate'?' baseVersion is the version you changed. If somebody saved a newer one, the answer is template_changed and nothing is saved.':' The reference is your own name for the template. It is unique in the account and can never be changed.')}:name==='submitSignature'?{description:'Submit the current consent version and the SHA-256 of the presented PDF after the signer declares that they have read it and given consent. Include the displayed printedDate; the service checks it when recording the signature. For a different typed name, show and obtain acceptance of nameDifferenceStatement. The service requires a recorded document release. This record does not establish receipt or reading. When the view has inputs or initials, send answers by key, the initials, and earlierAnswersSha256 as the view gave it. What is wrong has the path answers.<key> or initials.'}:name==='previewAnswers'?{description:'The printed lines for what the signer typed so far, and what is wrong with the rest. Saves nothing. Call it when a field is left, not on every key: all calls of a link count towards 60 per minute.'}:name==='createWebhookEndpoint'?{description:'Use a public HTTPS receiver. The service validates the destination when registering and delivering events.'}:name==='rotateWebhookSecret'?{description:'Omit the body or use revokePrevious: false for a 24-hour overlap with the readable previous secret. Use revokePrevious: true to revoke earlier secrets immediately.'}:{}), content: { 'application/json': { schema: schema(input, 'input') } } } : undefined;
     const responses: Record<string, unknown> = {
       [route.status]: { description: 'Success', ...(route.status === 204 ? {} : { content }) },
+      ...(name === 'createBatch' ? { 200: { description: 'Checked. Nothing was stored or sent, and batch is null.', content } } : {}),
     };
     const errors:c.ErrorCode[]=['invalid_request','rate_limited','internal_error','unavailable',
       ...('scope' in route?['unauthorized','insufficient_scope'] as const:['link_invalid'] as const),
@@ -152,6 +166,11 @@ export function openapi() {
           downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
           defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
       ...(name==='changeReminders'?{description:'Reminds everybody whose turn it is every so many days by email, with the same link as the invitation. null stops it. Works for a draft and while the request is in progress. Each person gets at most '+c.LIMITS.reminders+', and none in the last '+c.LIMITS.reminderQuietHours+' hours. A change counts from now; the same value again changes nothing. In the answer, reminders.nextAt is the next one that is planned.'}:{}),
+      ...(name==='createBatch'?{description:'Sends one template to many people: each of up to '+c.LIMITS.batchRows+' rows becomes one ordinary request with its own links, evidence, certificate and events. Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION_MANY.statement+' Version: '+c.SENDER_CONFIRMATION_MANY.version+'. A row has people, and values, title, message and metadata as in createRequestFromTemplate. Every row is checked first. One mistake refuses all of them with invalid_request and stores nothing; issues names rows from 0, like rows.13.values.rent, and everything else counts rows from 1. The service sends the rows one after the other by itself. Batches use at most half of the daily emails of the account, and '+(c.LIMITS.emailsPerRecipientPerDay-BATCH_LIMITS.addressReserve)+' of the '+c.LIMITS.emailsPerRecipientPerDay+' of one address; the rest goes out on the next days, which days shows. More than '+BATCH_LIMITS.days+' days are refused. The template is used as it is now, whatever changes later. With check: true the same is checked and nothing is stored or sent, and the idempotency key is not used up. At most '+BATCH_LIMITS.tablesPerHour+' calls an hour and '+BATCH_LIMITS.running+' running batches for an account. The body can have 2 MB and 50,000 values.'}:{}),
+      ...(name==='getBatch'?{description:'How far a batch is. waiting says why nothing can be sent at the moment, for example email_limit until the next day. A batch stops by itself when its API key ends (key_ended), when the person who confirmed it was removed (person_removed), or after '+BATCH_LIMITS.waitDays+' days in which nothing could be sent. Subscribe to batch.finished instead of asking often.'}:{}),
+      ...(name==='listBatchRows'?{description:'The rows in the order of the table, each with its request. Names and texts are not repeated here: give each row metadata to find it again.'}:{}),
+      ...(name==='stopBatch'?{description:'Sends nothing more once it has answered. Requests that were sent stay valid. Repeating the call is safe.'}:{}),
+      ...(name==='continueBatch'?{description:'Sends the rows of a stopped or finished batch that did not go out, and sends the invitation again when no mail server ever took it. Never makes a second request for a row. Needs a new confirmation: '+c.SENDER_CONFIRMATION_MANY.statement+' Only for a batch that was made through the API. The texts of rows that did not go out are erased 30 days after the batch ended.'}:{}),
       ...(name==='saveTemplate'?{description:'Saves a change as a new version. Earlier versions are permanent, and requests keep the one they were made from.'}:{}),
       ...(name==='archiveTemplate'?{description:'Puts the template away: it cannot be used or changed until it is taken back. Requests that were made from it go on. Templates are never deleted. Repeating the call is safe.'}:{}),
       ...(name==='restoreTemplate'?{description:'Takes back a template that was put away. Repeating the call is safe.'}:{}),

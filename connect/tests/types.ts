@@ -4,7 +4,8 @@ import type { z } from 'zod';
 import type { CreateOfficeSessionSchema, CreateRequestFromTemplateSchema, CreateSignatureRequestSchema } from '../../src/contract/index.js';
 import { readWebhook, type Signing, type DocumentToSend, type Person, type SignatureRequest, type Signer, type Start, type TemplatePerson, type TemplateToSend, type WebhookEvent } from '../node/osedocsign.mjs';
 
-declare const request: contract.SignatureRequest, event: contract.WebhookEvent;
+// The copied file registers only for events of requests, so it never gets one about a batch.
+declare const request: contract.SignatureRequest, event: Extract<contract.WebhookEvent, { data: { requestId: string } }>;
 export const answers: [SignatureRequest, WebhookEvent] = [request, event];
 
 /** The copied file takes any kind of box and any version of the statement, so that it does not have to change with them. */

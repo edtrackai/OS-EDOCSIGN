@@ -37,7 +37,7 @@ it.skipIf(!databaseUrl)('the local example receiver verifies real worker deliver
     await signFromLink(link);
     // They can arrive in any order.
     await until(()=>['request.completed','request.signer_signed'].every(type=>events.some(e=>e.type===type))||undefined);
-    expect(events.every(e=>e.data.requestId===request.id)).toBe(true);
+    expect(events.every(e=>e.type!=='batch.finished'&&e.data.requestId===request.id)).toBe(true);
     expect(events.filter(e=>e.type==='request.signer_signed')).toHaveLength(1);
   }finally{
     await service.close();

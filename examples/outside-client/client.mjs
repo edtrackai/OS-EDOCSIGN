@@ -34,6 +34,7 @@ export function createClient({ baseUrl, apiKey, account }) {
         code,
         retryAfter: response.headers.get('retry-after'),
         issues: problem.error?.issues,
+        issueCount: problem.error?.issueCount,
         requestId: response.headers.get('x-request-id'),
       });
     }
@@ -64,6 +65,13 @@ export function createClient({ baseUrl, apiKey, account }) {
     voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
     evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
     download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),
+    /** One template to many people: `input.rows` has up to 500 `{ people, values, title, message, metadata }`. With `check: true` nothing is sent. */
+    createBatch: (input, key) => call('POST', '/v1/batches', { json: input, headers: once(key) }),
+    getBatch: (id) => call('GET', `/v1/batches/${id}`),
+    listBatchRows: (id, query = '') => call('GET', `/v1/batches/${id}/rows${query}`),
+    stopBatch: (id) => call('POST', `/v1/batches/${id}/stop`),
+    /** Sends what did not go out. Needs a new confirmation, and never makes a second request for a row. */
+    continueBatch: (id, senderConfirmation) => call('POST', `/v1/batches/${id}/continue`, { json: { senderConfirmation } }),
     createTemplate: (input, key) => call('POST', '/v1/templates', { json: input, headers: once(key) }),
     listTemplates: () => call('GET', '/v1/templates'),
     getTemplate: (id, version) => call('GET', `/v1/templates/${id}${version === undefined ? '' : `?version=${version}`}`),

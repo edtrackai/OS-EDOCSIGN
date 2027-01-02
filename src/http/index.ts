@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import { canonical } from '../canonical.js';
 import * as c from '../contract/index.js';
+import { BATCH_LIMITS } from '../batches/check.js';
 import { registerHttpDrain } from '../server.js';
 import { pageAssets } from './page-assets.js';
 import { openapi } from './openapi.js';
@@ -14,6 +15,7 @@ interface Dependencies {
   keys: c.ApiKeyService;
   office: c.OfficeSessionService;
   templates: c.TemplateService;
+  batches: c.BatchService;
   looks: c.LookService;
   webhooks: c.WebhookService;
   store: c.Store;
@@ -47,9 +49,11 @@ const descriptionTag = JSON.stringify(sha(descriptionBytes));
  * Whoever sends a body makes everybody wait while it is read and checked, also without a login. So each route takes no more
  * than its largest lawful body, and the number of values is counted before anything is made from them.
  */
-const BODY_LIMITS = { code: 1024, device: 16 * 1024, ordinary: 256 * 1024, drawing: c.LIMITS.signatureImageChars + 100_000 } as const;
+const BODY_LIMITS = { code: 1024, device: 16 * 1024, ordinary: 256 * 1024, drawing: c.LIMITS.signatureImageChars + 100_000, batch: 2_000_000 } as const;
 export const BODY_VALUES = 5000;
-function fewValues(_req: unknown, _res: unknown, bytes: Buffer, encoding: string): void {
+/** A table of 500 rows with its people and texts has many more. */
+const valuesFor = (kind: BodyKind) => kind === 'batch' ? 50_000 : BODY_VALUES;
+const fewValues = (most: number) => (_req: unknown, _res: unknown, bytes: Buffer, encoding: string): void => {
   if (encoding !== 'utf-8') throw new Error('JSON has to be UTF-8');
   let text = false, values = 0;
   for (let at = 0; at < bytes.length; at++) {
@@ -57,12 +61,12 @@ function fewValues(_req: unknown, _res: unknown, bytes: Buffer, encoding: string
     if (text) { if (byte === 0x5c) at++; else if (byte === 0x22) text = false; }
     else if (byte === 0x22) text = true;
     // A comma, { or [ comes before every value but the first.
-    else if ((byte === 0x2c || byte === 0x7b || byte === 0x5b) && ++values > BODY_VALUES) throw new Error('Too many values');
+    else if ((byte === 0x2c || byte === 0x7b || byte === 0x5b) && ++values > most) throw new Error('Too many values');
   }
-}
+};
 type BodyKind = keyof typeof BODY_LIMITS;
-const bodyReader = (kind: BodyKind) => express.json({ limit: BODY_LIMITS[kind], inflate: false, verify: fewValues });
-const bodyReaders = { code: bodyReader('code'), device: bodyReader('device'), ordinary: bodyReader('ordinary'), drawing: bodyReader('drawing') };
+const bodyReader = (kind: BodyKind) => express.json({ limit: BODY_LIMITS[kind], inflate: false, verify: fewValues(valuesFor(kind)) });
+const bodyReaders = { code: bodyReader('code'), device: bodyReader('device'), ordinary: bodyReader('ordinary'), drawing: bodyReader('drawing'), batch: bodyReader('batch') };
 const filenameSchema = z.object({ filename: z.string().max(1024).default('document.pdf') }).strict();
 const empty = z.object({}).strict();
 
@@ -179,7 +183,7 @@ function readBody(req: Request, res: Response, kind: BodyKind = 'ordinary'): Pro
     const type = (error as { type?: string }).type;
     if (type === 'entity.parse.failed') return reject(new c.EsignError('invalid_json'));
     reject(new c.EsignError('invalid_request', type === 'entity.too.large' || type === 'entity.verify.failed'
-      ? { issues: [{ path: 'body', message: `Send UTF-8 with at most ${BODY_LIMITS[kind]} bytes and ${BODY_VALUES} values` }] } : undefined));
+      ? { issues: [{ path: 'body', message: `Send UTF-8 with at most ${BODY_LIMITS[kind]} bytes and ${valuesFor(kind)} values` }] } : undefined));
   }));
 }
 
@@ -381,7 +385,7 @@ function requireOwnPage(req: Request, own: string) {
   if (!req.is('application/json') || (site === undefined ? req.get('origin') !== own : site !== 'same-origin')) throw new c.EsignError('invalid_request');
 }
 
-export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, pages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -451,8 +455,8 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
     next();
   });
 
-  async function limit(key: string, count: number) {
-    if (!await store.system.hitRateLimit(key, count, 60, clock.now().toISOString())) throw new c.EsignError('rate_limited');
+  async function limit(key: string, count: number, seconds = 60) {
+    if (!await store.system.hitRateLimit(key, count, seconds, clock.now().toISOString())) throw new c.EsignError('rate_limited');
   }
 
   async function begin(account: c.AccountTx, key: string, fingerprint: string, owner?:string) {
@@ -596,8 +600,8 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
       const file = name === 'readFile'
         ? parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file }).file
         : undefined;
-      if (name !== 'uploadDocument' && name !== 'listRequests' && name !== 'getTemplate') parse(empty, req.query);
-      const endpointId = String(req.params.endpointId), templateId = String(req.params.templateId);
+      if (name !== 'uploadDocument' && name !== 'listRequests' && name !== 'listBatchRows' && name !== 'getTemplate') parse(empty, req.query);
+      const endpointId = String(req.params.endpointId), templateId = String(req.params.templateId), batchId = String(req.params.batchId);
       if (name === 'uploadDocument') {
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
@@ -613,9 +617,11 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         });
         return;
       }
-      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      // Before the body is read, because reading and checking a table is the most work that one call can cause.
+      if (name === 'createBatch') await limit('batch-tables:' + caller.accountId, BATCH_LIMITS.tablesPerHour, 3600);
+      if (name === 'createBatch' || name === 'continueBatch' || name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
-          await readBody(req, res);
+          await readBody(req, res, name === 'createBatch' ? 'batch' : 'ordinary');
           await stillAllowed();
         } else if (hasBody(req)) throw new c.EsignError('invalid_request');
       } else rejectBody(req);
@@ -628,7 +634,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
       const work = async (): Promise<unknown> => {
         switch (name) {
           case 'getDocument': return signing.getDocument(caller, String(req.params.documentId));
-          case 'createRequest': case 'createRequestFromTemplate': case 'createTemplate': case 'saveTemplate': throw new c.EsignError('internal_error');
+          case 'createRequest': case 'createRequestFromTemplate': case 'createBatch': case 'createTemplate': case 'saveTemplate': throw new c.EsignError('internal_error');
           case 'listRequests': return signing.listRequests(caller, parse(c.ListRequestsQuerySchema, req.query));
           case 'getRequest': return signing.getRequest(caller, requestId);
           case 'replacePlacement': return signing.replacePlacement(caller, requestId, parse(c.ReplacePlacementSchema, body).placement);
@@ -638,6 +644,10 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
           case 'changeReminders': return signing.changeReminders(caller, requestId, parse(c.ChangeRemindersSchema, body).everyDays);
           case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
           case 'listEvidence': return signing.listEvidence(caller, requestId);
+          case 'getBatch': return batches.view(caller, batchId);
+          case 'listBatchRows': return batches.listRows(caller, batchId, parse(c.ListBatchRowsQuerySchema, req.query));
+          case 'stopBatch': await batches.stop(caller, batchId, network); return batches.view(caller, batchId);
+          case 'continueBatch': await batches.continue(caller, batchId, parse(c.ContinueBatchSchema, body).senderConfirmation, network); return batches.view(caller, batchId);
           case 'listTemplates': return templates.list(caller);
           case 'getTemplate': return templates.get(caller, templateId, parse(c.TemplateQuerySchema, req.query).version);
           case 'archiveTemplate': return templates.setArchived(caller, templateId, true);
@@ -663,11 +673,19 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         switch (name) {
           case 'createRequest': { const input = parse(c.CreateSignatureRequestSchema, body); return { create: account => signing.createRequest(caller, input, network, account) }; }
           case 'createRequestFromTemplate': { const input = parse(c.CreateRequestFromTemplateSchema, body); return { slot, plan: account => signing.planFilling(caller, input, account), create: (account, filled) => signing.createRequestFromTemplate(caller, input, network, account, filled) }; }
+          case 'createBatch': { const input = parse(c.CreateBatchSchema, body); return { slot, plan: account => batches.planSend(caller, input, account), create: (account, checked) => batches.send(caller, input, network, account, checked) }; }
           case 'createTemplate': { const input = parse(c.CreateTemplateSchema, body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.create(caller, input, account, checked) }; }
           case 'saveTemplate': { const input = parse(c.SaveTemplateSchema, body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.save(caller, templateId, input, account, checked) }; }
           default: return undefined;
         }
       };
+      // Nothing is stored, so there is nothing to remember under the key either.
+      if (name === 'createBatch' && (body as { check?: unknown } | null)?.check === true) {
+        const input = parse(c.CreateBatchSchema, body);
+        idempotencyKey(req);
+        send(res, 200, await slot(() => batches.checkOnly(caller, input)));
+        return;
+      }
       const create = creating();
       if (create) {
         const answer = await createIdempotent(caller, idempotencyKey(req), fingerprintOf(req, route, body), route.status, create);

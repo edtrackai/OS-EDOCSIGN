@@ -1,10 +1,10 @@
 import {expect,it} from 'vitest';
-import {JOB_ATTEMPT_LIMITS,type EvidenceType,type WebhookEvent,type WebhookEventType} from '../../contract/index.js';
+import {JOB_ATTEMPT_LIMITS,type EvidenceType,type RequestEventType} from '../../contract/index.js';
 import {databaseUrl} from '../../store/__tests__/database.js';
 import {fixture,origin} from './fixture.js';
 
 type Fixture=Awaited<ReturnType<typeof fixture>>;
-const evidenceTypes:Record<WebhookEventType,EvidenceType>={
+const evidenceTypes:Record<RequestEventType,EvidenceType>={
   'request.sent':'sent','request.viewed':'document_delivered','request.signer_signed':'signed',
   'request.completion_failed':'completion_failed','request.completed':'completed',
   'request.voided':'voided','request.declined':'declined','request.expired':'expired',
@@ -27,10 +27,10 @@ async function invite(f:Fixture){
 
 async function events(f:Fixture){
   const jobs=await f.db.store.system.claimJobs(100,60,['fan_out_event']);
-  return jobs.flatMap(j=>j.job.kind==='fan_out_event'?[j.job.event]:[]);
+  return jobs.flatMap(j=>j.job.kind==='fan_out_event'&&j.job.event.type!=='batch.finished'?[j.job.event]:[]);
 }
 
-async function matchingEvidence(f:Fixture,recorded:WebhookEvent[]){
+async function matchingEvidence(f:Fixture,recorded:Awaited<ReturnType<typeof events>>){
   expect(recorded.map(e=>e.occurredAt)).toEqual(recorded.map(e=>e.occurredAt).sort());
   for(const event of recorded){
     const evidence=(await f.service.listEvidence(f.caller,event.data.requestId)).filter(e=>e.type===evidenceTypes[event.type]&&e.signerId===event.data.signerId);
