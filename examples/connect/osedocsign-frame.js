@@ -10,6 +10,9 @@
  *   });
  *   screens.close();   // when the person leaves the page
  *
+ * A fourth argument, `requestId => …`, is called when a document was sent. Use it only to refresh your page:
+ * whether it was sent and signed is what your server hears from the signing service.
+ *
  * A link works once and only for a minute, so a new one is fetched every time the screens open.
  */
 const WORDS = {
@@ -18,7 +21,7 @@ const WORDS = {
   ended: 'The signing screens were closed, because they were not used for a while or your access changed. Documents you saved or sent are safe.',
   again: 'Open again',
 };
-export function showSigning(container, getLink, words = {}) {
+export function showSigning(container, getLink, words = {}, sent = () => {}) {
   const say = { ...WORDS, ...words };
   let frame = null, origin = null, closed = false;
 
@@ -50,6 +53,7 @@ export function showSigning(container, getLink, words = {}) {
     // Listen only to our own frame, and only at the address the link came from.
     if (!frame || event.source !== frame.contentWindow || event.origin !== origin) return;
     if (event.data?.type === 'osedocsign:session-ended') notice(say.ended);
+    if (event.data?.type === 'osedocsign:sent') sent(event.data.requestId);
   }
   window.addEventListener('message', receive);
   void open();

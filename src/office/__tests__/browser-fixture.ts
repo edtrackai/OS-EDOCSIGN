@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { chromium, firefox, webkit, type Frame, type Page } from 'playwright-core';
 import { freePort, integration, until } from '../../__tests__/integration-fixture.js';
-import { exampleSoftware, type SignedInUser } from '../../../examples/connect/server.mjs';
+import { exampleRecord, exampleSoftware, type SignedInUser } from '../../../examples/connect/server.mjs';
 import { createClient } from '../../../examples/outside-client/client.mjs';
 
 /** The example in examples/connect as it is, on another address than the service, in a real browser. */
@@ -13,11 +13,12 @@ export async function officeBrowser() {
   // One key for the whole product, as the guide says. The person's company gets its account when it is first needed.
   const product = await service.keys.createAccount('Example product');
   const { plaintext: apiKey } = await service.keys.createKey({ accountId: product.id, label: 'Office', expiresAt: null,
-    scopes: ['accounts:manage', 'sessions:create', 'sessions:create_manager', 'requests:read', 'templates:read', 'requests:write'] });
+    scopes: ['accounts:manage', 'sessions:create', 'sessions:create_manager', 'requests:read', 'templates:read', 'requests:write', 'documents:write', 'templates:write'] });
   const customer = { id: 'customer-1', name: 'Example Ltd' };
   const client = createClient({ baseUrl: f.config.baseUrl, apiKey, account: customer.id });
   const state = { user: { person: { id: 'ann', name: 'Ann Sender', email: 'ann@example.com' } } as SignedInUser | null, opened: 0, problems: [] as string[] };
-  const options = { signingUrl: f.config.baseUrl, apiKey, signedInUser: () => state.user && { customer, ...state.user } };
+  const record = exampleRecord();
+  const options = { record, signingUrl: f.config.baseUrl, apiKey, signedInUser: () => state.user && { customer, ...state.user } };
   const servers = [exampleSoftware(options).listen(port, '127.0.0.1'), exampleSoftware(options).listen(strangerPort, '127.0.0.1')];
   // OFFICE_BROWSER=firefox or webkit needs Playwright's own copy of that browser.
   const other = { firefox, webkit }[process.env.OFFICE_BROWSER ?? ''];
@@ -51,7 +52,7 @@ export async function officeBrowser() {
     await box.getByLabel('Email address').fill(person[1]);
   }
   return {
-    f, client, apiKey, port, strangerPort, state, software, screens, fill, shot,
+    f, client, apiKey, port, strangerPort, state, record, software, screens, fill, shot,
     pdf: { name: 'Supply_agreement 2027.pdf', mimeType: 'application/pdf', buffer: Buffer.from(f.bytes) },
     /** Fills the form and stops at the last screen. */
     async draft(frame: Frame, title: string, email = 'ada@example.com') {

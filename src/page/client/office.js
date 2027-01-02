@@ -46,9 +46,10 @@ function ended() {
   token = null;
   bar.hidden = true;
   enter('This page is closed', 'It was open for too long or its link was already used. Open it again from your software.');
-  // Only the addresses listed by the operator can show this page, and the message carries nothing private.
-  if (window.parent !== window) window.parent.postMessage({ type: 'osedocsign:session-ended' }, '*');
+  tell({ type: 'osedocsign:session-ended' });
 }
+/** Only the addresses listed by the operator can show this page, and no message carries anything private. */
+function tell(message) { if (window.parent !== window) window.parent.postMessage(message, '*'); }
 /**
  * Runs one action at a time and shows what went wrong next to the button. `next` is what follows on the
  * screen. It is skipped when the person went to another screen in the meantime.
@@ -82,7 +83,8 @@ async function whenFree(work, waiting) {
   for (let tries = 1; ; tries++) {
     try { return await work(); }
     catch (error) {
-      if (error.code !== 'unavailable' || tries === 12 || mine !== turn) throw error;
+      // The second means that the same thing was asked for twice, and the first is still being worked on.
+      if (!['unavailable', 'idempotency_in_progress'].includes(error.code) || tries === 12 || mine !== turn) throw error;
       waiting();
       await new Promise(resolve => setTimeout(resolve, 5000));
       // Somebody who went to another screen has given up waiting.
@@ -118,6 +120,7 @@ function complaints() {
     clear = () => { field.removeEventListener('input', gone); note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); clear = () => {}; };
     field.addEventListener('input', gone);
     field.focus();
+    note.scrollIntoView({ block: 'nearest' });
   } };
 }
 /** The third choice is only there when other software made a mix, and keeps it. */
@@ -185,6 +188,11 @@ async function details(requestId, message = '') {
   element('h2', 'People', about);
   const people = element('ol', undefined, about);
   for (const signer of request.signers) element('li', signer.name + ' (' + signer.email + '): ' + describeSigner(signer, request, history), people);
+  if (repeatable === requestId) {
+    // One key for the button, so that pressing it twice makes one.
+    const key = crypto.randomUUID(), again = element('div', undefined, about); again.className = 'actions';
+    button(request.status === 'voided' ? 'Make it again' : 'Make another one', again, () => openStart('', key));
+  }
 
   const files = element('section', undefined, content);
   element('h2', 'Files', files);
@@ -268,6 +276,33 @@ function useTemplate(t, before) {
   newDocument();
 }
 
+// --- the document that the software prepared ------------------------------------------------
+
+/** The request that was made from it before, when this session can still make another one. */
+let repeatable = null;
+async function openStart(message = '', key) {
+  const alive = enter('Your document', 'Getting it ready…');
+  const answer = await load(alive, () => whenFree(() => call('openOfficeStart', { key }), () => { status.textContent = 'The service is busy with other documents. Yours is next…'; }), () => openStart(message, key));
+  if (!answer || !alive()) return undefined;
+  if (answer.form) {
+    unfinished = startedForm(answer);
+    return newDocument();
+  }
+  const { request, again } = answer;
+  repeatable = again ? request.id : null;
+  if (request.status === 'draft') return check(request.id, message || (again ? 'You started this document before. Nothing has been sent yet.' : ''));
+  return details(request.id, message || 'You made this document before. This is where it stands now.');
+}
+/** The form with what the software knows. `wrong` is why it could not be made as it is. */
+function startedForm({ form, issues }) {
+  const { title, message, senderName, expiresInDays, template, people, values, documentId, filename, signers, placement } = form;
+  const common = { title, message, senderName, days: expiresInDays, fromStart: true, wrong: { code: 'invalid_request', issues } };
+  // These fields have one line, and a browser would join the words.
+  const row = ({ name, email, key, order }) => ({ name: name.replace(/\s+/g, ' ').trim(), email: email.trim(), key, order });
+  if (template) return { ...fromTemplate(template), ...common, rows: people.map(row), values: Object.fromEntries(template.blanks?.map(({ key, kind }) => [key, kind === 'lines' ? values[key] ?? '' : (values[key] ?? '').replace(/\s+/g, ' ').trim()]) ?? []) };
+  return { ...blank(), ...common, documentId, filename, placement, ...(signers.length ? { rows: orderOf(signers).map(row), together: turnsOf(signers) } : {}) };
+}
+
 /** With `replaces`, the form corrects a draft: the service puts the new one in its place. */
 function newDocument(draft) {
   if (!draft && unfinished?.making) {
@@ -276,7 +311,7 @@ function newDocument(draft) {
     return;
   }
   // Leaving the screen before stores what was typed there, so this comes first.
-  enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
+  enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : unfinished?.fromStart ? 'Complete what is missing. You see the finished document before anything is sent.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
   let note;
   const choice = !draft && !unfinished?.template && element('div', undefined, content);
   if (!draft) {
@@ -286,7 +321,7 @@ function newDocument(draft) {
       button('Start without a template', note, () => { leave = null; unfinished = null; newDocument(); });
     } else if (started(unfinished)) {
       note = element('div', undefined, content); note.className = 'actions';
-      element('span', 'The document you started is still here.', note);
+      element('span', unfinished.fromStart ? 'This document comes from your software.' : 'The document you started is still here.', note);
       button('Start with an empty form', note, () => { leave = null; unfinished = null; newDocument(); });
     } else unfinished = blank();
     draft = unfinished;
@@ -299,11 +334,11 @@ function newDocument(draft) {
   const file = control(template ? element('div') : about, 'PDF file, up to 20 MB', 'input', 'file');
   file.accept = 'application/pdf,.pdf';
   if (template) text(about, 'PDF file', template.filename);
-  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : '', about);
+  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : draft.filename ? 'Chosen: ' + draft.filename : '', about);
   const title = control(about, 'Title'); title.maxLength = 200; title.value = draft.title;
   file.addEventListener('change', () => {
     if (!file.files[0]) return;
-    draft.file = file.files[0]; draft.documentId = undefined; draft.uploadKey = crypto.randomUUID();
+    draft.file = file.files[0]; draft.documentId = undefined; draft.fromStart = undefined; draft.uploadKey = crypto.randomUUID();
     chosen.textContent = 'Chosen: ' + draft.file.name;
     if (!title.value.trim()) title.value = titleFrom(draft.file.name);
   });
@@ -395,6 +430,8 @@ function newDocument(draft) {
     }
     return undefined;
   }
+  /** The service names roles and boxes, and the form has people. */
+  const named = error => template ? templateProblem(error, template) : draft.placement ? templateProblem(error, { roles: draft.rows, placement: draft.placement }, 'make its box larger in the next step') : error;
   const next = element('section', undefined, form);
   const doing = action(next);
   const go = button(template ? 'Next: check and send' : 'Next: where they sign', next, () => form.requestSubmit(), true);
@@ -410,7 +447,7 @@ function newDocument(draft) {
     const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...[note, choice, filling].filter(Boolean)]) part.inert = on; };
     lock(true);
     let failed = null;
-    const attempt = work => async () => { try { return await work(); } catch (error) { failed = template ? templateProblem(error, template) : error; throw failed; } };
+    const attempt = work => async () => { try { return await work(); } catch (error) { failed = named(error); throw failed; } };
     doing.run(template ? 'Making the draft…' : 'Checking the PDF. This can take a moment…', attempt(async () => {
       if (!template && !draft.documentId) {
         const { id } = await whenFree(() => call('uploadOfficeDocument', { query: '?filename=' + encodeURIComponent(draft.file.name.slice(0, 200)), body: new Blob([draft.file], { type: 'application/pdf' }), key: draft.uploadKey, signal: stop.signal }), () => { doing.feedback.textContent = 'Other documents are being uploaded. Yours is next…'; });
@@ -423,6 +460,7 @@ function newDocument(draft) {
         signaturePage: template.placement.mode === 'fields' && (draft.atEnd || draft.rows.length > fixed) }
         : { documentId: draft.documentId, ...common, ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
         ...(draft.replaces ? { replaces: draft.replaces.id } : {}) };
+      if (draft.fromStart) body.fromStart = true;
       // The same details give the same draft, also when the first answer was lost.
       const shape = JSON.stringify(body);
       if (draft.shape !== shape) { draft.shape = shape; draft.key = crypto.randomUUID(); }
@@ -437,11 +475,17 @@ function newDocument(draft) {
       try {
         const { id, placement, signers } = await draft.making;
         if (template) return () => check(id);
+        // The boxes of the software, for the people who are still there.
+        if (draft.fromStart && draft.placement.mode === 'fields') return () => placeBoxes(id, draft.placement.fields.filter(box => signers.some(signer => signer.key === box.signer)));
         // Another PDF needs new boxes. With the same one, only new people still need theirs.
         if (!old || draft.file) return () => boxes(id);
         if (old.placement.mode !== 'fields' || placement.mode === 'fields') return () => check(id);
         return () => placeBoxes(id, carryBoxes(old.placement, old.signers, signers));
       } catch (error) {
+        if (draft.fromStart && error.code === 'invalid_state') {
+          if (unfinished === draft) unfinished = null;
+          return () => openStart('This document was already made, so your last changes were not used.');
+        }
         if (!old || error.code !== 'invalid_state') throw error;
         return () => details(old.id, 'This document was sent, deleted or already corrected in the meantime, so your changes were not used. A corrected draft is in your list of documents.');
       }
@@ -468,6 +512,11 @@ function newDocument(draft) {
     if (!draft.senderName.trim()) return [sender, 'Say who is sending the document.'];
     if (!Number.isInteger(draft.days) || draft.days < 1 || draft.days > 90) return [days, 'Choose between 1 and 90 days.'];
     return null;
+  }
+  if (draft.wrong) {
+    const error = named(draft.wrong), first = missing() ?? [fieldOf(error), officeMessage(error)];
+    draft.wrong = undefined;
+    if (first[0]) problem.show(...first); else doing.feedback.textContent = first[1];
   }
 }
 
@@ -573,6 +622,8 @@ async function check(requestId, message = '') {
         if (now.status === 'draft') throw error;
         if (!now.sentAt) return () => details(requestId, 'This draft was deleted in the meantime. It was not sent.');
       }
+      // Also when the person went to another screen in the meantime.
+      tell({ type: 'osedocsign:sent', requestId });
       return () => details(requestId, 'Sent. Each person gets an email with their own private link' + (ordered ? ' when it is their turn.' : '.'));
     }, go => go()).finally(() => lock(false));
   }, true);
@@ -608,7 +659,7 @@ async function open() {
     if (error.code === 'ended') return;
     enter('The page could not be opened', officeMessage(error));
     // The code may still be unused, but asking for a fresh link is always safe.
-    if (window.parent !== window) window.parent.postMessage({ type: 'osedocsign:session-ended' }, '*');
+    tell({ type: 'osedocsign:session-ended' });
     return;
   }
   who.textContent = me.accountName + ' · ' + me.person.name + (me.role === 'manager' ? ' (manager)' : '');
@@ -616,7 +667,7 @@ async function open() {
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
   bar.hidden = false;
-  await documents();
+  await (me.start ? openStart() : documents());
 }
 // Typing a long form makes no calls by itself, so working on the page keeps the session open.
 function working() { if (token && Date.now() - lastCall > 5 * 60_000) call('openOffice').catch(() => {}); }

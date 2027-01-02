@@ -96,7 +96,7 @@ export function templatePeople(roles, rows) {
     extraPeople: extra.map(person => ({ ...person, order: together ? last : Math.min(20, last + person.order) })) };
 }
 /** The service names roles and boxes. On the screen they are all people, in the order of the rows. */
-export function templateProblem(error, template) {
+export function templateProblem(error, template, otherwise = 'choose that they sign on a page at the end') {
   if (!Array.isArray(error?.issues)) return error;
   const { roles, placement } = template;
   return { ...error, issues: error.issues.map(issue => {
@@ -104,7 +104,7 @@ export function templateProblem(error, template) {
     if (!kind) return issue;
     const box = kind === 'fields' && placement.mode === 'fields' ? placement.fields[index] : undefined;
     if (kind === 'fields') return box ? { path: 'signers.' + roles.findIndex(role => role.key === box.signer) + '.name',
-      message: 'This name is too long for its box. Use a shorter one, or choose that they sign on a page at the end.' } : issue;
+      message: 'This name is too long for its box. Use a shorter one, or ' + otherwise + '.' } : issue;
     return { ...issue, path: 'signers.' + (Number(index) + (kind === 'extraPeople' ? roles.length : 0)) + rest };
   }) };
 }

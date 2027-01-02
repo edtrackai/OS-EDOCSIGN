@@ -4,5 +4,7 @@ nav strong { color: #fff; margin: 0; }
 nav button { font: inherit; text-align: left; padding: .6rem; border: 0; border-radius: .3rem; background: transparent; color: #fff; cursor: pointer; }
 nav button[aria-current=page] { background: #36506b; }
 #main { min-width: 0; }
+#main > div { height: calc(100vh - 8rem); }
+#main > p > button { font: inherit; padding: .4rem .8rem; margin-right: .5rem; }
 #main > p, #main > button { margin: 1rem; }
 @media (max-width: 45rem) { body { display: block; } }

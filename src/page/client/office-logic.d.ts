@@ -17,7 +17,7 @@ export function splitBoxes(fields: unknown[], blanks: Blank[]): { placement: Pla
 export function describeBlanks(blanks: Blank[]): string[];
 export function roleBoxes(placement: PlacementInput, roles: Pick<TemplateRole, 'key'>[]): PlacementInput;
 export function templatePeople(roles: TemplateRole[], rows: { name: string; email: string }[]): { people: { role: string; name: string; email: string }[]; extraPeople: { key: string; name: string; email: string; order: number }[] };
-export function templateProblem(error: unknown, template: Pick<Template, 'roles' | 'placement'>): unknown;
+export function templateProblem(error: unknown, template: Pick<Template, 'roles' | 'placement'>, otherwise?: string): unknown;
 export function signersFrom(rows: { name: string; email: string; key?: string; order?: number }[], turns: Turns, taken?: string[]): { key: string; name: string; email: string; order: number }[];
 export function carryBoxes(placement: Placement, before: Pick<Signer, 'id' | 'key'>[], now: Pick<Signer, 'key'>[]): Extract<PlacementInput, { mode: 'fields' }>['fields'];
 export function titleFrom(filename: string): string;
