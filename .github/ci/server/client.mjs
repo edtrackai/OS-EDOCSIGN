@@ -150,6 +150,13 @@ switch (command) {
     console.log(`signed ${name}`);
     break;
   }
+  // Signs while the service is held, so the finished files have to wait.
+  case 'only-sign': {
+    const { id } = JSON.parse(await readFile(file, 'utf8'));
+    await signFromLink(await until('the invitation', () => invitation(id)));
+    console.log(`signed ${name}, without waiting for the files`);
+    break;
+  }
   case 'status': {
     const { id } = JSON.parse(await readFile(file, 'utf8'));
     assert.equal(await client.getRequest(id).then(request => request.status, error => error.code), more);

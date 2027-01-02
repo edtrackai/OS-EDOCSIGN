@@ -95,6 +95,31 @@ server apply
 good_backups
 client sign second
 
+step 'Two backups at once, and a command that is cut off before the service starts again'
+server backup >"$space/one" 2>&1 & other=$!
+server backup >"$space/two" 2>&1 || true
+wait "$other" || true
+# One waits for the other or is refused, and what is there is good.
+grep -l '^Backup: ' "$space/one" "$space/two"
+if grep -v -e '^Backup: ' -e 'It was read again' -e 'Make one for another' -e 'Another command is working' "$space/one" "$space/two" | grep .; then wrong 'one of them had another problem'; fi
+set_to ACCOUNT_EMAILS_PER_DAY 79
+cat >"$space/tools/docker" <<SH
+#!/bin/bash
+if [ -e "$space/once" ] && [[ "\$*" == *'up --detach'* ]]; then rm "$space/once"; kill -KILL -- "-\$(ps -o pgid= \$\$ | tr -d ' ')"; fi
+exec "$real" "\$@"
+SH
+chmod 755 "$space/tools/docker"
+: >"$space/once"
+if PATH="$space/tools:$PATH" setsid --wait bash "$folder/osedocsign" apply </dev/null >/dev/null 2>&1; then wrong 'it was not cut off'; fi
+rm "$space/tools/docker"
+server start
+in_use=$(sed -n 's/^ACCOUNT_EMAILS_PER_DAY=//p' "$folder/settings/accepted.env")
+[ "$(docker exec osedocsign-app-1 printenv ACCOUNT_EMAILS_PER_DAY)" = "$in_use" ] || wrong 'the service has other settings than the backups'
+good_backups
+grep -x "ACCOUNT_EMAILS_PER_DAY=$in_use" "$space/in-daily"
+server apply
+client same second
+
 step 'The image of PostgreSQL came with other sorting rules'
 if server status 2>&1 | grep 'SORTING RULES'; then wrong 'nothing changed yet'; fi
 docker exec osedocsign-db-1 psql -q -U postgres -c "UPDATE pg_database SET datcollversion='1.0' WHERE datcollversion IS NOT NULL"

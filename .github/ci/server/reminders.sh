@@ -47,6 +47,36 @@ sleep 40
 server status | grep '^0 emails, '
 server products | grep key_
 
+step 'Reminders that can no longer go out, and one whose job was made twice'
+reminded() { curl --fail --silent 'http://127.0.0.1:8025/api/v1/messages?limit=500' | jq --arg to "$1@example.com" '[.messages[]|select(.To[0].Address==$to and (.Subject|startswith("Reminder:")))]|length'; }
+at() { echo "to_jsonb(to_char(now() AT TIME ZONE 'UTC'+interval '$1','YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'))"; }
+change() { sql "UPDATE esign.requests SET data=$2 WHERE data->'request'->>'title'='Document $1'" | grep -x 'UPDATE 1'; }
+logo_table() { sql "SELECT relacl,relrowsecurity,relforcerowsecurity,relowner::regrole FROM pg_class WHERE oid='esign.looks'::regclass; SELECT policyname,cmd,qual,with_check FROM pg_policies WHERE tablename='looks'"; }
+for name in over quiet signed twice; do client remind "$name"; done
+everything_sent
+docker stop osedocsign-app-1 >/dev/null
+due=$(sql "SELECT $(at '-1 hour')")
+for name in over quiet signed twice; do change "$name" "jsonb_set(jsonb_set(data,'{remindAt}','$due'),'{signerSecrets,0,reminder,nextAt}','$due')"; done
+change over "jsonb_set(data,'{request,expiresAt}',$(at '-10 minutes'))"
+change quiet "jsonb_set(data,'{request,expiresAt}',$(at '6 hours'))"
+for copy in one two; do
+  sql "INSERT INTO esign.jobs(account_id,id,data,due) SELECT account_id,'job_$copy',jsonb_build_object('kind','remind_signer','accountId',account_id,'requestId',id,
+    'signerId',data->'signerSecrets'->0->>'signerId','linkGeneration',(data->'signerSecrets'->0->>'linkGeneration')::int,'number',1,'dueAt',data->>'remindAt'),now()
+    FROM esign.requests WHERE data->'request'->>'title'='Document twice'" | grep -x 'INSERT 0 1'
+done
+logo_table >"$space/logo-table"
+late=$(server backup | sed -n 's/^Backup: //p')
+server restore "$late" --confirm "$address" >/dev/null
+logo_table | diff "$space/logo-table" - || wrong 'the table of the logos has other rights now'
+client only-sign signed
+if server send-waiting --confirm no >"$space/said" 2>&1; then wrong 'it was accepted'; fi
+grep '^Up to 1 email, ' "$space/said"
+[ "$(grep -o '  reminder to .*' "$space/said")" = '  reminder to twice@example.com: Document twice' ] || { cat "$space/said"; wrong 'the list is not right'; }
+server send-waiting --confirm 'the old server is off' >/dev/null
+for _ in $(seq 1 60); do if [ "$(reminded twice)" = 1 ]; then break; fi; sleep 1; done
+sleep 40
+[ "$(for name in over quiet signed twice; do reminded "$name"; done | tr '\n' ' ')" = '0 0 0 1 ' ] || wrong 'a reminder left that must not, or not once'
+
 step 'The same backup on an empty server'
 cp "$backup" "$space/kept.backup"
 lose_server osedocsign
