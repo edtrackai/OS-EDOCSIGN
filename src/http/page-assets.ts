@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { RequestHandler } from 'express';
 import { LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, PEOPLE_ROUTES, SENDER_CONFIRMATION, SENDER_CONFIRMATION_MANY, SIGN_IN_ROUTES } from '../contract/index.js';
+import { english } from '../languages/index.js';
 
 const root = fileURLToPath(new URL('../page/client/', import.meta.url));
 const pdf = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -23,6 +24,8 @@ function buildAssets() {
   add('routes.js', Buffer.from('export const routes = ' + JSON.stringify(LINK_ROUTES) + ';'));
   add('office-routes.js', Buffer.from('export const routes = ' + JSON.stringify(OFFICE_ROUTES) + ';\nexport const confirmation = ' + JSON.stringify(SENDER_CONFIRMATION) + ';\nexport const confirmationMany = ' + JSON.stringify(SENDER_CONFIRMATION_MANY) + ';'));
   add('sign-in-routes.js', Buffer.from('export const routes = ' + JSON.stringify(SIGN_IN_ROUTES) + ';\nexport const people = ' + JSON.stringify(PEOPLE_ROUTES) + ';'));
+  add('texts.js', Buffer.from('export const texts = ' + JSON.stringify(english) + ';'));
+  add('say.js', readFileSync(new URL('../languages/say.mjs', import.meta.url)));
   for (const name of ['pdf', 'pdf.worker']) {
     const bytes = readFileSync(join(pdf, 'legacy/build', name + '.min.mjs'));
     add('pdf/' + name + '.mjs', bytes);
