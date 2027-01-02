@@ -34,6 +34,8 @@ it('says that an email was not taken only when that is certain', async () => {
     const server = await failing(at, how);
     try { expect(await notTaken(server.port), at + how).toBe(expected); } finally { server.close(); }
   }
+  // The server says no and ends the connection in the same moment.
+  expect(new MailDeliveryError('ECONNECTION', 421).notTaken).toBe(true);
   // It stays the same when it is read a second time.
   expect(mailDiagnostic(new MailDeliveryError(undefined, undefined, true)).notTaken).toBe(true);
   expect(mailDiagnostic(new Error('unknown')).notTaken).toBe(false);
