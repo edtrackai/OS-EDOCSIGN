@@ -152,6 +152,8 @@ With more than one company add `--company "Example Ltd"`. Usually the managers a
 
 - **A setup code** is for the first device of a manager. It is shown once, works once, for 24 hours, and not after five wrong tries. Give it in person or by phone,
   never by email: it is what keeps somebody out who can read the mailbox. All managers get an email when a device was set up.
+- **Whoever has this server can add managers without an email to the others.** Managers get one when another manager adds a manager or takes devices away, but not for these commands.
+  They only hear of it when the new device is set up.
 - **A lost device:** another manager chooses "New device" under People, or you use `person new-device`. Encourage every manager to set up a second device, and every company to have a second manager.
 - **The last manager with a device cannot be removed**, so that nobody is locked out. If they have to go, use `person new-device`, then `person remove`, and add another manager.
 - **A name or an address cannot be changed.** Remove the person and add them again. They then start without the earlier documents, which the managers still see.
