@@ -8,7 +8,7 @@ start_mail
 folder=$space/disk/server
 mkdir "$space/disk"
 sudo mount -t tmpfs -o "size=3300m,uid=$(id -u),gid=$(id -g)" tmpfs "$space/disk"
-override "$folder" usual-ports
+override "$folder"
 nothing_started() { [ -z "$(docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign)" ] || wrong 'a database was made'; }
 
 step 'Wrong answers'
@@ -23,6 +23,7 @@ refuses 'mail server cannot be reached' first install --answers "$space/wrong" -
 nothing_started
 
 step 'A taken port'
+override "$folder" usual-ports
 docker run -d --name test-web -p 127.0.0.1:443:443 caddy:2 >/dev/null
 refuses 'Another program uses port 443' first install --answers "$space/answers" --local
 docker rm --force test-web >/dev/null
