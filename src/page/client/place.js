@@ -175,7 +175,8 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     const missing=signers.filter(p=>!fields.some(box=>box.signer===p.key&&(p.blank||box.type==='signature')));
     if(missing.length){feedback.textContent=(missing.some(p=>p.blank)?'Add a box for ':'Add a signature box for ')+missing.map(p=>p.name).join(', ')+'.';feedback.focus();return;}
     const unasked=fields.find(box=>askOf(box)&&!askOf(box).label.trim());
-    if(unasked){selected=unasked;refresh(true);feedback.textContent='Say what you ask in box '+(fields.indexOf(unasked)+1)+', so the signer knows what to fill in.';await doc.show(unasked.page);question.label.focus();return;}
+    // The cursor moves at once and not after the page has loaded: by then somebody may be typing in another field.
+    if(unasked){selected=unasked;refresh(true);question.label.focus();feedback.textContent='Say what you ask in box '+(fields.indexOf(unasked)+1)+', so the signer knows what to fill in.';await doc.show(unasked.page);return;}
     const closed=closeBoxes(fields,asks);
     serviceIssues=[];busy=true;refresh();feedback.textContent='Saving…';
     try{
@@ -194,8 +195,10 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
       if(serviceIssues.length){
         feedback.textContent=serviceIssues.map(issue=>issue.message).join('\n');
         const first=serviceIssues.find(issue=>issue.index!==null);
-        if(first){selected=fields[first.index];refresh(true);await doc.show(selected.page);}
-        feedback.focus();return;
+        if(first){selected=fields[first.index];refresh(true);}
+        feedback.focus();
+        if(first)await doc.show(selected.page);
+        return;
       }
       feedback.textContent=error.code==='connection'?'The connection was lost while saving boxes. They may have been saved. Your draft is still in this tab; '+(saved?'try again.':'retry or ask the sender.'):errorMessage(error.code)+(saved?' Your boxes are still in this tab.':' Your draft is still in this tab. Open a new placing link here to continue.');
       feedback.focus();

@@ -82,6 +82,8 @@ check('a sender asks for answers, and a signer gives them on a phone', async () 
   await place(office, 'One line of text, filled in by them', { Left: 180, Top: 136 });
   await press(office, 'Save boxes');
   await office.getByText('Say what you ask in box 5').waitFor();
+  // The cursor is there with the message. If it came later, letters typed in another field could land in this one.
+  expect(await office.getByLabel(question).evaluate((node: any) => node === node.ownerDocument.activeElement)).toBe(true);
   await office.getByLabel(question).fill('Which pets do you have?');
   await office.getByLabel('Longest text, in letters').fill('40');
   // The same answer can stand in more places.
