@@ -53,8 +53,8 @@ test('reminds every three days with the same link, five times and no more', asyn
     expect(reminder!.subject).toBe('Reminder: ' + invitation!.subject);
     expect(f.token(1)).toBe(f.token(0));
     expect(reminder!.messageId).toBe(invitation!.messageId + '.r1');
-    expect(reminder!.text).toContain('You can sign it until 1 April 2026 at 00:00 UTC.');
-    expect(reminder!.text).toContain('You do not want to sign? You can decline on the same page, then the reminders stop.');
+    expect(reminder!.text).toContain('Please do it by 1 April 2026 at 00:00 UTC.');
+    expect(reminder!.text).toContain('you can also decline there. You do not need an account. If you decline, the reminders stop.');
     expect(await f.state(id)).toEqual({ everyDays: 3, sent: 1, nextAt: at(6) });
     // Looking again sends nothing.
     expect(await f.turn()).toBe(0);
@@ -128,7 +128,7 @@ test('has the logo with the name next to it and the button in the colour of the 
     f.advance(3 * DAY);
     expect(await f.turn()).toBe(1);
     expect(f.reminders()[1]).not.toHaveProperty('logo');
-    expect(f.reminders()[1]!.html).toMatch(/^<p style="[^"]*">A signing request[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p style="[^"]*">https:[^<]+<\/p>$/);
+    expect(f.reminders()[1]!.html).toMatch(/^<p style="[^"]*">Hello Signer 0,<\/p>[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p style="[^"]*">https:[^<]+<\/p>$/);
   } finally { await admin.end(); await f.db.close(); }
 });
 

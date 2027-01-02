@@ -543,38 +543,51 @@ files.matches
 # --- Emails -----------------------------------------------------------------
 
 email.invitation_subject
-  text: Sign {title} — named sender: {sender}
-# The message of the sender follows on a line of its own.
+  text: {sender} asks you to sign “{title}”
+email.greeting
+  text: Hello {name},
+# When nothing in the name can be seen.
+email.greeting_alone
+  text: Hello,
 email.invitation
-  text: A signing request for {title} names {sender} as the sender and asks you to sign.
+  text: {sender} asks you to read and sign “{title}”. Please do it by {time} UTC.
+email.what_happens
+  text: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
+email.not_checked
+  text: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
 email.open
   text: Open the document to sign
 # {subject} is email.invitation_subject.
 email.reminder_subject
   text: Reminder: {subject}
-email.sign_until
-  text: You can sign it until {time} UTC.
 email.can_decline
-  text: You do not want to sign? You can decline on the same page, then the reminders stop.
-email.outcome_subject
-  text: Signature request update
+  text: If you decline, the reminders stop.
+email.completed_subject
+  text: Your signed copy of “{title}”
+# When the link for the download has expired.
+email.finished_subject
+  text: “{title}” is finished
 email.completed
-  text: The service has recorded all required signatures and prepared the completed files for {title}.
+  text: “{title}” from {sender} is finished: all signatures are there.
 email.download_by
-  text: Download your signed files using the link below by {time} UTC.
+  text: Use the link to get the signed document and its certificate, which shows who signed and when. Please save both by {time} UTC, because the link stops working then.
 email.link_expired
-  text: The 90-day download link has expired. Please contact the sender for a copy.
-email.sealed_hash
-  text: Sealed PDF SHA-256: {hash}
-email.certificate_hash
-  text: Certificate SHA-256: {hash}
+  text: The download link has expired after 90 days. Please ask the sender for a copy.
 email.download
   text: Download your signed files
+email.declined_subject
+  text: “{title}” will not be signed
 email.declined
-  text: A decline was recorded for {title}. The signing request has ended.
+  text: Somebody declined to sign “{title}” from {sender}. Nobody can sign it any more, and you do not need to do anything.
+email.no_pdf_subject
+  text: There is no signed copy of “{title}”
 email.no_pdf
-  text: We could not produce a signed PDF for {title}. The signing request has ended. Please contact the sender named in the request ({sender}) for more information.
+  text: We could not produce a signed PDF of “{title}”. The request has ended. Please ask {sender} what happens next.
+email.cancelled_subject
+  text: “{title}” was cancelled
 email.cancelled
-  text: The signing request for {title} was cancelled. Please contact the sender named in the request ({sender}) for more information.
+  text: The request to sign “{title}” was cancelled. Nobody can sign it any more, and you do not need to do anything. If you want to know why, ask {sender}.
+email.expired_subject
+  text: The time to sign “{title}” is over
 email.expired
-  text: The signing deadline for {title} has passed. The request has expired.
+  text: Not everybody signed “{title}” from {sender} in time. Nobody can sign it any more, and you do not need to do anything.

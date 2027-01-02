@@ -421,7 +421,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   /** Emails are in the language that the signer chose last, and after the signature in the one that it was made in. */
   const sayTo=(s:Signer)=>languageOf(s)?.say??sayEnglish;
-  const mail = async(r:StoredRequest,s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel=sayTo(s)('email.open'),signal?:AbortSignal,tries=1) => {
+  /** In the language of the signer, who is greeted first. What the sender wrote is always marked as theirs, line by line, so that nobody takes it for words of the service. */
+  interface Letter {subject:string;before:string;quoted?:string|null;after?:string}
+  const mail = async(r:StoredRequest,s:Signer,messageId:string,{subject,before,quoted,after=''}:Letter,url?:string,linkLabel=sayTo(s)('email.open'),signal?:AbortSignal,tries=1) => {
     const {colours,logo:own}=await lookOf(r);
     // The picture may be why the first try failed, also when the server only said "later" or hung up. The email matters more.
     // A logo never stands alone either, also when the stored name has nothing in it that can be seen.
@@ -433,11 +435,17 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const link=(address:string)=>colours?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="'+colours.button+'" style="background:'+colours.button+';border:1px solid '+colours.light+';border-radius:5px">'+
       '<a href="'+address+'" style="display:inline-block;padding:10px 18px;color:'+colours.buttonText+';font-weight:bold;text-decoration:none">'+escapeHtml(linkLabel)+'</a></td></tr></table>':
       '<p><a href="'+address+'">'+escapeHtml(linkLabel)+'</a></p>';
-    const written='<p style="overflow-wrap:anywhere;word-break:break-word">'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':''),language=languageOf(s);
+    const greeting=canBeSeen(s.name)?sayTo(s)('email.greeting',{name:s.name}):sayTo(s)('email.greeting_alone');
+    const text=[greeting,before,...(quoted?[sayTo(s)('signing.sender_says')+'\n'+quoted.split(/\r\n|[\r\n\u2028\u2029]/).map(line=>'> '+line).join('\n')]:[]),...(after?[after]:[])].join('\n\n');
+    const html=(words:string)=>escapeHtml(words).replace(/\r\n|[\r\n\u2028\u2029]/g,'<br>'),block=(words:string)=>'<p style="overflow-wrap:anywhere;word-break:break-word">'+words+'</p>';
+    const paragraphs=(words:string)=>words.split('\n\n').filter(Boolean).map(each=>block(html(each))).join('');
+    const written=block(html(greeting))+paragraphs(before)+(quoted?block(html(sayTo(s)('signing.sender_says')))+
+      '<blockquote lang="" dir="auto" style="margin:0 0 1em;padding-left:12px;border-left:4px solid #68737f;overflow-wrap:anywhere;word-break:break-word">'+html(quoted)+'</blockquote>':'')+
+      paragraphs(after)+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':''),language=languageOf(s);
     const trial=Boolean(language?.draft);
     const message={
       messageId,to:{name:s.name,email:s.email},subject,
-      text:(trial?DRAFT_EMAIL+'\n\n':'')+(url?text+'\n'+url:text),
+      text:(trial?DRAFT_EMAIL+'\n\n':'')+(url?text+'\n\n'+url:text),
       // Links, hashes and long words break, so that a phone never has to show a page wider than its screen.
       html:language?(trial?'<p lang="'+ENGLISH+'">'+DRAFT_EMAIL+'</p>':'')+'<div lang="'+language.code+'">'+written+'</div>':written,
     };
@@ -455,7 +463,12 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
   };
   const invitationSubject=(r:StoredRequest,s:Signer)=>sayTo(s)('email.invitation_subject',{title:short(r.request.title,45),sender:short(r.request.senderName,40)});
-  const invitationText=(r:StoredRequest,s:Signer)=>sayTo(s)('email.invitation',{title:r.request.title,sender:r.request.senderName})+'\n'+(r.request.message??'');
+  const invitationLetter=(r:StoredRequest,s:Signer,reminder=false):Letter=>{
+    const say=sayTo(s),sender=r.request.senderName,subject=invitationSubject(r,s);
+    return {subject:reminder?say('email.reminder_subject',{subject}):subject,before:say('email.invitation',{title:r.request.title,sender,time:spokenTime(s,r.request.expiresAt!)}),quoted:r.request.message,
+      // Last, right above the link. The name is from the sender, and somebody could take the one of a bank.
+      after:[say('email.what_happens')+(reminder?' '+say('email.can_decline'):''),say('email.not_checked',{sender})].join('\n\n')};
+  };
   const spokenTime=(s:Signer,at:string)=>new Intl.DateTimeFormat(languageOf(s)?.code??ENGLISH,{timeZone:'UTC',numberingSystem:'latn',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(at));
   const codedValues=(values:Values={}):SignatureRequest['warnings']=>Object.entries(values).flatMap(([blank,value])=>{
     const printed=value.split('\n').map(pdf.formatValue).join('\n');
@@ -1018,7 +1031,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       let failure:MailDeliveryError|undefined;
       try {
         await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
-          invitationSubject(r,s),invitationText(r,s),url,undefined,signal,tries);
+          invitationLetter(r,s),url,undefined,signal,tries);
       } catch(error) { failure=mailDiagnostic(error); }
       await store.forAccount(j.accountId,async tx=>{
         const current=await tx.lockRequest(j.requestId);
@@ -1062,8 +1075,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(!due)return;
       const {r,s}=due;
       try{
-        await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,sayTo(s)('email.reminder_subject',{subject:invitationSubject(r,s)}),
-          invitationText(r,s).trimEnd()+'\n'+sayTo(s)('email.sign_until',{time:spokenTime(s,r.request.expiresAt!)})+'\n'+sayTo(s)('email.can_decline'),
+        await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,invitationLetter(r,s,true),
           // Each try has a job of its own. After one that failed, the logo stays out of all later reminders to this person.
           pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration),languageOf(s)?.code),undefined,signal,secret(r,s).reminder!.tries-secret(r,s).reminder!.sent);
       }catch(error){
@@ -1096,18 +1108,18 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
             await tx.updateRequest(r);
           }
         }
-        const title=r.request.title;
         const ending=r.request.status==='voided'?(await tx.listEvidence(r.request.id)).findLast(e=>e.type==='voided'):undefined;
         const failedSealing=isCompletionFailed(r.request,ending);
-        const wording={completed:'email.completed',declined:'email.declined',voided:failedSealing?'email.no_pdf':'email.cancelled',expired:'email.expired'};
+        const wording={completed:['email.completed','email.completed_subject'],declined:['email.declined','email.declined_subject'],
+          voided:failedSealing?['email.no_pdf','email.no_pdf_subject']:['email.cancelled','email.cancelled_subject'],expired:['email.expired','email.expired_subject']} as const;
         const status=r.request.status;
         if(status==='draft'||status==='in_progress'||status==='completing')return null;
         const messageId=outcomeId(r,s);
         if(secret(r,s).outcomeMessageId===messageId)return null;
-        return {r,s,text:(say:Say)=>say(wording[status],{title,sender:r.request.senderName}),messageId};
+        return {r,s,words:wording[status],messageId};
       });
       if(outcome){
-        const {text,messageId}=outcome;
+        const {words:[ending,title],messageId}=outcome;
         signal?.throwIfAborted();
         const pending=await store.forAccount(j.accountId,async tx=>{
           const current=await tx.getRequest(j.requestId);
@@ -1124,9 +1136,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const linkAvailable=completed&&sec.filesTokenExpiresAt!>now();
         const url=linkAvailable&&matches(sec.filesTokenHash,filesToken(r,s))?pageUrl(baseUrl,'files',r.request.id,filesToken(r,s),languageOf(s)?.code):undefined;
         if(linkAvailable&&!url)throw new EsignError('unavailable');
-        const body=completed?text(say)+' '+(linkAvailable?say('email.download_by',{time:spokenTime(s,sec.filesTokenExpiresAt!)}):say('email.link_expired'))+
-          '\n'+say('email.sealed_hash',{hash:r.request.hashes.sealed!})+'\n'+say('email.certificate_hash',{hash:r.request.hashes.certificate!}):text(say);
-        await mail(r,s,messageId,say('email.outcome_subject'),body,url,say('email.download'),signal,tries);
+        const values={title:r.request.title,sender:r.request.senderName};
+        // The fingerprints of the files stand on the certificate and in the proof, and not here.
+        const before=say(ending,values)+(completed?'\n\n'+(url?say('email.download_by',{time:spokenTime(s,sec.filesTokenExpiresAt!)}):say('email.link_expired')):'');
+        const subject=say(completed&&!url?'email.finished_subject':title,{title:short(values.title,60)});
+        await mail(r,s,messageId,{subject,before},url,say('email.download'),signal,tries);
         await store.forAccount(j.accountId,async tx=>{
           const current=await tx.lockRequest(j.requestId);
           const signer=current?.request.signers.find(person=>person.id===j.signerId);

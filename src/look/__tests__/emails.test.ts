@@ -18,9 +18,9 @@ test.skipIf(!databaseUrl)('an email without a look has no logo, no button and no
     const service = await f.start(), { client } = await f.account(service);
     await f.request(client, 'plain@example.com');
     const link = await until(() => f.mailbox('plain@example.com')), mail = f.mail[0]!;
-    const words = mail.text.slice(0, -link.length - 1);
+    const words = mail.text.slice(0, -link.length - 2);
     expect(Object.keys(mail)).toEqual(['messageId', 'to', 'subject', 'text', 'html']);
-    expect(mail.html).toBe(`<p style="overflow-wrap:anywhere;word-break:break-word">${words.replaceAll('\n', '<br>')}</p><p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
+    expect(mail.html).toBe(`${words.split('\n\n').map(part => `<p style="overflow-wrap:anywhere;word-break:break-word">${part}</p>`).join('')}<p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
     expect(Object.keys(mailOptions('sender@example.com', mail))).toEqual(['from', 'to', 'subject', 'text', 'html', 'messageId', 'disableFileAccess', 'disableUrlAccess']);
   } finally { await f.close(); }
 }, 30_000);
