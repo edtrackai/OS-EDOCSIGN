@@ -2,6 +2,7 @@ import { translateDatabaseError, translateDriverError } from './errors.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import { addLooks } from './looks.js';
+import { BATCH_TABLES, batchCleanUp, batchFunctions, batchIndexes, batchRights, batchTables, batchTx, deleteBatch, forgetBatchRow } from './batches.js';
 import { MEMBER_TABLES, memberCleanUp, memberFunctions, memberIndexes, memberRights, memberStanding, memberTables, memberTx } from './members.js';
 import { contacted, evidenceTime, nextReminder } from '../lifecycle/evidence-state.js';
 import { DocumentSchema, EsignError, JOB_ATTEMPT_LIMITS, LIMITS, VoidRequestSchema } from '../contract/index.js';
@@ -9,10 +10,10 @@ import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
-const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions', ...MEMBER_TABLES];
+const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions', ...MEMBER_TABLES, ...BATCH_TABLES];
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Run as a separate administrative role with BYPASSRLS, against a dedicated database. */
@@ -50,6 +51,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE TABLE IF NOT EXISTS esign.deletions (account_id text NOT NULL, kind text NOT NULL, id text NOT NULL, deleted_at timestamptz NOT NULL, reason text NOT NULL, PRIMARY KEY(account_id,kind,id));
       CREATE TABLE IF NOT EXISTS esign.rate_limits (id text PRIMARY KEY, started timestamptz NOT NULL, hits integer NOT NULL);
       ${memberTables}
+      ${batchTables}
     `);
     const version = (await admin.query('SELECT version FROM esign.schema_version')).rows[0]?.version;
     if (version !== undefined && !(Number.isInteger(version) && version >= 1 && version <= SCHEMA_VERSION)) throw new Error('Unsupported database schema version: ' + version);
@@ -75,6 +77,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE INDEX IF NOT EXISTS office_sessions_person_idx ON esign.office_sessions (account_id,(data->'person'->>'id'));
       CREATE UNIQUE INDEX IF NOT EXISTS templates_reference_idx ON esign.templates (account_id,(data->>'reference')) WHERE data->>'reference' IS NOT NULL;
       ${memberIndexes}
+      ${batchIndexes}
       INSERT INTO esign.schema_version(singleton,version) VALUES(true,${SCHEMA_VERSION}) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version;
     `);
     for (const table of tables) {
@@ -96,6 +99,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       GRANT DELETE ON esign.endpoints, esign.idempotency TO ${role};
       GRANT USAGE ON SEQUENCE esign.evidence_seq_seq TO ${role};
       ${memberRights(role)}
+      ${batchRights(role)}
     `);
     await addLooks(admin,role);
     // An operator may reset the retry budget, never the monotonic claim identity.
@@ -120,6 +124,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
           'key',CASE WHEN k.data ?& ARRAY['revokedAt','expiresAt'] THEN jsonb_build_object('revokedAt',k.data->'revokedAt','expiresAt',k.data->'expiresAt') END,${memberStanding})
         FROM esign.office_sessions s LEFT JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ...memberFunctions,
+      ...batchFunctions,
       ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
       ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n
@@ -129,7 +134,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       // Seek past each account in the index, then lock only its first few claimable jobs.
       ['claim_jobs', 'l integer, s integer, kinds text[]', 'TABLE(id text,job jsonb,attempt integer,tries integer,exhausted boolean)', `
         WITH RECURSIVE timepoint(n) AS (SELECT statement_timestamp()), requested(kind) AS (
-          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','remind_signer','notify_outcome','finalise_request','finalise_with_answers','fan_out_event','deliver_event']))
+          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','remind_signer','notify_outcome','finalise_request','finalise_with_answers','send_batch_row','fan_out_event','deliver_event']))
         ), accounts(kind,account_id,due) AS (
           SELECT requested.kind,first.account_id,first.due FROM requested
           CROSS JOIN LATERAL (
@@ -208,7 +213,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       `],
       ['live_links', 'n text', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE (data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt'>n) OR (data->'request'->>'status'='draft' AND data->>'placementTokenExpiresAt'>n) OR (data->'request'->>'status'='completed' AND EXISTS (SELECT 1 FROM jsonb_array_elements(data->'signerSecrets') s WHERE s->>'filesTokenExpiresAt'>n)) OR EXISTS (SELECT 1 FROM jsonb_array_elements(data->'signerSecrets') s WHERE s->>'outcomeTokenHash' IS NOT NULL)"],
       ['retry_failed_jobs', '', 'integer', 'WITH changed AS (UPDATE esign.jobs SET failed=false, due=clock_timestamp(), lease=NULL, tries=0, error=NULL WHERE failed RETURNING 1) SELECT count(*)::integer FROM changed'],
-      ['clean_up', 'n timestamptz', 'void', "DELETE FROM esign.rate_limits WHERE started < n - interval '1 day'; DELETE FROM esign.idempotency WHERE started < n - interval '30 days'; DELETE FROM esign.email_allowances WHERE day < (n AT TIME ZONE 'UTC')::date - 1; DELETE FROM esign.office_sessions WHERE (data->>'createdAt')::timestamptz < n - interval '1 day'"+memberCleanUp],
+      ['clean_up', 'n timestamptz', 'void', "DELETE FROM esign.rate_limits WHERE started < n - interval '1 day'; DELETE FROM esign.idempotency WHERE started < n - interval '30 days'; DELETE FROM esign.email_allowances WHERE day < (n AT TIME ZONE 'UTC')::date - 1; DELETE FROM esign.office_sessions WHERE (data->>'createdAt')::timestamptz < n - interval '1 day'"+memberCleanUp+batchCleanUp],
       ['rate', 'k text, l integer, w integer, n timestamptz', 'boolean', 'INSERT INTO esign.rate_limits VALUES(k,n,1) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN 1 ELSE rate_limits.hits+1 END, started=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN n ELSE rate_limits.started END RETURNING hits<=l'],
     ];
     for (const [name, args, returns, body, setting = ''] of defs) {
@@ -340,6 +345,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
   };
   return {
     ...memberTx(q,account),
+    ...batchTx(q,account),
     async getAccount(){
       const record=await get('accounts',account);
       if(!record)throw new EsignError('not_found');
@@ -578,6 +584,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async findAccountForRequest(id) { return (await call('find_account',[id])).rows[0]?.find_account ?? null; },
     async listExpired(now,limit) { return (await call('expired',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
     async listRemindersDue(now,limit) { return (await call('reminders_due',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
+    async listIdleBatches(limit) { return (await call('idle_batches',[limit])).rows.map(r=>({accountId:r.account_id,batchId:r.batch_id})); },
     async claimJobs(limit,leaseSeconds,kinds) { return (await call('claim_jobs',[limit,leaseSeconds,kinds ?? null])).rows as Awaited<ReturnType<SystemStore['claimJobs']>>; },
     async extendClaim(id,attempt,leaseSeconds) { return (await call('extend_claim',[id,attempt,leaseSeconds])).rows[0]?.extend_claim; },
     async releaseClaim(id,attempt,countedTry) { return (await call('release_owned_claim',[id,attempt,countedTry])).rows[0]?.release_owned_claim; },
@@ -774,11 +781,11 @@ export class PendingNoticesError extends EsignError {
 }
 
 /** Count distinct outstanding signers, including leased and permanently failed jobs. */
-export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accountId:string,kind:'request'|'document',id:string):Promise<{waiting:number;failed:number}>{
+export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accountId:string,kind:'request'|'document'|'batch',id:string):Promise<{waiting:number;failed:number}>{
   const result=await admin.query(`SELECT count(*) FILTER(WHERE NOT failed)::int AS waiting,count(*) FILTER(WHERE failed)::int AS failed FROM (
     SELECT r.id,j.data->>'signerId' AS signer,bool_and(j.failed) AS failed
     FROM esign.requests r JOIN esign.jobs j ON j.account_id=r.account_id AND j.data->>'requestId'=r.id
-    WHERE r.account_id=$1 AND CASE WHEN $2='request' THEN r.id=$3 ELSE r.data->'request'->>'documentId'=$3 END
+    WHERE r.account_id=$1 AND CASE $2 WHEN 'request' THEN r.id=$3 WHEN 'document' THEN r.data->'request'->>'documentId'=$3 END
       AND j.data->>'kind'='notify_outcome'
       AND EXISTS(SELECT 1 FROM jsonb_array_elements(r.data->'request'->'signers') person
         WHERE person->>'id'=j.data->>'signerId' AND person->>'status'<>'declined')
@@ -796,7 +803,7 @@ export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accoun
 }
 
 /** An operator with an administrative connection may erase a terminal record. */
-export async function deleteRecord(connection:AdminConnection,accountId:string,kind:'request'|'document',id:string,reason:string,confirmation:string,now:string,withoutNotices=false,maximumNotices=Infinity):Promise<void>{
+export async function deleteRecord(connection:AdminConnection,accountId:string,kind:'request'|'document'|'batch',id:string,reason:string,confirmation:string,now:string,withoutNotices=false,maximumNotices=Infinity):Promise<void>{
   if(confirmation!==id||!VoidRequestSchema.safeParse({reason}).success)throw new EsignError('invalid_request');
   const admin=connection instanceof pg.Pool?await connection.connect():connection;
   try{
@@ -816,6 +823,7 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
       await admin.query('DELETE FROM esign.evidence WHERE account_id=$1 AND request_id=$2',[accountId,id]);
       await admin.query("DELETE FROM esign.rate_limits WHERE starts_with(id,'link-pair:') AND right(id,length($1)+1)=':'||$1",[id]);
       await admin.query('DELETE FROM esign.requests WHERE account_id=$1 AND id=$2',[accountId,id]);
+      await forgetBatchRow(admin,accountId,id);
       // A PDF that was filled in for this request holds the same personal details, and nobody uploaded it.
       const {documentId}=record.request;
       await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,documentId]);
@@ -825,7 +833,8 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
         await admin.query('DELETE FROM esign.blobs WHERE account_id=$1 AND id=$2',[accountId,made.presentedBlobKey]);
         await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,documentId]);
       }
-    }else{
+    }else if(kind==='batch')await deleteBatch(admin,accountId,id);
+    else{
       await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,id]);
       const document=(await admin.query('SELECT data FROM esign.documents WHERE account_id=$1 AND id=$2 FOR UPDATE',[accountId,id])).rows[0]?.data as StoredDocument|undefined;
       if(!document)throw new EsignError('not_found');

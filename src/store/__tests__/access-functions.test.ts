@@ -14,6 +14,8 @@ const cases={
   find_account:'pre-account link routing by exact request ID',
   expired:'cross-account expiry worker',
   reminders_due:'cross-account reminder worker',
+  idle_batches:'cross-account batch worker',
+  batch_standing:'account-bound check of the key and person behind a batch',
   claim_jobs:'cross-account job worker',
   lock_failed_finalise:'account-bound failure recovery',
   extend_claim:'current worker claim only',
@@ -64,6 +66,14 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
       expect((await result('SELECT esign.lock_failed_finalise($1,$2) AS allowed',[a,requestId(a)]))[0].allowed).toBe(false);
     });
     expect((await result('SELECT * FROM esign.expired($1,100)',[new Date().toISOString()])).map(r=>r.request_id).sort()).toEqual(accounts.map(x=>x+'-expired').sort());
+    expect(await result('SELECT * FROM esign.idle_batches(100)')).toEqual(accounts.map(x=>({account_id:x,batch_id:x+'-batch'})));
+    // Only whether they still count, and only for a batch of the account itself.
+    await asAccount(sql,a,async()=>{
+      expect((await result('SELECT esign.batch_standing($1) AS value',[a+'-batch']))[0].value).toEqual({key:null,member:{removedAt:null}});
+      await result("UPDATE esign.batches SET data=jsonb_set(data,'{confirmed,person,id}',to_jsonb($2::text)) WHERE id=$1",[a+'-batch',b+'-member']);
+      expect((await result('SELECT esign.batch_standing($1) AS value',[a+'-batch']))[0].value).toEqual({key:null,member:null});
+      expect((await result('SELECT esign.batch_standing($1) AS value',[b+'-batch']))[0].value).toBeNull();
+    });
     // Only where to look. Nothing of the request itself leaves the account this way.
     expect((await result('SELECT * FROM esign.reminders_due($1,100)',[new Date().toISOString()])).sort((x,y)=>x.request_id<y.request_id?-1:1)).toEqual(accounts.map(x=>({account_id:x,request_id:x+'-expired'})));
     expect((await result('SELECT * FROM esign.live_links($1)',[new Date().toISOString()])).map(r=>r.request_id).sort()).toEqual(accounts.flatMap(account=>[requestId(account),account+'-outcome']).sort());
@@ -96,6 +106,8 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     expect((await admin.query('SELECT id FROM esign.office_sessions ORDER BY id')).rows).toEqual(accounts.map(a=>({id:a+'-session'})));
     for(const [table,end] of [['sign_in_codes','-new-code'],['sign_ins','-new-sign-in']])
       expect((await admin.query(`SELECT id FROM esign.${table} ORDER BY id`)).rows,table).toEqual(accounts.map(a=>({id:a+end})));
+    for(const [table,id] of [['batches','id'],['batch_rows','batch_id']])
+      expect((await admin.query(`SELECT ${id} AS id FROM esign.${table} ORDER BY 1`)).rows,table).toEqual(accounts.flatMap(a=>[{id:a+'-batch'},{id:a+'-new-batch'}]));
     expect((await admin.query('SELECT count(*)::int AS total FROM esign.members')).rows[0].total).toBe(4);
     expect((await admin.query('SELECT id FROM esign.idempotency ORDER BY account_id')).rows).toEqual([{id:'live'},{id:'live'}]);
     expect((await admin.query('SELECT count(*)::int AS total FROM esign.email_allowances')).rows[0].total).toBe(2);

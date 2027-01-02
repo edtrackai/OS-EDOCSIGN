@@ -66,7 +66,7 @@ export function createWorker(deps: WorkerDependencies) {
   function jobFields(claimed: ClaimedJob) {
     return {
       kind: claimed.job.kind, attempt: claimed.tries, jobId: claimed.id,
-      requestId: 'requestId' in claimed.job ? claimed.job.requestId : claimed.job.event.data.requestId,
+      ...('batchId' in claimed.job ? { batchId: claimed.job.batchId } : { requestId: 'requestId' in claimed.job ? claimed.job.requestId : claimed.job.event.data.requestId }),
     };
   }
 

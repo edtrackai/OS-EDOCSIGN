@@ -135,11 +135,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     }
     const {createPostgresStore,deleteRecord,pendingOutcomeNotices,PendingNoticesError}=await import('../store/index.js');
     const {realClock,realIds}=await import('../lifecycle/index.js');
-    if(args[0]==='delete-request'||args[0]==='delete-document'){
+    if(args[0]==='delete-request'||args[0]==='delete-document'||args[0]==='delete-batch'){
       const [command,account,id,reason,option]=args;
-      const kind=command==='delete-request'?'request':'document';
+      const kind=command==='delete-request'?'request':command==='delete-batch'?'batch':'document';
       if((args.length!==4&&!(args.length===5&&option==='--without-notices'))||!idSchema('account').safeParse(account).success||!idSchema(kind).safeParse(id).success||!VoidRequestSchema.safeParse({reason}).success)
-        throw new CommandError('Usage: node dist/cli/index.js delete-request|delete-document ACCOUNT_ID ID REASON [--without-notices]');
+        throw new CommandError('Usage: node dist/cli/index.js delete-request|delete-document|delete-batch ACCOUNT_ID ID REASON [--without-notices]');
       let connectionString:string;
       try{connectionString=databaseConnection('ADMIN_DATABASE_URL');}
       catch(error){throw new CommandError((error as Error).message);}

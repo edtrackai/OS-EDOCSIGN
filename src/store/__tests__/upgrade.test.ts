@@ -3,28 +3,30 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import pg from 'pg';
 import { expect, test } from 'vitest';
+import { MEMBER_TABLES } from '../members.js';
 import { createPostgresBlobStore, createPostgresStore, migrate, SCHEMA_VERSION } from '../index.js';
 import { databaseUrl } from './database.js';
 import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, SENDER_CONFIRMATION, type AccountLook, type CustomerAccount, type EmailMessage, type SignatureRequest, type Template } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, type AccountLook, type CustomerAccount, type EmailMessage, type MemberService, type SignatureRequest, type Template } from '../../contract/index.js';
 import { drawPng } from '../../pdf/png-fixtures.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
 // The one from version 4 also has an office user in the middle of their work, the one from version 5 a product with a customer,
-// the one from version 7 a template, and the one from version 8 a logo and a request with reminders.
+// the one from version 7 a template, the one from version 8 a logo and a request with reminders, and the one from version 9 people who sign in here.
 interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
   productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template; savedLook?: AccountLook; reminded?: SignatureRequest;
+  people?: Awaited<ReturnType<MemberService['list']>>; memberToken?: string; memberDraft?: SignatureRequest;
 }
 const logo = drawPng(30, 10, x => [x, 30, 90, 255]);
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
   const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
   const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
@@ -42,7 +44,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString(), options: '-c search_path=pg_catalog' });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : []), ...(from >= 8 ? ['looks'] : [])];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : []), ...(from >= 8 ? ['looks'] : []), ...(from >= 9 ? MEMBER_TABLES : [])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -51,7 +53,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     };
     const before = await contents();
     expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(from);
-    expect(before.requests?.rows).toBe(from === 8 ? 6 : Math.min(from, 5));
+    expect(before.requests?.rows).toBe(from === 9 ? 7 : from === 8 ? 6 : Math.min(from, 5));
     url.username = role; url.password = password;
     await expect(createPostgresStore(url.toString())).rejects.toThrow();
     const cursorKey = (await migration.query('SELECT cursor_key FROM esign.schema_version')).rows[0].cursor_key;
@@ -64,7 +66,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     await (await createPostgresBlobStore(url.toString())).close();
 
     const port = await freePort(), mail: EmailMessage[] = [];
-    const config = readConfig({ ...saved.keys, DATABASE_URL: url.toString(), BASE_URL: `http://localhost:${port}`, PORT: String(port), SMTP_HOST: 'localhost', SMTP_FROM: 'sender@example.com' });
+    const config = readConfig({ ...saved.keys, ...(from >= 9 ? { SIGN_IN: 'email' } : {}), DATABASE_URL: url.toString(), BASE_URL: `http://localhost:${port}`, PORT: String(port), SMTP_HOST: 'localhost', SMTP_FROM: 'sender@example.com' });
     // Keep the request from 2 January 2027 open however long after that day the test runs.
     const clockShift = new pg.Client({ connectionString: new URL('/' + name, databaseUrl).toString() });
     await clockShift.connect();
@@ -72,6 +74,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     const now = new Date().toISOString();
     if (from >= 4) await clockShift.query(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('createdAt',$1::text,'codeExpiresAt',$2::text)||
       CASE WHEN data->>'tokenHash' IS NULL THEN '{}' ELSE jsonb_build_object('startedAt',$1::text,'lastUsedAt',$1::text) END`, [now, new Date(Date.now() + 60_000).toISOString()]);
+    if (from >= 9) await clockShift.query("UPDATE esign.sign_ins SET data=data||jsonb_build_object('createdAt',$1::text,'lastUsedAt',$1::text)", [now]);
     await clockShift.end();
     service = await startService(config, { logger: createLogger(() => {}), mailer: { async send(message) { mail.push(message); } } });
     const client = createClient({ baseUrl: config.baseUrl, apiKey: saved.apiKey });
@@ -106,7 +109,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     }
     // Exactly what it was, with nothing added to it.
     expect(JSON.parse(JSON.stringify(await client.getRequest(saved.draft.id)))).toStrictEqual(saved.draft);
-    if (from === 8) {
+    if (from >= 8) {
       expect(JSON.parse(JSON.stringify(await client.getRequest(saved.reminded!.id)))).toStrictEqual(saved.reminded);
       const painter = createClient({ baseUrl: config.baseUrl, apiKey: (await service.keys.createKey({ accountId: saved.accountId, label: 'Look', scopes: ['look:manage'], expiresAt: null })).plaintext });
       expect(await painter.getLook()).toEqual(saved.savedLook);
@@ -133,6 +136,11 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real
     await client.sendRequest(saved.draft.id);
     await until(() => mail.find(message => message.to.email === 'dan@example.com'));
     if (from === 3) return;
+    if (from >= 9) {
+      expect(await service.members.list(saved.accountId)).toEqual(saved.people);
+      const response = await fetch(`${config.baseUrl}/office/requests/${saved.memberDraft!.id}`, { headers: { authorization: 'Bearer ' + saved.memberToken } });
+      expect(await response.json()).toStrictEqual(saved.memberDraft);
+    }
 
     // The office user goes on in the page that was open, and a link that was not opened yet still works once.
     const office = async (method: string, path: string, token: string, body?: unknown) => {

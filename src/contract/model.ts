@@ -114,6 +114,7 @@ export const ID_PREFIX = {
   signIn: 'sin',
   passkey: 'psk',
   memberChange: 'mch',
+  batch: 'bat',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 

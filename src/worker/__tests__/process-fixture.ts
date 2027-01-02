@@ -21,6 +21,7 @@ export function makeJob(kind: Job['kind'], requestId: string): Job {
     case 'notify_outcome': return { kind, accountId, requestId, signerId };
     case 'finalise_request':
     case 'finalise_with_answers': return { kind, accountId, requestId };
+    case 'send_batch_row': return { kind, accountId, batchId: 'bat_' + 'a'.repeat(26), row: 1, round: 1 };
     case 'fan_out_event': return { kind, accountId, event };
     case 'deliver_event': return { kind, accountId, event, endpointId: 'whe_' + 'a'.repeat(26), deliveryId: 'dlv_' + 'a'.repeat(26) };
   }

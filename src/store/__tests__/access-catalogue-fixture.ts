@@ -45,6 +45,11 @@ export async function catalogueFixture(){
       }
       await admin.query('INSERT INTO esign.passkeys VALUES($1,$2,$3)',[a,a+'-passkey',{...data,credentialId:a+'-credential'}]);
       await admin.query('INSERT INTO esign.member_changes(account_id,id,data) VALUES($1,$2,$3)',[a,a+'-change',data]);
+      // One that goes on without a job, and two that nobody confirmed.
+      for(const [id,state,createdAt] of [['-batch','running',past],['-new-batch','checked',new Date().toISOString()],['-old-batch','checked',past]]){
+        await admin.query('INSERT INTO esign.batches VALUES($1,$2,$3)',[a,a+id,{...data,id:a+id,state,createdAt,confirmed:{apiKeyId:a+'-key',person:{id:a+'-member'}}}]);
+        await admin.query('INSERT INTO esign.batch_rows(account_id,batch_id,row,changed_at,data) VALUES($1,$2,1,$3,$4)',[a,a+id,createdAt,data]);
+      }
       await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,now(),$4)',[a,'document',a+'-deletion','fixture']);
     }
     await admin.query("INSERT INTO esign.rate_limits VALUES('old',now()-interval '2 days',1),('live',now(),1)");

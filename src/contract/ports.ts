@@ -66,6 +66,7 @@ import type {
   WebhookEvent,
   UsedCredential,
 } from './model.js';
+import type { BatchTx } from './batches.js';
 
 // --- basics ----------------------------------------------------------------
 
@@ -225,6 +226,8 @@ export interface StoredRequest {
   remindEveryDays?: number | null;
   /** The earliest `nextAt` of all signers, for the regular look at what is due. The store writes it. */
   remindAt?: string;
+  /** The batch that made it, and which of its rows this is. */
+  batch?: { id: string; row: number; rows: number };
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
   placementTokenHash: string | null;
@@ -393,6 +396,8 @@ export type Job =
   | { kind: 'finalise_request'; accountId: string; requestId: string }
   /** The same for a request with something that signers fill in. Versions before 0.8.0 would leave that out, and they never take a job with a name that they do not know. */
   | { kind: 'finalise_with_answers'; accountId: string; requestId: string }
+  /** The next row of a batch. There is one for each running batch, and one from an earlier round does nothing. */
+  | { kind: 'send_batch_row'; accountId: string; batchId: string; row: number; round: number }
   | { kind: 'fan_out_event'; accountId: string; event: WebhookEvent }
   | { kind: 'deliver_event'; accountId: string; deliveryId: string; endpointId: string; event: WebhookEvent };
 
@@ -410,6 +415,8 @@ export const JOB_MAX_RUNTIME_SECONDS = {
   // file writes and the completion transaction on a busy machine.
   finalise_request: 900,
   finalise_with_answers: 900,
+  // One filled-in PDF, which may have to wait for the PDF queue, and the transaction that sends it.
+  send_batch_row: 300,
   // Up to twenty endpoints, each with several transactional statements.
   fan_out_event: 180,
   // Ten-second network budget plus the endpoint reads and signing preparation.
@@ -453,7 +460,7 @@ export interface IdempotencyRecord {
  * is different must throw. The database enforces the same rule itself, so a wrong
  * query still cannot cross accounts.
  */
-export interface AccountTx extends MemberTx {
+export interface AccountTx extends MemberTx, BatchTx {
   getAccount(): Promise<StoredAccount>;
   renameAccount(name: string): Promise<void>;
   /** Without the picture, which is only read when somebody asks for it. */
@@ -599,6 +606,9 @@ export interface SystemStore {
   listExpired(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
   /** Requests in which somebody's reminder is due and no reminder waits in the queue yet, oldest first. */
   listRemindersDue(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
+
+  /** Running batches without a job that could go on with them. */
+  listIdleBatches(limit: number): Promise<{ accountId: string; batchId: string }[]>;
 
   /** Leases due jobs using database time. Expired leases may be reclaimed; only the current claim may record a result. `kinds` limits it to those kinds, so slow webhooks cannot hold up emails. Accounts with the fewest live leases of those kinds come first, then the oldest job, so one busy account cannot hold up the others. */
   claimJobs(limit: number, leaseSeconds: number, kinds?: readonly Job['kind'][]): Promise<ClaimedJob[]>;
