@@ -56,6 +56,10 @@ test.skipIf(!databaseUrl)('a change needs the device within the last ten minutes
     // The sign-in of a colleague who confirmed does not count for this one.
     const { signIn } = await t.enter(other);
     await expect(t.members.remove(t.a, other, { memberId: boss, signInId: signIn.id, ip: null, userAgent: null })).rejects.toMatchObject({ code: 'office_session_ended' });
+    // Signed out while the change was waiting for its turn.
+    const gone = (await t.enter(boss)).signIn;
+    await t.store.forAccount(t.a, tx => tx.endSignIn(gone.id, new Date().toISOString()));
+    await expect(t.members.remove(t.a, other, { memberId: boss, signInId: gone.id, ip: null, userAgent: null })).rejects.toMatchObject({ code: 'office_session_ended' });
     await expect(t.members.remove(t.a, other, { memberId: boss, ip: null, userAgent: null })).rejects.toMatchObject({ code: 'office_session_ended' });
   } finally { await t.close(); }
 }, 40_000);
