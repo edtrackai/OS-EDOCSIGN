@@ -29,6 +29,8 @@ export class SigningError extends Error {
 /** An unset setting would otherwise pass as the text "undefined". */
 const fits = (value, pattern) => (typeof value === 'string' || typeof value === 'number') && pattern.test(value);
 const unexpected = () => new SigningError('The answer is not from a signing service. Check the address.', { code: 'unexpected_answer' });
+/** Without line breaks and control signs, so that nobody can write lines of their own into your log. */
+const oneLine = text => text.replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ');
 const wrongInput = message => new SigningError(message, { code: 'wrong_input' });
 
 export class Signing {
@@ -202,7 +204,7 @@ export class Signing {
         // The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
         const said = typeof error?.code === 'string' && typeof error.message === 'string' && !error.message.includes(this.#key) ? error.message : '';
         const words = ['The signing service answered', status, code, ...issues.map(issue => issue.path), requestId && `(request id ${requestId})`];
-        throw new SigningError(words.filter(Boolean).join(' ') + (said && ': ' + said.replace(/\s+/g, ' ').slice(0, 300)), { code, status, issues, requestId, retryAfter });
+        throw new SigningError(oneLine(words.filter(Boolean).join(' ') + (said && ': ' + [...said].slice(0, 300).join(''))), { code, status, issues, requestId, retryAfter });
       }
       await pause(wait * 1000);
     }

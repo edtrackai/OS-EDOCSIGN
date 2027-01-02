@@ -25,6 +25,8 @@ const files = { '/': ['page.html', 'text/html'], '/osedocsign-frame.js': ['osedo
 
 createServer(async (req, res) => {
   const say = (status, type, body) => res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' }).end(body);
+  // Another website can give its own name the address of your computer, and then ask for a link here. In a real program your login stops that.
+  if (!['localhost:5050', '127.0.0.1:5050'].includes(req.headers.host)) return say(403, 'text/plain', '');
   try {
     if (req.method === 'POST' && work[req.url]) return say(200, 'application/json', JSON.stringify(await work[req.url]()));
     if (req.method === 'GET' && files[req.url]) return say(200, files[req.url][1], await readFile(files[req.url][0]));

@@ -26,7 +26,10 @@ $work = ['/signing-link' => fn () => $signing->link($person, $customer), '/signe
 $files = ['/' => ['page.html', 'text/html'], '/osedocsign-frame.js' => ['osedocsign-frame.js', 'text/javascript']];
 $path = $_SERVER['REQUEST_URI'];
 header('Cache-Control: no-store');
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($work[$path])) {
+// Another website can give its own name the address of your computer, and then ask for a link here. In a real program your login stops that.
+if (!in_array($_SERVER['HTTP_HOST'] ?? '', ['localhost:5050', '127.0.0.1:5050'], true)) {
+    http_response_code(403);
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($work[$path])) {
     try {
         $answer = json_encode($work[$path]());
         header('Content-Type: application/json');

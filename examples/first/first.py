@@ -27,6 +27,15 @@ FILES = {"/": ("page.html", "text/html"), "/osedocsign-frame.js": ("osedocsign-f
 
 
 class Software(BaseHTTPRequestHandler):
+    def parse_request(self):
+        # Another website can give its own name the address of your computer, and then ask for a link here. In a real program your login stops that.
+        if not super().parse_request():
+            return False
+        if self.headers.get("Host") not in ("localhost:5050", "127.0.0.1:5050"):
+            self.say(403, "text/plain", b"")
+            return False
+        return True
+
     def do_GET(self):
         name, kind = FILES.get(self.path, (None, "text/plain"))
         self.say(200 if name else 404, kind, Path(name).read_bytes() if name else b"")

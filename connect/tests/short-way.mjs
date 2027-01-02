@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { chromium } from 'playwright-core';
 import { PDFDocument } from 'pdf-lib';
 import { signFromLink } from '../../examples/outside-client/client.mjs';
@@ -26,6 +27,10 @@ const run = commands => {
   return it;
 };
 const answers = at => fetch(at).then(answer => answer.ok, () => false);
+/** fetch always names the real host, so this one asks with another name. */
+const asked = host => new Promise((resolve, reject) => {
+  request(page + '/signing-link', { method: 'POST', headers: { host } }, answer => { answer.resume(); resolve(answer.statusCode); }).on('error', reject).end();
+});
 async function start(commands) {
   const it = run(commands);
   await until('the program', () => { if (it.ended !== null) throw new Error(it.said); return answers(page); });
@@ -46,9 +51,12 @@ try {
   }
   // One terminal for everything, without waiting in between: that is how somebody pastes it.
   it = await start(allow + key + program);
+  await until('the signing service', () => answers('http://localhost:3000/readyz'));
+  // A hostile website that gives its own name the address of this computer gets no link.
+  for (const [host, wanted] of [['localhost:5050', 200], ['127.0.0.1:5050', 200], ['evil.example.com:5050', 403], ['localhost', 403]])
+    assert.equal(await asked(host), wanted, 'a link for ' + host);
   const software = await browser.newPage(), office = software.frameLocator('iframe');
   software.setDefaultTimeout(20_000);
-  await until('the signing service', () => answers('http://localhost:3000/readyz'));
   await software.goto(page);
   await office.getByRole('button', { name: 'New document' }).click();
   const pdf = await PDFDocument.create(), email = `short-way-${Date.now()}@example.com`;

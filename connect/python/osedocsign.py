@@ -211,7 +211,7 @@ class Signing:
                 code = issues = None
             # The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
             said = str(error.get("message") or "") if isinstance(code, str) else ""
-            said = "" if self._key in said else re.sub(r"\s+", " ", said)[:300]
+            said = "" if self._key in said else said[:300]
             code = code if isinstance(code, str) else "unexpected_answer"
             issues = [issue for issue in issues if isinstance(issue, dict) and "path" in issue] if isinstance(issues, list) else []
             given = answer.get("Retry-After")
@@ -222,7 +222,7 @@ class Signing:
             if not safe or tries >= most or wait > LONGEST_WAIT:
                 request_id = answer.get("X-Request-Id")
                 words = ["The signing service answered", str(status), code, *(str(issue["path"]) for issue in issues)]
-                raise SigningError(" ".join(words) + (f" (request id {request_id})" if request_id else "") + (": " + said if said else ""), code, status, issues, request_id, retry_after)
+                raise SigningError(_one_line(" ".join(words) + (f" (request id {request_id})" if request_id else "") + (": " + said if said else "")), code, status, issues, request_id, retry_after)
             time.sleep(wait)
 
     def _ask(self, request, timeout):
@@ -328,6 +328,11 @@ def _fits(value, pattern):
 
 def _unexpected():
     return SigningError("The answer is not from a signing service. Check the address.", "unexpected_answer")
+
+
+def _one_line(text):
+    """Without line breaks and control signs, so that nobody can write lines of their own into your log."""
+    return " ".join("".join(sign if sign.isprintable() else " " for sign in text).split())
 
 
 def _wrong_input(message):

@@ -253,9 +253,9 @@ class Signing
                 $requestId = $answer['x-request-id'] ?? null;
                 // The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
                 $said = is_string($error['code'] ?? null) && is_string($error['message'] ?? null) && !str_contains($error['message'], $this->key->getValue()) ? $error['message'] : '';
-                $said = $said === '' ? '' : ': ' . substr(preg_replace('~\s+~', ' ', $said), 0, 300);
+                $said = $said === '' ? '' : ': ' . preg_replace('~^(.{300}).*~su', '$1', $said);
                 $words = ['The signing service answered', $status, $code, ...array_filter(array_column($issues, 'path'), 'is_string')];
-                throw new SigningError(implode(' ', $words) . ($requestId ? " (request id $requestId)" : '') . $said, $code, $status, $issues, $requestId, $retryAfter);
+                throw new SigningError(self::oneLine(implode(' ', $words) . ($requestId ? " (request id $requestId)" : '') . $said), $code, $status, $issues, $requestId, $retryAfter);
             }
             sleep($wait);
         }
@@ -300,6 +300,12 @@ class Signing
     private static function unexpected(): SigningError
     {
         return new SigningError('The answer is not from a signing service. Check the address.', 'unexpected_answer');
+    }
+
+    /** Without line breaks and control signs, so that nobody can write lines of their own into your log. */
+    private static function oneLine(string $text): string
+    {
+        return preg_replace('~[\s\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+~u', ' ', $text) ?? preg_replace('~[^\x21-\x7e]+~', ' ', $text);
     }
 
     private static function wrongInput(string $message): SigningError
