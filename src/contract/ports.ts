@@ -206,9 +206,9 @@ export interface StoredTemplate extends TemplateSummary {
 export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'roles' | 'placement'> {
   accountId: string;
   templateId: string;
-  /** Who saved it. */
+  /** Who saved it. Only the id of an office user, because a version can never be erased. */
   apiKeyId: string;
-  person?: OfficePerson;
+  personId?: string;
 }
 
 /** One opening of the office screens by one person. Neither the code nor the token is stored, only their SHA-256. */

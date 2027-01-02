@@ -237,8 +237,9 @@ test.skipIf(!databaseUrl)('two managers who save at once never overwrite each ot
     await expect(t.account.client.getTemplate(templateId, 11)).rejects.toMatchObject({ status: 404 });
     await expect(t.account.client.getTemplate(templateId, 1e10)).rejects.toMatchObject({ status: 400 });
     // Who saved each version is kept, and only here.
-    const rows = (await admin.query("SELECT version,data->'person'->>'id' AS person FROM esign.template_versions WHERE template_id=$1 ORDER BY version", [templateId])).rows;
+    const rows = (await admin.query("SELECT version,data->>'personId' AS person FROM esign.template_versions WHERE template_id=$1 ORDER BY version", [templateId])).rows;
     expect([rows.length, rows[0]]).toEqual([10, { version: 1, person: 'boss' }]);
+    expect((await admin.query("SELECT 1 FROM esign.template_versions WHERE data::text LIKE '%boss@example.com%'")).rowCount).toBe(0);
     // Boxes that cannot work are refused when the template is saved, and not when somebody needs it.
     const bad = (fields: unknown[]) => boss.call('saveOfficeTemplate', { templateId }, { ...content, baseVersion: 10, placement: { mode: 'fields', fields } });
     await refused(bad([box('landlord', 20), { ...box('tenant', 200), page: 2 }]), 422, 'field_out_of_bounds');

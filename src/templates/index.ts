@@ -13,11 +13,6 @@ export function createTemplateService({ store, pdf, clock, ids }: {
   const manages = (caller: Caller) => {
     if (caller.person && caller.person.role !== 'manager') throw new EsignError('insufficient_scope');
   };
-  const by = ({ person }: Caller) => {
-    if (!person) return {};
-    const { role: _, ...who } = person;
-    return { person: who };
-  };
   // What is private to the stored records stays here.
   const view = (template: StoredTemplate, version: StoredTemplateVersion) => TemplateSchema.parse({ ...template, ...version, id: template.id });
   const read = async (tx: AccountTx, id: string, version?: number) => {
@@ -33,7 +28,7 @@ export function createTemplateService({ store, pdf, clock, ids }: {
     const savedAt = clock.now().toISOString();
     const next: StoredTemplate = { ...template, name, version, savedAt };
     const made: StoredTemplateVersion = { accountId: caller.accountId, templateId: template.id, version, savedAt, name, documentId, title, message: message || null, expiresInDays, roles, placement,
-      apiKeyId: caller.apiKeyId, ...by(caller) };
+      apiKeyId: caller.apiKeyId, ...(caller.person ? { personId: caller.person.id } : {}) };
     await save(next);
     await tx.insertTemplateVersion(made);
     return view(next, made);
