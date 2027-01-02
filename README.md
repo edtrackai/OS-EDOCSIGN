@@ -202,7 +202,7 @@ To stop the trial, run `docker compose down`. Its database volume and private
 `.env` remain available for later starts. Use `docker compose up -d` to resume them.
 If something went wrong, [run the script again](#running-it). It refuses only when it would have to make new keys for a database that
 has documents, which nobody could open any more, or when `.env` was made for another setup. Then it changes nothing. For a second trial beside the first one use another folder, a name of its own
-(`export COMPOSE_PROJECT_NAME=osedocsign-trial-2`) and other ports. Never delete a database volume with real documents. The direct Node setup below also works without building an image.
+(`export COMPOSE_PROJECT_NAME=osedocsign-trial-2`, which the script keeps in `.env`) and other ports. Never delete a database volume with real documents. The direct Node setup below also works without building an image.
 
 For a real deployment use an HTTPS public origin, a trusted SMTP server and a database role
 without ownership or row-security bypass. Set `TRUST_PROXY` only to the number of trusted proxy

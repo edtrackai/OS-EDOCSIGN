@@ -17,6 +17,12 @@ if [ -e .env ]; then
     postgres://osedocsign:*@db:5432/osedocsign) ;;
     *) stop 'The file .env here was not made by this script, so nothing was changed. Use a new folder for the trial.' ;;
   esac
+  # These keys belong to one trial. Under another name they would be used for the database of another one.
+  name=$(from_env COMPOSE_PROJECT_NAME)
+  if [ -n "$name" ] && [ "${COMPOSE_PROJECT_NAME:-$name}" != "$name" ]; then
+    stop "The trial in this folder is called $name, and COMPOSE_PROJECT_NAME says $COMPOSE_PROJECT_NAME. Nothing was changed." \
+      'Use another folder for another trial, or type this first: unset COMPOSE_PROJECT_NAME'
+  fi
 fi
 
 # --- two free ports, before anything is built ---
@@ -52,18 +58,22 @@ if [ -n "$taken" ]; then
   stop 'Nothing was changed. End that program, or choose another port that is free, for example:' "  ${advice# } bash scripts/compose-demo.sh"
 fi
 
-# --- a database from before without its .env: only an empty one may get new keys ---
+# --- a database that is there already: only with its own keys, or while it is empty ---
+app_password=$(from_env DATABASE_URL) admin_password=$(from_env ADMIN_DATABASE_URL)
+app_password=${app_password#*://*:} app_password=${app_password%@db:5432/osedocsign}
+admin_password=${admin_password#*://*:} admin_password=${admin_password%@db:5432/osedocsign}
 project=$(look config --format json | node -e "let all='';process.stdin.on('data',part=>all+=part).on('end',()=>console.log(JSON.parse(all).name))")
-if [ ! -e .env ] && [ -n "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database)" ]; then
+if [ -n "$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.volume=database)" ]; then
   ran=$(look ps --quiet --status running db)
   if [ -z "$ran" ]; then look up -d --wait db; fi
-  # No command may work on a database that is there, so this only reads.
-  found=$(superuser -c "SELECT 1 FROM pg_database WHERE datname='osedocsign'")
-  if [ -n "$found" ]; then found=$(superuser -d osedocsign -c "SELECT to_regclass('esign.accounts')"); fi
-  if [ -n "$found" ]; then
+  # This only reads. Before the first migration nothing is in there that somebody could miss.
+  found=$(superuser -c "SELECT 1 FROM pg_database WHERE datname='osedocsign'" </dev/null)
+  if [ -n "$found" ]; then found=$(superuser -d osedocsign -c "SELECT to_regclass('esign.accounts')" </dev/null); fi
+  # By its name in the network, because PostgreSQL asks for no password on 127.0.0.1.
+  if [ -n "$found" ] && { [ ! -e .env ] || ! PGPASSWORD=$app_password look exec -T -e PGPASSWORD db psql -X -q -w -h db -U osedocsign -d osedocsign -c 'SELECT 1' </dev/null >/dev/null 2>&1; }; then
     if [ -z "$ran" ]; then look stop db; fi
-    stop "There is a trial named $project with a database already, and the file .env with its keys is not in this folder. Nothing was changed." \
-      'Put that file back, or start another trial beside it:' "  export COMPOSE_PROJECT_NAME=$project-2" '  bash scripts/compose-demo.sh'
+    stop "There is a trial named $project with a database already, and its keys are not in the file .env of this folder. Nothing was changed." \
+      'Put its own .env back, or start another trial beside it, in a new folder or after you moved this .env away:' "  export COMPOSE_PROJECT_NAME=$project-2" '  bash scripts/compose-demo.sh'
   fi
 fi
 
@@ -85,6 +95,8 @@ OFFICE_FRAME_ORIGINS=http://localhost:4000`);
 JS
   mv .env.new .env
 fi
+# In another terminal the name must be the same.
+if [ -n "${COMPOSE_PROJECT_NAME:-}" ] && [ -z "$(from_env COMPOSE_PROJECT_NAME)" ]; then printf 'COMPOSE_PROJECT_NAME=%s\n' "$COMPOSE_PROJECT_NAME" >> .env; fi
 if [ "$port" != "$(from_env TRIAL_PORT)" ] || [ "$mail_port" != "$(from_env TRIAL_MAIL_PORT)" ]; then
   # The address follows the port. Files from before 0.17.0 have it as a line of its own.
   sed -E '/^(TRIAL_PORT|TRIAL_MAIL_PORT)=/d; /^BASE_URL=http:\/\/localhost:[0-9]+\r?$/d' .env > .env.new
@@ -94,7 +106,7 @@ fi
 unset BASE_URL
 
 docker compose up -d --wait db
-# Everything here can be done twice. The passwords go through the input, so that they are in no list of processes.
+# Everything here can be done twice, and a new .env has new passwords. The passwords go through the input, so that they are in no list of processes.
 app_password=$(from_env DATABASE_URL) admin_password=$(from_env ADMIN_DATABASE_URL)
 app_password=${app_password#*://*:} app_password=${app_password%@db:5432/osedocsign}
 admin_password=${admin_password#*://*:} admin_password=${admin_password%@db:5432/osedocsign}
