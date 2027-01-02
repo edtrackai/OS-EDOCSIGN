@@ -28,8 +28,8 @@ export const memberRights = (role: string) => `
   GRANT USAGE ON SEQUENCE esign.member_changes_seq_seq TO ${role};
 `;
 
-/** Before the company is known there is only one question: where to look. Nothing of the record itself is given out. */
-const where = (table: string, field: string) => `SELECT account_id,id FROM esign.${table} WHERE data->>'${field}'=`;
+/** Before the company is known there is only one question: where to look. Nothing of the record itself is given out. In a closed account nobody signs in. */
+const where = (table: string, field: string) => `SELECT account_id,id FROM esign.${table} x WHERE NOT EXISTS(SELECT 1 FROM esign.closures c WHERE c.account_id=x.account_id) AND data->>'${field}'=`;
 export const memberFunctions = [
   ['find_members', 'e text', 'TABLE(account_id text,id text)', where('members', 'email') + "e AND data->>'removedAt' IS NULL ORDER BY account_id"],
   ['find_sign_in_code', 'h text', 'TABLE(account_id text,id text)', where('sign_in_codes', 'codeHash') + 'h'],

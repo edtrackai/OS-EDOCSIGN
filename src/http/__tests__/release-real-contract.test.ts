@@ -1,5 +1,5 @@
 import { drawPng } from '../../pdf/png-fixtures.js';
-import { createHmac,randomUUID } from 'node:crypto';
+import { createHash,createHmac,randomUUID } from 'node:crypto';
 import { expect,it } from 'vitest';
 import { z } from 'zod';
 import { API_ROUTES,LINK_ROUTES,SYSTEM_ROUTES,SENDER_CONFIRMATION,SENDER_CONFIRMATION_MANY,SIGNER_CONSENT_VERSION } from '../../contract/index.js';
@@ -40,6 +40,11 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const product=await service.keys.createAccount('Product');
     const productKey=await service.keys.createKey({accountId:product.id,label:'Product',scopes:['accounts:manage'],expiresAt:null});
     await call('saveAccount',{accountReference:'customer-1'},{name:'Customer Ltd'},productKey.plaintext);
+    const customer={accountReference:'customer-1'};
+    const {id:accountId}=await call('getAccount',customer,undefined,productKey.plaintext);
+    await call('closeAccount',customer,{requests:'cancel'},productKey.plaintext);
+    await call('eraseAccount',customer,{accountId,name:'Customer Ltd'},productKey.plaintext);
+    expect(await call('reopenAccount',customer,undefined,productKey.plaintext)).toMatchObject({status:'open',eraseAt:null});
     const document=await call('uploadDocument',{},f.bytes);
     expect(await call('saveAccountLanguage',{},{language:'en-GB'})).toEqual({language:'en-GB',available:['en-GB']});
     expect(await call('getAccountLanguage')).toEqual({language:'en-GB',available:['en-GB']});
@@ -47,6 +52,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     await call('saveLogo',{},drawPng(50,20,x=>[x,0,0,255]));
     expect(await call('getLook')).toEqual({accentColor:'#ffd400',logo:{width:50,height:20},changedAt:expect.any(String),changedByApiKeyId:expect.any(String)});
     await call('getDocument',{documentId:document.id});
+    expect(createHash('sha256').update(await call('readDocumentFile',{documentId:document.id})).digest('hex')).toBe(document.presentedSha256);
     const content={name:'Lease',documentId:document.id,title:'Lease',roles:[{key:'tenant',label:'Tenant',order:1}],
       placement:{mode:'fields',fields:[{signer:'tenant',type:'signature',page:1,x:40,y:60,width:160,height:50}]}};
     const template=await call('createTemplate',{},{...content,reference:'lease'});

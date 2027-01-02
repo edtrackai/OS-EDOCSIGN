@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { JOB_ATTEMPT_LIMITS, JOB_MAX_RUNTIME_SECONDS, type BatchService, type ClaimedJob, type Clock, type Job, type Logger, type SigningService, type Store } from '../contract/index.js';
+import { JOB_ATTEMPT_LIMITS, JOB_MAX_RUNTIME_SECONDS, type AccountService, type BatchService, type ClaimedJob, type Clock, type Job, type Logger, type SigningService, type Store } from '../contract/index.js';
 import { describeError } from '../config/logger.js';
 
 type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal: AbortSignal, tries?: number) => Promise<void>;
@@ -14,6 +14,7 @@ export interface WorkerDependencies {
   };
   /** Left out where no batches can be there, as in tests of other work. */
   batches?: Pick<BatchService, 'wakeIdle'> & { runRow: JobHandler<'send_batch_row'> };
+  accounts?: Pick<AccountService, 'work'>;
   webhooks: {
     runFanOut: JobHandler<'fan_out_event'>;
     runDelivery: JobHandler<'deliver_event'>;
@@ -254,6 +255,18 @@ export function createWorker(deps: WorkerDependencies) {
     }
   }
 
+  /** Cancels and erases what closed accounts leave. In a loop of its own, so that nobody else waits for it. */
+  async function accounts() {
+    while (!controller.signal.aborted) {
+      const operation={kind:'accounts'};activeOperations.add(operation);
+      let more = false;
+      try { more = await deps.accounts!.work(controller.signal); }
+      catch (error) { logger.error('account_work_failed', { error }); }
+      finally {activeOperations.delete(operation);}
+      if (!more) await sleep(10_000);
+    }
+  }
+
   async function cleanUp() {
     while (!controller.signal.aborted) {
       const operation={kind:'clean_up'};activeOperations.add(operation);
@@ -278,6 +291,7 @@ export function createWorker(deps: WorkerDependencies) {
         lane(['fan_out_event']),
         ...Array.from({ length: 4 }, () => lane(deliveryKinds)),
         expiry(),
+        ...(deps.accounts ? [accounts()] : []),
         cleanUp(),
       ]).then(() => {});
     },

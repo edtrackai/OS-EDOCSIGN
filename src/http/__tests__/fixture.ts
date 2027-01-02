@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { serve } from '../../server.js';
 import { vi, type Mock } from 'vitest';
 import { LIMITS } from '../../contract/index.js';
-import type { FileDownload, AccountTx, ApiScope, BatchService, Caller, CreateSignatureRequestInput, IdempotencyRecord, OfficeSessionService, RequestOrigin, SigningService, Store, StoredRequest, TemplateService, WebhookService, UploadAnswer } from '../../contract/index.js';
+import type { FileDownload, AccountService, AccountTx, ApiScope, BatchService, Caller, CreateSignatureRequestInput, IdempotencyRecord, OfficeSessionService, RequestOrigin, SigningService, Store, StoredRequest, TemplateService, WebhookService, UploadAnswer } from '../../contract/index.js';
 import { createProofSigner } from '../../keys/proof.js';
 import { createApiKeyService } from '../../keys/index.js';
 import { createLookService } from '../../look/index.js';
@@ -183,7 +183,7 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
   }};
   const looks = createLookService({ store, logger, pdf: { redrawLogo: () => { throw new Error('Unexpected logo'); } } });
   const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost', checkStart: () => { throw new Error('Unexpected start'); }, looks });
-  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, templates: {} as unknown as TemplateService, batches: {} as unknown as BatchService, looks, store,
+  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, accounts: { isClosed: async () => false } as unknown as AccountService, templates: {} as unknown as TemplateService, batches: {} as unknown as BatchService, looks, store,
     webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits,
     officeBodyLimits:serverOptions?.officeBodyLimits, officeAnswerLimits:serverOptions?.officeAnswerLimits, officeUploadLimits:serverOptions?.officeUploadLimits, trustProxy:serverOptions?.trustProxy, proxySecret:serverOptions?.proxySecret });
   const service = serverOptions && await serve(app, 0, { ping: async () => {}, close: async () => {serverOptions.storeClosed?.();} },

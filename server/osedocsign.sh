@@ -29,7 +29,8 @@ Use: osedocsign COMMAND
   use-old [NAME]          go back to a database that a restore put aside
   delete-old [NAME]       delete a database that a restore put aside
   upgrade VERSION         for example: upgrade 1.2.3
-  operator COMMAND        retry-failed, end-failed, reissue-links, delete-request, delete-document or delete-batch
+  operator COMMAND        retry-failed, end-failed, reissue-links, delete-request, delete-document, delete-batch, delete-template,
+                          account, close-account, reopen-account, erase-account or closed-accounts
   start, stop, logs
 
 Options: --folder FOLDER, --answers FILE (install without questions), --confirm TEXT (what you would type), --password-file FILE,
@@ -1330,14 +1331,14 @@ command_operator() {
   local name=${args[0]:-} program=dist/cli/index.js service_on=1 run=(compose run --rm --no-deps) status=0
   case $name in
     retry-failed) program=dist/index.js ;;
-    end-failed) ;;
-    reissue-links | delete-request | delete-document | delete-batch) service_on=0 ;;
-    *) die 'Use one of: retry-failed, end-failed, reissue-links, delete-request, delete-document, delete-batch. See docs/operators.md.' ;;
+    end-failed | account | close-account | reopen-account | erase-account | closed-accounts) ;;
+    reissue-links | delete-request | delete-document | delete-batch | delete-template) service_on=0 ;;
+    *) die 'Use one of: retry-failed, end-failed, reissue-links, delete-request, delete-document, delete-batch, delete-template, account, close-account, reopen-account, erase-account, closed-accounts. See docs/operators.md.' ;;
   esac
   open_installation
   guard
   start_database
-  # These four need the service to be off, as docs/operators.md says.
+  # These five need the service to be off, as docs/operators.md says.
   if ((!service_on)); then stop_service; fi
   # The service warns about a database without encryption, and this one is on a network that nothing else can reach.
   if [ -n "$confirmation" ]; then printf '%s\n' "$confirmation" | "${run[@]}" -T --entrypoint node tools "$program" "${args[@]}" 2> >(grep -v 'sslmode=disable' >&2) || status=$?

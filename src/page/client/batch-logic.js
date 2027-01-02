@@ -145,7 +145,7 @@ const reasons = {
   signing_certificate_invalid: 'The certificate that signs the finished documents is not valid. Ask whoever runs this service',
   restored: 'It was restored from a backup, or its sending was held. Documents that were sent after that backup are missing here, and their links do not work any more. If you go on, the ones that wait are sent, and some of these people may get a second email',
   sent_before: 'The same went out with another table',
-  key_ended: 'The connection between your software and this service was ended or renewed', person_removed: 'The person who sent it has no access any more',
+  key_ended: 'The connection between your software and this service was ended or renewed', person_removed: 'The person who sent it has no access any more', account_closed: 'The account was closed',
 };
 export const reasonText = code => reasons[code] ?? 'Something went wrong in the service';
 /** Why a row did not go out. */

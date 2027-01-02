@@ -2,10 +2,19 @@ import { languageCodes } from '../languages/languages.js';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { createProofSigner, type CompromisedProofKey } from '../keys/proof.js';
+import { LIMITS } from '../contract/index.js';
 import { readPdfSigning } from '../pdf-signature/settings.js';
 
 export function isLoopback(host: string): boolean {
   return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host.toLowerCase());
+}
+
+/** Between asking for the erase of a closed account and the erase. */
+export function eraseAfterDays(env:NodeJS.ProcessEnv=process.env):number{
+  const days=env.ERASE_AFTER_DAYS||String(LIMITS.eraseDaysDefault);
+  if(!/^\d{1,4}$/.test(days)||Number(days)<LIMITS.eraseDaysMin||Number(days)>LIMITS.eraseDaysMax)
+    throw new Error(`ERASE_AFTER_DAYS must be a whole number from ${LIMITS.eraseDaysMin} to ${LIMITS.eraseDaysMax}`);
+  return Number(days);
 }
 
 export function serviceDatabaseRole(databaseUrl: string | undefined, setting = 'DATABASE_URL'): string {
@@ -167,7 +176,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     // Words that nobody has confirmed are only for trying out on this computer.
     signIn:signIn==='email',signingLanguages,draftLanguages:isLoopback(base.hostname),pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
-    listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
+    listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay,eraseAfterDays:eraseAfterDays(env), databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
     trustProxy, proxySecret, port: number('PORT', 3000),
   };

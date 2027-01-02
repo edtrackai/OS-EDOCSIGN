@@ -3,7 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from '../../../store/__tests__/database.js';
 import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
-import { compareDatabases, deleteDatabase, endSignIns, describeDatabase, describeSorting, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
+import { compareDatabases, deleteDatabase, endSignIns, describeDatabase, describeSorting, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, waiting, withAdmin } from '../database.js';
 
 const live = 'server_' + randomBytes(6).toString('hex'), incoming = live + '_incoming', aside = live + '_before_20270102t101500z';
 const service = live + '_service', owner = live + '_owner';
@@ -256,4 +256,57 @@ it('says what a restore brings back and what it loses', async () => {
   expect((await compared()).join('\n')).toContain('acc_look_gone');
   for (const part of ['', '{}', whole.slice(0, -1)]) expect(() => parseDescription(part)).toThrow('not complete');
 });
+
+it('brings nobody back to life who was erased, and erases nobody because of an old plan', async () => {
+  await migrateDatabase();
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  const ids = { gone: 'acc_gone', half: 'acc_half', reopened: 'acc_reopened', later: 'acc_later', planned: 'acc_planned', stays: 'acc_stays', again: 'acc_again' };
+  for (const name of [live, incoming]) await withAdmin(async client => {
+    await client.query('DELETE FROM esign.accounts WHERE id=ANY($1)', [Object.values(ids)]);
+    for (const id of Object.values(ids)) {
+      if (name === live && id === ids.gone) continue;
+      await client.query('INSERT INTO esign.accounts VALUES($1,$1,$2)', [id, { name: 'Name of ' + id }]);
+      await client.query(`INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,$1,'{"kind":"notify_outcome"}',now())`, [id]);
+    }
+  }, name);
+  const closure = (name: string, id: string, rest: Record<string, unknown> = {}) => withAdmin(client => client.query(`INSERT INTO esign.closures SELECT r.* FROM jsonb_populate_record(null::esign.closures,$1) r`,
+    [{ account_id: id, closed_at: '2026-12-01T00:00:00Z', closed_by: 'operator', requests: 'finish', settled: true, ...rest }]), name);
+  const past = '2026-12-31T00:00:00Z';
+  await closure(live, ids.gone, { erased_at: past, documents: 3, product_id: 'acc_product' });
+  await closure(live, ids.half, { erase_at: past, erase_started: past }); await closure(incoming, ids.half, { erase_at: past, erase_started: past });
+  await closure(live, ids.later);
+  await closure(incoming, ids.again); await closure(incoming, ids.planned, { erase_at: past }); await closure(live, ids.planned, { erase_at: past });
+  // As it is shown before the operator confirms, when nothing was changed in the restored one yet.
+  const text = compareDatabases(await describeDatabase(live), parseDescription(JSON.stringify(await describeDatabase(incoming)))).join('\n');
+  expect(text).toMatch(/These accounts were erased and will be back, shut\..*\n {2}acc_gone Name of acc_gone\n {2}acc_half Name of acc_half\n\S/);
+  expect(text).toMatch(/closed after the backup and will be open again\..*\n {2}acc_later Name of acc_later(\n\S|$)/);
+  expect(text).toMatch(/opened again after the backup and will be closed\..*\n {2}acc_again Name of acc_again(\n\S|$)/);
+
+  // The command that a restore goes through, and then the swap. An erase in between still counts.
+  await migrateDatabase(incoming);
+  await closure(live, ids.stays, { erased_at: past, documents: 0 });
+  await deleteDatabase(aside);
+  await swapDatabase(incoming, aside);
+  const rows = await withAdmin(async client => (await client.query('SELECT account_id AS id,held,erase_at,erased_at,product_id FROM esign.closures ORDER BY 1')).rows);
+  expect(rows).toEqual([{ id: ids.again, held: null }, { id: ids.gone, held: 'erased', product_id: 'acc_product' }, { id: ids.half, held: 'erased' }, { id: ids.planned, held: 'planned' }, { id: ids.stays, held: 'erased' }]
+    .map(row => ({ erase_at: null, erased_at: null, product_id: null, ...row })));
+  expect(await withAdmin(async client => (await client.query('SELECT account_id AS id FROM esign.jobs ORDER BY 1')).rows.map(row => row.id).filter(id => Object.values(ids).includes(id)))).toEqual([ids.again, ids.later, ids.planned, ids.reopened]);
+  const said = (await waiting()).join('\n');
+  expect(said).toContain('ERASED BEFORE: Name of acc_gone is back with this backup. It is shut and sends nothing. Erase it again: osedocsign operator erase-account acc_gone 0 --end-file-links');
+  expect(said).toContain('HALF ERASED: Name of acc_half. The backup was made during its erase. Go on with it: osedocsign operator erase-account acc_half 0 --end-file-links');
+  expect(said).toContain('closed: Name of acc_planned. Its erase was planned');
+  expect(said).not.toContain('acc_again');
+  // Its links do not work, and a worker finds nothing to do for any of them.
+  const store = await createPostgresStore(serviceAddress());
+  try {
+    expect(await store.system.listClosures(10)).toEqual([]);
+    await store.forAccount(ids.gone, tx => tx.planErase({ name: 'Name of acc_gone', by: 'operator', days: 0, endFileLinks: true }));
+    while (await store.system.eraseStep(ids.gone));
+    expect(await marks()).not.toContain(ids.gone);
+    expect(await store.forAccount(ids.half, tx => tx.reopenAccount(true))).toBe(false);
+    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(false))).toBe(false);
+    expect(await store.forAccount(ids.stays, tx => tx.reopenAccount(true))).toBe(true);
+  } finally { await store.close(); }
+}, 30_000);
 });

@@ -16,6 +16,8 @@ it('validates origins, keys, ports and SMTP settings without revealing values', 
   expect(readConfig(valid).accountStorageBytes).toBe(5120*1024*1024);
   expect(readConfig({...valid,ACCOUNT_STORAGE_MB:'0'}).accountStorageBytes).toBe(0);
   expect(()=>readConfig({...valid,ACCOUNT_STORAGE_MB:'-1'})).toThrow('ACCOUNT_STORAGE_MB');
+  expect([undefined,'','7','365'].map(days=>readConfig({...valid,ERASE_AFTER_DAYS:days}).eraseAfterDays)).toEqual([30,30,7,365]);
+  for(const days of ['0','6','366','30 days','1e2','-7'])expect(()=>readConfig({...valid,ERASE_AFTER_DAYS:days})).toThrow('ERASE_AFTER_DAYS');
   expect(() => readConfig({ ...valid, BASE_URL: 'http://example.com' })).toThrow('BASE_URL');
   expect(() => readConfig({ ...valid, LINK_KEY: Buffer.alloc(32).toString('base64') })).toThrow('LINK_KEY');
   expect(() => readConfig({ ...valid, WEBHOOK_ENCRYPTION_KEY: valid.LINK_KEY })).toThrow('different');

@@ -17,6 +17,13 @@ const cases={
   idle_batches:'cross-account batch worker',
   running_batches:'cross-account stop of every batch in a restored service',
   batch_standing:'account-bound check of the key and person behind a batch',
+  close_account:'account-bound closure',
+  reopen_account:'account-bound closure',
+  plan_erase:'account-bound closure',
+  settle_closure:'account-bound closure',
+  closures_to_do:'cross-account worker for closed accounts',
+  erase_step:'one step of an erase whose time has come',
+  hold_erasures:'operator hold of every erase after a restore',
   claim_jobs:'cross-account job worker',
   lock_failed_finalise:'account-bound failure recovery',
   extend_claim:'current worker claim only',
@@ -34,6 +41,12 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
   const [a,b]=accounts;
   const result=async(query:string,values:unknown[]=[])=> (await sql.query(query,values)).rows;
   try{
+    // Nothing is closed without an account, a product never is, and nothing that is open can be erased.
+    expect((await result("SELECT esign.close_account('cancel','x') AS value"))[0].value).toBe('missing');
+    for(const a of accounts)await asAccount(sql,a,async()=>{
+      for(const [call,value] of [["close_account('cancel','x')",'product'],["plan_erase('x','operator',0,true)",'open'],['reopen_account(true)',false],[`erase_step('${a}')`,false],['hold_erasures()',0]] as const)
+        expect((await result(`SELECT esign.${call} AS value`))[0].value,call).toBe(value);
+    });
     const available=await result("SELECT p.proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='esign' AND has_function_privilege(current_user,p.oid,'EXECUTE') ORDER BY p.proname");
     expect(available.map(r=>r.proname)).toEqual(Object.keys(cases).sort());
     // Global calls are used only after trusted worker/operator code or to determine authentication/routing.
@@ -44,7 +57,7 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     for(const account of accounts)for(const kind of ['code','token']){
       const found=(await result(`SELECT esign.find_office_${kind}($1) AS value`,[account+'-'+kind]))[0].value;
       expect(found.session.accountId).toBe(account);
-      expect(Object.keys(found).sort()).toEqual(['key','member','session','signIn']);
+      expect(Object.keys(found).sort()).toEqual(['closed','key','member','session','signIn']);
       expect((await result(`SELECT esign.find_office_${kind==='code'?'token':'code'}($1) AS value`,[account+'-'+kind]))[0].value).toBeNull();
     }
     // Only where to look. Nothing of a person, a code or a device leaves the account this way.

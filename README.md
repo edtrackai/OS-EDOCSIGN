@@ -207,7 +207,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.15.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.16.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install
@@ -345,6 +345,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `ACCOUNT_STORAGE_MB` | 5120 MiB; zero disables the limit |
 | `SIGNING_LANGUAGES` | Empty; languages that people who sign can choose besides English, separated by commas, for example `pl,ro`. See [Languages](#languages) |
 | `ACCOUNT_EMAILS_PER_DAY` | 1000 invitation emails per account per UTC day; zero prevents sending invitations. Reminders use at most half of it |
+| `ERASE_AFTER_DAYS` | 30; days between asking for the [erase of a customer](docs/connect.md#when-a-customer-leaves) and the erase, from 7 to 365 |
 
 Invalid required settings fail at startup. Remote SMTP uses TLS with certificate verification (implicit TLS on port 465, STARTTLS otherwise). An unreachable, empty or outdated database fails
 startup too. DATABASE_URL diagnostics distinguish an unreachable database, refused sign-in, missing initial setup and an older schema. For missing or older schemas, run the migration with the admin role. SMTP
@@ -367,7 +368,8 @@ A key normally belongs to one account and works only there. Software with many c
 all of them: a key with the scope `accounts:manage` makes an account for each customer with
 `PUT /v1/accounts/{accountReference}`, under the software's own id for that customer. Every other call with such
 a key has to name the customer in the header `X-Signing-Account`, and is refused without it. Accounts of different
-customers stay apart, and another product cannot reach them even if it uses the same ids.
+customers stay apart, and another product cannot reach them even if it uses the same ids. The product can also rename, close
+and erase them: see [When a customer leaves](docs/connect.md#when-a-customer-leaves).
 
 The following are the machine endpoints. Braces mark path parameters.
 
@@ -375,6 +377,7 @@ The following are the machine endpoints. Braces mark path parameters.
 |---|---|
 | `POST /v1/documents` | documents:write |
 | `GET /v1/documents/{documentId}` | documents:read |
+| `GET /v1/documents/{documentId}/file` | documents:read |
 | `POST /v1/signature-requests` | requests:write |
 | `GET /v1/signature-requests` | requests:read |
 | `GET /v1/signature-requests/{requestId}` | requests:read |
@@ -399,6 +402,10 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/templates/{templateId}/archive` | templates:write |
 | `POST /v1/templates/{templateId}/restore` | templates:write |
 | `PUT /v1/accounts/{accountReference}` | accounts:manage |
+| `GET /v1/accounts/{accountReference}` | accounts:manage |
+| `POST /v1/accounts/{accountReference}/close` | accounts:manage |
+| `POST /v1/accounts/{accountReference}/reopen` | accounts:manage |
+| `POST /v1/accounts/{accountReference}/erase` | accounts:manage |
 | `GET /v1/account/language` | look:manage |
 | `PUT /v1/account/language` | look:manage |
 | `GET /v1/account/look` | look:manage |
@@ -694,7 +701,7 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 - In the office screens each session may make 240 calls per minute, and refused attempts are limited to 1200 per address. Each person may upload one file at a time, download three, and have eight answers on the way. At most two of an account's three upload places and six of the service's eight go to the office screens, so software with an API key always finds a place; the screens wait their turn. An upload there has five minutes, and ends after 20 seconds without data. The storage and email allowances are shared by everybody in the account.
 - Invitations, resends and reminders count against daily email allowances (default 1000 per account, 20 per recipient), reset on the UTC date. Wait at least 60 seconds before resending.
 - Uploads allow 8 in progress per service and 3 per account. Busy uploads and downloads return HTTP 503 with `Retry-After`.
-- Stored files are never deleted automatically. Operators must monitor disk space and are responsible for database backups, secure deployment, data retention and privacy.
+- Stored files are never deleted automatically, except those of a customer whose erase was asked for. Operators must monitor disk space and are responsible for database backups, secure deployment, data retention and privacy.
 - The service keeps both the exact uploaded file and a clean presented PDF (up to 25 MiB). The uploaded file hash identifies the exact input bytes. The presented hash identifies the PDF made available for download to signers and the bytes used as the basis for sealing. The certificate records both hashes and the sealed-file hash. The service records release of the complete verified document for download immediately before yielding its last piece. This does not show that the signer received or read it.
 
 ### Upload refusals
@@ -734,7 +741,7 @@ of importance for your own use case:
    authority or certificate-based PAdES signature unless you set them, and no externally anchored
    tamper-evident audit log. Preserve the original, presented, sealed, certificate
    and evidence files together and control access to backups.
-3. Data retention and privacy operations. There is no automatic deletion of request or document records,
+3. Data retention and privacy operations. A whole customer can be [erased](docs/connect.md#when-a-customer-leaves). There is no automatic deletion of other request or document records,
    retention policy, legal hold, per-person export or self-service erasure
    workflow. Operators must arrange these processes and meet applicable
    privacy and retention obligations.
@@ -897,7 +904,7 @@ The trusted public key is essential to verification. These two commands check th
 
 ### Operator recovery and deletion
 
-Follow the [operator procedures](docs/operators.md) for link key rotation and reissuing invitations, proof key rotation, webhook secret changes, ending failed finalisation, deleting requests and documents, and testing backups and upgrades. Stop service instances before changing service keys or deleting records.
+Follow the [operator procedures](docs/operators.md) for link key rotation and reissuing invitations, proof key rotation, webhook secret changes, ending failed finalisation, deleting requests, documents and templates, closing and erasing accounts, and testing backups and upgrades. Stop service instances before changing service keys or deleting records.
 
 Stop old service instances and rotate `LINK_KEY` before running `node dist/cli/index.js reissue-links`. Revoked placement sessions require a new placement link. Outcome-only signing links issued under the previous key are revoked as well.
 

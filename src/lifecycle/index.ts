@@ -235,6 +235,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const senderConfirmation = (agreedBy: string) => ({version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy});
   const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,options:{capacityChecked?:boolean;confirmedBy?:string}={}) => {
     state(r.request.status==='draft');
+    if(!await tx.isOpen())throw new EsignError('account_closed');
     // Nobody should sign a document that cannot be finished.
     if(pdfSigner&&pdfSigner.state(clock.now()).state!=='valid')throw new EsignError('signing_certificate_invalid');
     // An office draft is confirmed when its sender presses Send, so nothing else may send it without that.
@@ -293,6 +294,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         r=required(await tx.lockRequest(id),'link_invalid');
         s=checkLink(r,t,kind);
       }
+      // The links of a closed account stop at once. Cancelling thousands of requests takes a while.
+      const closure=await tx.getClosure();
+      if(closure&&(kind==='place'||closure.requests==='cancel'))invalidLink();
       return work(tx,r,s);
     });
   }
@@ -589,6 +593,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     }
     return parse(OfficeTemplateDraftSchema,wanted);
   };
+  const documentFile=async(c:Caller,id:string)=>{
+    const {presentedBlobKey,presentedSha256}=await store.forAccount(c.accountId,tx=>ownDocument(tx,c,id));
+    return streamBlob(c.accountId,presentedBlobKey,presentedSha256,LIMITS.presentedBytes,undefined,()=>store.forAccount(c.accountId,tx=>ownDocument(tx,c,id)));
+  };
   return {
     async checkStart(c,personId,wanted,tx){
       const below=(path:string,message:string,code:ErrorCode='invalid_request')=>new EsignError(code,{issues:[{path:'start.'+path,message}]});
@@ -731,9 +739,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     },
     async readOfficeDocument(c,id){
       if(office(c).role!=='manager')throw new EsignError('insufficient_scope');
-      const {presentedBlobKey,presentedSha256}=await store.forAccount(c.accountId,tx=>document(tx,id));
-      return streamBlob(c.accountId,presentedBlobKey,presentedSha256,LIMITS.presentedBytes,undefined,()=>store.forAccount(c.accountId,tx=>document(tx,id)));
+      return documentFile(c,id);
     },
+    readDocumentFile:documentFile,
     getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{
       office(c);
       const r=await request(tx,c,id),{template,status}=r.request;
@@ -770,6 +778,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     resendRequest: async(c,id,o)=>{
       const result=await store.forAccount(c.accountId,async tx=>{
         const r=await lock(tx,c,id);
+        if(!await tx.isOpen())throw new EsignError('account_closed');
         if(await expireLocked(tx,r))return null;
         state(r.request.status==='in_progress');
         const last=(await tx.listEvidence(id)).filter(e=>e.type==='sent'||e.type==='resent').at(-1);
@@ -972,6 +981,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const current=await tx.lockRequest(j.requestId);
         signal?.throwIfAborted();
         if(!current||current.request.status!=='in_progress')return null;
+        if((await tx.getClosure())?.requests==='cancel')return null;
         if(await expireLocked(tx,current))return null;
         const s=current.request.signers.find(person=>person.id===j.signerId);
         if(!s)return null;
@@ -1032,7 +1042,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const due=await store.forAccount(j.accountId,async tx=>{
         const r=await tx.lockRequest(j.requestId),s=r?.request.signers.find(person=>person.id===j.signerId);
         signal?.throwIfAborted();
-        if(!r||!s||r.request.status!=='in_progress'||r.request.expiresAt!<=now())return null;
+        if(!r||!s||r.request.status!=='in_progress'||r.request.expiresAt!<=now()||await tx.getClosure())return null;
         const sec=secret(r,s),reminder=sec.reminder;
         // Anything that changed since the job was made has changed one of these, so an old job and a second copy of it do nothing.
         if(!r.remindEveryDays||sec.linkGeneration!==j.linkGeneration||reminder?.nextAt!==j.dueAt||reminder.sent+1!==j.number)return null;
@@ -1210,6 +1220,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       }
       return count;
     },
+    cancelForClosure:(accountId,id,by)=>store.forAccount(accountId,async tx=>{
+      const r=await tx.lockRequest(id);
+      if(r?.request.status!=='in_progress'||await expireLocked(tx,r))return;
+      await terminate(tx,r,'voided',{apiKeyId:by==='operator'?null:by,reason:'The account of the sender was closed'});
+    }),
     async expireDue(limit){
       let count=0;
       const failed=new Set<string>();

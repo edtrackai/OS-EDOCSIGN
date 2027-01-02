@@ -2,14 +2,16 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { EsignError } from '../contract/index.js';
 import type { ApiKeyService, Caller, Clock, IdGenerator, Store } from '../contract/index.js';
 
+/** The account of software with customers of its own, for a key that may manage them and is not acting for one of them. */
+export function productOf(caller: Caller) {
+  if (caller.person || caller.keyAccountId || !caller.scopes.includes('accounts:manage')) throw new EsignError('insufficient_scope');
+  return caller.accountId;
+}
+
 export function createApiKeyService({ store, clock, ids }: {
   store: Store; clock: Clock; ids: IdGenerator;
 }): ApiKeyService {
   const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-  const product = (caller: Caller) => {
-    if (caller.person || caller.keyAccountId || !caller.scopes.includes('accounts:manage')) throw new EsignError('insufficient_scope');
-    return caller.accountId;
-  };
   return {
     async createAccount(name) {
       const account = { id: ids.next('account'), name, createdAt: clock.now().toISOString() };
@@ -39,16 +41,18 @@ export function createApiKeyService({ store, clock, ids }: {
       return { accountId: record.accountId, apiKeyId: record.id, scopes: record.scopes };
     },
     async saveCustomer(caller, reference, name) {
-      const id = await store.forAccount(product(caller), async tx => await tx.findCustomer(reference) ??
+      const id = await store.forAccount(productOf(caller), async tx => await tx.findCustomer(reference) ??
         tx.addCustomer(reference, { id: ids.next('account'), name, createdAt: clock.now().toISOString() }));
       return store.forAccount(id, async tx => {
+        // Also software that makes the account whenever it needs it must not open it again without knowing.
+        if (await tx.getClosure()) throw new EsignError('account_closed');
         const account = await tx.getAccount();
         if (account.name !== name) await tx.renameAccount(name);
         return { id, reference, name, createdAt: account.createdAt };
       });
     },
     async actFor(caller, reference) {
-      const keyAccountId = product(caller);
+      const keyAccountId = productOf(caller);
       const accountId = await store.forAccount(keyAccountId, tx => tx.findCustomer(reference));
       return accountId === null ? null :
         { accountId, keyAccountId, apiKeyId: caller.apiKeyId, scopes: caller.scopes.filter(scope => scope !== 'accounts:manage') };

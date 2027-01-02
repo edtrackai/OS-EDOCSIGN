@@ -20,6 +20,8 @@ const uncodedDriverErrors = new Set([
 export function translateDatabaseError(error: unknown, fromDriver = false): never {
   if (error instanceof Error && !(error instanceof EsignError)) {
     const code = (error as NodeJS.ErrnoException).code;
+    // Raised by the database itself when something new comes into a closed account, see `closures.ts`.
+    if (code === 'OEC01') throw new EsignError('account_closed', { cause: error });
     if ((typeof code === 'string' && transientCodes.has(code)) ||
       (fromDriver && code === undefined && uncodedDriverErrors.has(error.message))) {
       throw new EsignError('unavailable', { cause: error });

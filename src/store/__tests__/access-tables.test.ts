@@ -27,6 +27,8 @@ const tenantTables={
   batches:{values:"($1,$2,'{}')",update:true},
   batch_rows:{columns:'(account_id,batch_id,row,changed_at)',values:"($1,$2,1,now())",update:true},
   template_versions:{columns:'(account_id,template_id,version,data)',values:"($1,$2,1,'{}')"},
+  // The last one, because nothing else can be added to an account that is closed.
+  closures:{columns:'(account_id,closed_at,closed_by,requests)',values:"($1,now(),$2,'finish')"},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
 const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates','looks','members','sign_in_codes','sign_ins','passkeys','batches','batch_rows']);
@@ -36,6 +38,7 @@ test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator p
     const rows=(await f.admin.query("SELECT tablename FROM pg_tables WHERE schemaname='esign' ORDER BY tablename")).rows.map(r=>r.tablename);
     expect(rows).toEqual([...Object.keys(tenantTables),'deletions','rate_limits','schema_version'].sort());
     for(const [table,spec] of Object.entries(tenantTables)){
+      if(table==='closures')await f.admin.query("INSERT INTO esign.closures(account_id,closed_at,closed_by,requests) SELECT account_id,now(),'operator','finish' FROM esign.accounts");
       for(const [a,b] of [accounts,[accounts[1],accounts[0]]] as const){
         await asAccount(f.sql,a,async()=>{
           const own=await f.sql.query('SELECT DISTINCT account_id FROM esign.'+table);
@@ -60,7 +63,9 @@ test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator p
     // A version of a template is permanent, also for the service itself and in its own account.
     for(const change of ["UPDATE esign.template_versions SET data=data",'DELETE FROM esign.template_versions','DELETE FROM esign.templates','TRUNCATE esign.template_versions',
       // So is the record of who was added and removed, and nobody disappears from the list of people without a trace.
-      'UPDATE esign.member_changes SET data=data','DELETE FROM esign.member_changes','DELETE FROM esign.batches','DELETE FROM esign.batch_rows','TRUNCATE esign.member_changes','DELETE FROM esign.members'])
+      'UPDATE esign.member_changes SET data=data','DELETE FROM esign.member_changes','DELETE FROM esign.batches','DELETE FROM esign.batch_rows','TRUNCATE esign.member_changes',
+      // An erase and its date come only from the functions.
+      'UPDATE esign.closures SET erase_at=now()','DELETE FROM esign.closures','DELETE FROM esign.accounts','DELETE FROM esign.documents','DELETE FROM esign.members'])
       await asAccount(f.sql,accounts[0],()=>expect(f.sql.query(change),change).rejects.toMatchObject({code:'42501'}));
     for(const table of ['deletions','rate_limits']){
       await asAccount(f.sql,accounts[0],async()=>{

@@ -34,6 +34,7 @@ export const ERROR_DEFINITIONS = {
 
   // 409: the record is not in a state that allows the action
   invalid_state: { status: 409, message: 'The request is not in a state that allows this action.' },
+  account_closed: { status: 409, message: 'This account is closed. Nothing new can be made or sent in it. What is there can still be read.' },
   not_your_turn: { status: 409, message: 'Another signer must sign first.' },
   idempotency_conflict: {
     status: 409,

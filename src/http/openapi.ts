@@ -29,6 +29,10 @@ const schemas = {
   voidRequest: c.SignatureRequestSchema,
   listEvidence: z.array(c.EvidenceEventSchema),
   saveAccount: c.CustomerAccountSchema,
+  getAccount: c.AccountStandingSchema,
+  closeAccount: c.AccountStandingSchema,
+  reopenAccount: c.AccountStandingSchema,
+  eraseAccount: c.AccountStandingSchema,
   getAccountLanguage: c.AccountLanguageSchema,
   saveAccountLanguage: c.AccountLanguageSchema,
   chooseLanguage: c.AgreedViewSchema,
@@ -62,6 +66,8 @@ const inputs = {
   changeReminders: c.ChangeRemindersSchema,
   voidRequest: c.VoidRequestSchema,
   saveAccount: c.SaveAccountSchema,
+  closeAccount: c.CloseAccountSchema,
+  eraseAccount: c.EraseAccountSchema,
   saveLook: c.SaveLookSchema,
   saveAccountLanguage: c.SaveAccountLanguageSchema,
   chooseLanguage: c.ChooseLanguageSchema,
@@ -103,7 +109,8 @@ const additionalErrors:Partial<Record<c.ApiRouteName|c.LinkRouteName,c.ErrorCode
   createTemplate:['field_out_of_bounds','document_unreadable','template_limit','template_reference_used'],saveTemplate:['field_out_of_bounds','document_unreadable','template_archived','template_changed'],
   replacePlacement:['invalid_state','field_out_of_bounds'],
   createOfficeSession:['template_archived','field_out_of_bounds'],createPlacementSession:['invalid_state'],sendRequest:['invalid_state','storage_limit','email_limit','signing_certificate_invalid'],resendRequest:['invalid_state','email_limit'],changeReminders:['invalid_state'],voidRequest:['invalid_state'],
-  readFile:['not_ready','document_too_large'],
+  readFile:['not_ready','document_too_large'],readDocumentFile:['not_ready','document_too_large'],
+  saveAccount:['account_closed'],getAccount:['account_unknown'],closeAccount:['account_unknown','invalid_state'],reopenAccount:['account_unknown','invalid_state'],eraseAccount:['account_unknown','invalid_state'],
   createWebhookEndpoint:['webhook_endpoint_limit','webhook_url_not_allowed'],rotateWebhookSecret:['invalid_state'],
   readSigningDocument:['not_ready','document_too_large','not_found'],readPlacementDocument:['not_ready','document_too_large','not_found'],
   openSigning:['not_found'],openPlacement:['not_found'],
@@ -121,7 +128,7 @@ export function openapi() {
       return '{' + param + '}';
     });
     if ('idempotent' in route) parameters.push({ in: 'header', name: 'Idempotency-Key', required: true, description: 'Account-scoped retry key; reuse the same key and body when retrying. A different body or an in-progress request can return 409.', schema: { type: 'string', minLength:1, maxLength: 200, pattern:'^[!-~]+$' } });
-    if ('scope' in route && name !== 'saveAccount') parameters.push({ in: 'header', name: c.ACCOUNT_HEADER, required: false, description: 'Needed with a key that has the accounts:manage scope, and refused with any other: your own reference of the customer whose account this call works in. An answer with account_unknown means that the account has to be made first with PUT /v1/accounts/{accountReference}.', schema: schema(c.AccountReferenceSchema) });
+    if ('scope' in route && !c.ACCOUNT_ROUTES.has(name)) parameters.push({ in: 'header', name: c.ACCOUNT_HEADER, required: false, description: 'Needed with a key that has the accounts:manage scope, and refused with any other: your own reference of the customer whose account this call works in. An answer with account_unknown means that the account has to be made first with PUT /v1/accounts/{accountReference}.', schema: schema(c.AccountReferenceSchema) });
     if (name === 'uploadDocument') parameters.push({ in: 'query', name: 'filename', description:'Original display filename, cleaned to at most 200 characters.', schema: { type: 'string', maxLength:1024, default:'document.pdf' } });
     if (name === 'getTemplate') parameters.push({ in: 'query', name: 'version', description: 'An earlier version. Without it, the newest.', schema: { type: 'integer', minimum: 1, maximum: 2147483647 } });
     if (name === 'listRequests') {
@@ -148,7 +155,8 @@ export function openapi() {
     };
     const errors:c.ErrorCode[]=['invalid_request','rate_limited','internal_error','unavailable',
       ...('scope' in route?['unauthorized','insufficient_scope'] as const:['link_invalid'] as const),
-      ...('scope' in route&&name!=='saveAccount'?['not_found','account_required','account_unknown'] as const:[]),
+      ...('scope' in route&&!c.worksWhenClosed(name as c.ApiRouteName)?['account_closed'] as const:[]),
+      ...('scope' in route&&!c.ACCOUNT_ROUTES.has(name)?['not_found','account_required','account_unknown'] as const:[]),
       ...(input?['invalid_json'] as const:[]),
       ...('idempotent' in route?['idempotency_key_required','idempotency_conflict','idempotency_in_progress'] as const:[]),
       ...(additionalErrors[name as keyof typeof additionalErrors]??[]),
@@ -158,28 +166,33 @@ export function openapi() {
     for(const status of [503,429]) {
       responses[status]={...errorResponse(status,errors,!('scope' in route)),headers:{'Retry-After':{description:'Seconds before retrying when the service is busy or a limit is reached',schema:{type:'integer',minimum:1}}}};
     }
-    if(['readFile','readSigningDocument','readPlacementDocument','readSignedFile'].includes(name)){
+    if(['readFile','readDocumentFile','readSigningDocument','readPlacementDocument','readSignedFile'].includes(name)){
       responses[route.status]={description:'File contents',content,headers:{'Content-Length':{schema:{type:'integer'}}}};
     }
     (paths[path] ??= {})[route.method.toLowerCase()] = {
       operationId: name, parameters, responses,
       ...(['uploadDocument','createRequest','createRequestFromTemplate','sendRequest'].includes(name) ? { description:
         'May be refused with storage_limit (507) if stored files and reservations would exceed the account storage allowance. Each sent, unfinished request reserves its presented document size plus 1 MiB and 1.5 MiB per signer for signature images. Draft creation checks capacity, and sending checks again. Already sent requests may finish above the allowance.' } : {}),
-      ...(['readFile', 'readSigningDocument', 'readPlacementDocument','readSignedFile'].includes(name)
+      ...(['readFile', 'readDocumentFile', 'readSigningDocument', 'readPlacementDocument','readSignedFile'].includes(name)
         ? { description: 'Downloads allow ' + downloadLimits.api.perPool + ' concurrent API transfers per process, ' +
           downloadLimits.api.perAccount + ' per account, ' + downloadLimits.link.perPool + ' concurrent link transfers per process, ' +
           downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
           defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
       ...(name==='changeReminders'?{description:'Reminds everybody whose turn it is every so many days by email, with the same link as the invitation. null stops it. Works for a draft and while the request is in progress. Each person gets at most '+c.LIMITS.reminders+', and none in the last '+c.LIMITS.reminderQuietHours+' hours. A change counts from now; the same value again changes nothing. In the answer, reminders.nextAt is the next one that is planned.'}:{}),
       ...(name==='createBatch'?{description:'Sends one template to many people: each of up to '+c.LIMITS.batchRows+' rows becomes one ordinary request with its own links, evidence, certificate and events. Show the sender this confirmation before obtaining acceptance: '+c.SENDER_CONFIRMATION_MANY.statement+' Version: '+c.SENDER_CONFIRMATION_MANY.version+'. A row has people, and values, title, message and metadata as in createRequestFromTemplate. Every row is checked first. One mistake refuses all of them with invalid_request and stores nothing; issues names rows from 0, like rows.13.values.rent, and everything else counts rows from 1. The service sends the rows one after the other by itself. Batches use at most half of the daily emails of the account, and '+(c.LIMITS.emailsPerRecipientPerDay-BATCH_LIMITS.addressReserve)+' of the '+c.LIMITS.emailsPerRecipientPerDay+' of one address; the rest goes out on the next days, which days shows. More than '+BATCH_LIMITS.days+' days are refused. The template is used as it is now, whatever changes later. With check: true the same is checked and nothing is stored or sent, and the idempotency key is not used up. At most '+BATCH_LIMITS.tablesPerHour+' calls an hour and '+BATCH_LIMITS.running+' running batches for an account. The body can have 2 MB and 50,000 values.'}:{}),
-      ...(name==='getBatch'?{description:'How far a batch is. waiting says why nothing can be sent at the moment, for example email_limit until the next day. A batch stops by itself when its API key ends (key_ended), when the person who confirmed it was removed (person_removed), when the service was restored from a backup (restored), or after '+BATCH_LIMITS.waitDays+' days in which nothing could be sent. Subscribe to batch.finished instead of asking often.'}:{}),
+      ...(name==='getBatch'?{description:'How far a batch is. waiting says why nothing can be sent at the moment, for example email_limit until the next day. A batch stops by itself when its API key ends (key_ended), when the person who confirmed it was removed (person_removed), when the service was restored from a backup (restored), when the account was closed (account_closed), or after '+BATCH_LIMITS.waitDays+' days in which nothing could be sent. Subscribe to batch.finished instead of asking often.'}:{}),
       ...(name==='listBatchRows'?{description:'The rows in the order of the table, each with its request. Names and texts are not repeated here: give each row metadata to find it again.'}:{}),
       ...(name==='stopBatch'?{description:'Sends nothing more once it has answered. Requests that were sent stay valid. Repeating the call is safe.'}:{}),
       ...(name==='continueBatch'?{description:'Sends the rows of a stopped or finished batch that did not go out, and sends the invitation again when no mail server ever took it. Never makes a second request for a row. Rows that went out with another batch since this one was made stay out, as failed with the reason sent_before, unless evenIfSentBefore is true. The same holds for an invitation that no mail server took; its row stays as it is. Needs a new confirmation: '+c.SENDER_CONFIRMATION_MANY.statement+' Only for a batch that was made through the API. The texts of rows that did not go out are erased 30 days after the batch ended.'}:{}),
       ...(name==='saveTemplate'?{description:'Saves a change as a new version. Earlier versions are permanent, and requests keep the one they were made from.'}:{}),
-      ...(name==='archiveTemplate'?{description:'Puts the template away: it cannot be used or changed until it is taken back. Requests that were made from it go on. Templates are never deleted. Repeating the call is safe.'}:{}),
+      ...(name==='archiveTemplate'?{description:'Puts the template away: it cannot be used or changed until it is taken back. Requests that were made from it go on. No call deletes a template. Repeating the call is safe.'}:{}),
       ...(name==='restoreTemplate'?{description:'Takes back a template that was put away. Repeating the call is safe.'}:{}),
       ...(name==='saveAccount'?{description:'Makes the account of one of your customers, or gives an existing one a new name. accountReference is your own permanent id for that customer, and it only means something together with your product: another product can use the same one for somebody else. Repeating the call is safe. Everything in one account is kept apart from every other account.'}:{}),
+      ...(name==='getAccount'?{description:'Where the account of a customer stands, and how much is in it. It also works with the id of the account in place of your reference. After the erase that is the only way, and the answer then has the id, the times and the number of documents and nothing else.'}:{}),
+      ...(name==='closeAccount'?{description:'For a customer who leaves. From now on nothing new can be made or sent, sessions and sign-ins end, batches stop and no reminder goes out. Reading still works, and so do the links to finished documents. requests says what happens to documents that are out for signing: with finish they can be signed until their own end, and whoever comes next in the order is still invited; with cancel all of them are cancelled, and everybody who was invited gets the ordinary email. Closing again with cancel cancels what is still out. Repeating the call is safe.'}:{}),
+      ...(name==='reopenAccount'?{description:'Opens a closed account again and takes back a planned erase. What was cancelled or stopped stays so. Not possible any more when the erase has begun. Repeating the call is safe.'}:{}),
+      ...(name==='eraseAccount'?{description:'Plans the erase of a closed account: all documents, certificates, evidence, templates, people, keys and everything else. accountId and name must be those of the account, so that a mixed-up reference erases nobody. It happens at eraseAt, which the operator of the service sets to at least '+c.LIMITS.eraseDaysMin+' days from now, and not before the last download link that signers were promised has ended, unless endFileLinks is true. Until then reopenAccount takes it back. Refused while a request is out for signing. Repeating the call never makes it later. Your reference is erased too: using it again makes a new, empty account.'}:{}),
+      ...(name==='readDocumentFile'?{description:'The PDF as it is shown and signed, also when no request uses it, for example the one of a template.'}:{}),
       ...(name==='getAccountLanguage'?{description:'The language of the page for signing and of the emails for every new request that does not say another one for a signer, and every language that the service has switched on.'}:{}),
       ...(name==='saveAccountLanguage'?{description:'Sets the language for new requests. Requests that are there already keep theirs, and each signer can choose another one. A language that the service has not switched on is refused. Repeating the call is safe.'}:{}),
       ...(name==='chooseLanguage'?{description:'Stores the language that the signer chose, for this page and for later emails, and gives back what the signer agrees to in it. It makes no event in the evidence.'}:{}),

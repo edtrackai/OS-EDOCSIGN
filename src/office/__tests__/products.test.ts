@@ -4,7 +4,7 @@ import pg from 'pg';
 import { expect, test } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { until } from '../../__tests__/integration-fixture.js';
-import { API_ROUTES, SENDER_CONFIRMATION, type ApiRouteName, type ApiScope, type CustomerAccount } from '../../contract/index.js';
+import { ACCOUNT_ROUTES, API_ROUTES, SENDER_CONFIRMATION, type ApiRouteName, type ApiScope, type CustomerAccount } from '../../contract/index.js';
 import { createClient, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { officeFixture, people, refused, words, finished, file } from './fixture.js';
 
@@ -44,11 +44,11 @@ test.skipIf(!databaseUrl)('a product key works only in an account that the call 
     const before = (await admin.query('SELECT count(*)::int AS n FROM esign.office_sessions')).rows[0].n;
     for (const name of Object.keys(API_ROUTES) as ApiRouteName[]) {
       await admin.query('DELETE FROM esign.rate_limits');
-      if (name === 'saveAccount') {
-        const renamed = await fetch(t.base + '/v1/accounts/customer-1', { method: 'PUT', body: '{"name":"Another name"}',
+      if (ACCOUNT_ROUTES.has(name)) {
+        const renamed = await fetch(t.base + API_ROUTES[name].path.replace(':accountReference', 'customer-1'), { method: API_ROUTES[name].method, ...(name === 'getAccount' || name === 'reopenAccount' ? {} : { body: name === 'saveAccount' ? '{"name":"Another name"}' : '{"requests":"cancel"}' }),
           headers: { authorization: 'Bearer ' + one.apiKey, 'content-type': 'application/json', 'x-signing-account': 'customer-1' } });
         await refused(renamed, 400, 'invalid_request');
-        expect((await admin.query("SELECT 1 FROM esign.accounts WHERE data->>'name'='Another name'")).rowCount).toBe(0);
+        expect((await admin.query("SELECT 1 FROM esign.accounts WHERE data->>'name'='Another name' UNION ALL SELECT 1 FROM esign.closures")).rowCount).toBe(0);
         continue;
       }
       await refused(call(t.base, name, one.apiKey), 400, 'account_required');

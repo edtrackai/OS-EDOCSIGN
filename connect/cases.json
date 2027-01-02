@@ -14,6 +14,11 @@
         "asks": ["POST /v1/office-sessions", "PUT /v1/accounts/a-{case}", "POST /v1/office-sessions"] },
       { "call": "link", "give": ["{ann}", "{a}"], "asks": ["POST /v1/office-sessions"] }
     ] },
+    { "case": "a closed customer stays closed, and nobody is made in their place", "steps": [
+      { "call": "link", "give": ["{ann}", "{a}"] },
+      { "call": "call", "give": ["POST", "/v1/accounts/a-{case}/close", { "body": { "requests": "cancel" } }], "expect": { "status": "closed", "name": "Customer A Ltd" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "error": { "status": 409, "code": "account_closed" }, "asks": ["POST /v1/office-sessions"] }
+    ] },
     { "case": "a link can have the id of a record, a role that does not exist is refused, and nothing replaces the person", "steps": [
       { "call": "link", "give": ["{ann}", "{a}", { "role": "sender", "metadata": { "record": "flat-4" } }], "expect": { "url": { "~": "^http" } } },
       { "call": "link", "give": ["{ann}", "{a}", { "role": "owner" }], "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "role" }] } },

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { expect,test } from 'vitest';
 import pg from 'pg';
 import { integration } from '../../__tests__/integration-fixture.js';
@@ -10,9 +11,11 @@ const requestPath=(id:string)=>'/v1/signature-requests/'+id;
 const templatePath=(id:string)=>'/v1/templates/'+id;
 const batchPath=(id:string)=>'/v1/batches/'+id;
 const endpointPath=(id:string)=>'/v1/webhook-endpoints/'+id;
+const customers=new Map<string,string>();
 const cases={
   uploadDocument:{path:()=>'/v1/documents?filename=scoped.pdf',body:()=>new Uint8Array(),idempotent:true},
   getDocument:{path:a=>'/v1/documents/'+a.document.id},
+  readDocumentFile:{path:a=>'/v1/documents/'+a.document.id+'/file'},
   createRequest:{path:()=>'/v1/signature-requests',body:a=>a.input('scoped'),idempotent:true},
   listRequests:{path:()=>'/v1/signature-requests'},
   getRequest:{path:a=>requestPath(a.finished.id)},
@@ -37,6 +40,11 @@ const cases={
   stopBatch:{path:a=>batchPath(a.batch.id)+'/stop'},
   continueBatch:{path:a=>batchPath(a.batch.id)+'/continue',body:a=>({evenIfSentBefore:true,senderConfirmation:a.batchInput({id:a.template.id}).senderConfirmation})},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
+  // Both products use the same reference for their customer.
+  getAccount:{path:()=>'/v1/accounts/customer-1'},
+  closeAccount:{path:()=>'/v1/accounts/customer-1/close',body:()=>({requests:'finish'})},
+  reopenAccount:{path:()=>'/v1/accounts/customer-1/reopen'},
+  eraseAccount:{path:()=>'/v1/accounts/customer-1/erase',body:a=>({accountId:customers.get(a.accountId),name:'Customer of '+a.accountId})},
   getAccountLanguage:{path:()=>'/v1/account/language'},
   saveAccountLanguage:{path:()=>'/v1/account/language',body:()=>({language:'en-GB'})},
   getLook:{path:()=>'/v1/account/look'},
@@ -63,7 +71,7 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
       expect(list.data.map(r=>r.id).sort()).toEqual([tenant.draft,tenant.sendDraft,tenant.voidDraft,tenant.active,tenant.declined,tenant.terminalDeclined,tenant.finished,tenant.expired,tenant.completing,tenant.voided].map(r=>r.id).sort());
     }
     // A deleted endpoint cannot serve as a foreign-existing fixture for a later rotation.
-    const routeNames=(Object.keys(API_ROUTES) as ApiRouteName[]).sort((x,y)=>Number(x==='deleteWebhookEndpoint')-Number(y==='deleteWebhookEndpoint'));
+    const routeNames=(Object.keys(API_ROUTES) as ApiRouteName[]).sort((x,y)=>Number(x==='deleteWebhookEndpoint')-Number(y==='deleteWebhookEndpoint')||Number(x==='reopenAccount')-Number(y==='reopenAccount'));
     for(const kind of routeNames){
       const route=API_ROUTES[kind],c:Case=cases[kind];
       for(const [mine,other] of [[a,b],[b,a]] as const){
@@ -112,8 +120,11 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         const good=await request(base,route.method,path,mine.keys[route.scope],body,c.idempotent?'scoped-'+kind:undefined);
         expect(good.status,kind).toBe(route.status);
         if(c.file){await fileMatches(good,mine.finished,'sealed');continue;}
+        if(kind==='readDocumentFile'){expect(createHash('sha256').update(Buffer.from(await good.arrayBuffer())).digest('hex')).toBe(mine.document.presentedSha256);continue;}
         if(route.status===204){expect(await good.text()).toBe('');continue;}
         const answer=await good.json();
+        if(kind==='saveAccount')customers.set(mine.accountId,answer.id);
+        if(kind.endsWith('Account')&&kind!=='saveAccount')expect(answer).toMatchObject({id:customers.get(mine.accountId),name:'Customer of '+mine.accountId,status:kind==='closeAccount'||kind==='eraseAccount'?'closed':'open',eraseAt:kind==='eraseAccount'?expect.any(String):null});
         if(kind==='getDocument')expect(answer.id).toBe(mine.document.id);
         if(kind==='getTemplate')expect(answer).toEqual(mine.template);
         if(kind==='listTemplates')expect(answer.map((t:{reference:string|null})=>t.reference).filter(Boolean)).toEqual([mine.template.reference]);

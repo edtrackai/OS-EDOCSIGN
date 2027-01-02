@@ -19,6 +19,8 @@ export const API_ROUTES = {
   /** Body is the raw PDF (`application/pdf`). The file name comes in `?filename=`. */
   uploadDocument: { method: 'POST', path: '/v1/documents', scope: 'documents:write', status: 201, idempotent: true },
   getDocument: { method: 'GET', path: '/v1/documents/:documentId', scope: 'documents:read', status: 200 },
+  /** The PDF as it is signed, also when no request uses it, as with a template. */
+  readDocumentFile: { method: 'GET', path: '/v1/documents/:documentId/file', scope: 'documents:read', status: 200 },
 
   createRequest: { method: 'POST', path: '/v1/signature-requests', scope: 'requests:write', status: 201, idempotent: true },
   listRequests: { method: 'GET', path: '/v1/signature-requests', scope: 'requests:read', status: 200 },
@@ -57,6 +59,13 @@ export const API_ROUTES = {
 
   /** Makes the account of one customer, or gives it a new name. Only for a key that serves a whole product. */
   saveAccount: { method: 'PUT', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
+  /** Where the account stands. Also works with the account's id, which is the only way after it was erased. */
+  getAccount: { method: 'GET', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
+  /** Nothing new from now on. `reopenAccount` takes that and a planned erase back. */
+  closeAccount: { method: 'POST', path: '/v1/accounts/:accountReference/close', scope: 'accounts:manage', status: 200 },
+  reopenAccount: { method: 'POST', path: '/v1/accounts/:accountReference/reopen', scope: 'accounts:manage', status: 200 },
+  /** Plans it. The service does it when the time has come. */
+  eraseAccount: { method: 'POST', path: '/v1/accounts/:accountReference/erase', scope: 'accounts:manage', status: 200 },
 
   /** The logo and the colour of the account, for the pages and emails that its signers see. */
   getLook: { method: 'GET', path: '/v1/account/look', scope: 'look:manage', status: 200 },
@@ -80,6 +89,11 @@ export const API_ROUTES = {
   rotateWebhookSecret: { method: 'POST', path: '/v1/webhook-endpoints/:endpointId/rotate-secret', scope: 'webhooks:manage', status: 200 },
 } as const satisfies Record<string, ApiRoute>;
 export type ApiRouteName = keyof typeof API_ROUTES;
+/** They name the account in their address, so they work without the header that names it. */
+export const ACCOUNT_ROUTES: ReadonlySet<string> = new Set<ApiRouteName>(['saveAccount', 'getAccount', 'closeAccount', 'reopenAccount', 'eraseAccount']);
+/** Everything that only reads, and what ends something. A new call is refused in a closed account unless it is named here. */
+const endsSomething: ReadonlySet<string> = new Set<ApiRouteName>(['voidRequest', 'stopBatch', 'endOfficeSessions', 'deleteWebhookEndpoint']);
+export const worksWhenClosed = (name: ApiRouteName) => API_ROUTES[name].method === 'GET' || ACCOUNT_ROUTES.has(name) || endsSomething.has(name);
 
 /**
  * Called by our own pages with `Authorization: Bearer <link token>`. No cookies

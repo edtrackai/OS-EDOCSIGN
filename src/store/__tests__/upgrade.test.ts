@@ -10,23 +10,25 @@ import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, SENDER_CONFIRMATION, type AccountLook, type CustomerAccount, type EmailMessage, type MemberService, type SignatureRequest, type Template } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, SENDER_CONFIRMATION_MANY, type AccountLook, type Batch, type CustomerAccount, type EmailMessage, type MemberService, type SignatureRequest, type Template } from '../../contract/index.js';
 import { drawPng } from '../../pdf/png-fixtures.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
 // The one from version 4 also has an office user in the middle of their work, the one from version 5 a product with a customer,
-// the one from version 7 a template, the one from version 8 a logo and a request with reminders, and the one from version 9 people who sign in here.
+// the one from version 7 a template, the one from version 8 a logo and a request with reminders, the one from version 9 people who sign in here, and the one from version 10
+// a template that went to two people and another table of twenty that was stopped.
 interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
   productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template; savedLook?: AccountLook; reminded?: SignatureRequest;
   people?: Awaited<ReturnType<MemberService['list']>>; memberToken?: string; memberDraft?: SignatureRequest;
+  batchKey?: string; finishedBatch?: Batch; stoppedBatch?: Batch;
 }
 const logo = drawPng(30, 10, x => [x, 30, 90, 255]);
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9, 10])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
   const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
   const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
@@ -44,7 +46,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with r
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString(), options: '-c search_path=pg_catalog' });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : []), ...(from >= 8 ? ['looks'] : []), ...(from >= 9 ? MEMBER_TABLES : [])];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : []), ...(from >= 8 ? ['looks'] : []), ...(from >= 9 ? MEMBER_TABLES : []), ...(from >= 10 ? ['batches', 'batch_rows'] : [])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -53,7 +55,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with r
     };
     const before = await contents();
     expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(from);
-    expect(before.requests?.rows).toBe(from === 9 ? 7 : from === 8 ? 6 : Math.min(from, 5));
+    expect(before.requests?.rows).toBe(from >= 10 ? 7 + saved.finishedBatch!.counts.sent + saved.stoppedBatch!.counts.sent : from === 9 ? 7 : from === 8 ? 6 : Math.min(from, 5));
     url.username = role; url.password = password;
     await expect(createPostgresStore(url.toString())).rejects.toThrow();
     const cursorKey = (await migration.query('SELECT cursor_key FROM esign.schema_version')).rows[0].cursor_key;
@@ -141,6 +143,15 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with r
       const response = await fetch(`${config.baseUrl}/office/requests/${saved.memberDraft!.id}`, { headers: { authorization: 'Bearer ' + saved.memberToken } });
       expect(await response.json()).toStrictEqual(saved.memberDraft);
     }
+    if (from >= 10) {
+      // A table that was stopped goes on where it stopped, and no one gets a second document.
+      const sender = createClient({ baseUrl: config.baseUrl, apiKey: saved.batchKey! });
+      expect(JSON.parse(JSON.stringify([await sender.getBatch(saved.finishedBatch!.id), await sender.getBatch(saved.stoppedBatch!.id)]))).toStrictEqual([saved.finishedBatch, saved.stoppedBatch]);
+      await sender.continueBatch(saved.stoppedBatch!.id, { version: SENDER_CONFIRMATION_MANY.version, accepted: true, confirmedBy: 'Sender' });
+      expect((await until(async () => { const batch = await sender.getBatch(saved.stoppedBatch!.id); return batch.status === 'finished' ? batch : undefined; })).counts.sent).toBe(20);
+      const others = mail.map(message => message.to.email).filter(address => address.startsWith('waits'));
+      expect(new Set(others).size).toBe(others.length);
+    }
 
     // The office user goes on in the page that was open, and a link that was not opened yet still works once.
     const office = async (method: string, path: string, token: string, body?: unknown) => {
@@ -180,6 +191,9 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8, 9])('a version %i database with r
     expect(await its.getRequest(saved.customerDraft!.id)).toEqual(saved.customerDraft);
     await its.sendRequest(saved.customerDraft!.id);
     await until(() => mail.find(message => message.to.email === 'gus@example.com'));
+    const product = createClient({ baseUrl: config.baseUrl, apiKey: saved.productKey! });
+    expect(await product.closeAccount(saved.customer!.reference, 'cancel')).toMatchObject({ id: saved.customer!.id, status: 'closed' });
+    await until(async () => (await its.getRequest(saved.customerDraft!.id)).status === 'voided' || undefined);
   } finally {
     await service?.close();
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);

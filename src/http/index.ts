@@ -18,6 +18,7 @@ interface Dependencies {
   office: c.OfficeSessionService;
   templates: c.TemplateService;
   batches: c.BatchService;
+  accounts: c.AccountService;
   looks: c.LookService;
   webhooks: c.WebhookService;
   store: c.Store;
@@ -389,7 +390,7 @@ function requireOwnPage(req: Request, own: string) {
   if (!req.is('application/json') || (site === undefined ? req.get('origin') !== own : site !== 'same-origin')) throw new c.EsignError('invalid_request');
 }
 
-export function createHttpApp({ signing, keys, office, templates, batches, looks, webhooks, store, clock, logger, pages, languages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, accounts, keys, office, templates, batches, looks, webhooks, store, clock, logger, pages, languages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -544,7 +545,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
    */
   async function accountOf(req: Request, key: c.Caller, name: c.ApiRouteName): Promise<c.Caller> {
     const reference = req.get(c.ACCOUNT_HEADER);
-    if (name === 'saveAccount') {
+    if (c.ACCOUNT_ROUTES.has(name)) {
       if (reference !== undefined) throw new c.EsignError('invalid_request', { issues: [{ path: c.ACCOUNT_HEADER, message: 'The address of this call already names the account.' }] });
       return key;
     }
@@ -600,6 +601,8 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
       // A body can take minutes to arrive. A key that was revoked in the meantime must not finish with it.
       const stillAllowed = async () => { if (!await keys.authenticate(token)) throw new c.EsignError('unauthorized'); };
       validatePath(req);
+      // The database refuses it once more when it is saved. This is for what changes or sends something that is there already.
+      if (!c.worksWhenClosed(name) && await accounts.isClosed(caller.accountId)) throw new c.EsignError('account_closed');
       const requestId = String(req.params.requestId);
       const file = name === 'readFile'
         ? parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file }).file
@@ -623,7 +626,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
       }
       // Before the body is read, because reading and checking a table is the most work that one call can cause.
       if (name === 'createBatch') await limit('batch-tables:' + caller.accountId, BATCH_LIMITS.tablesPerHour, 3600);
-      if (name === 'createBatch' || name === 'continueBatch' || name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveAccountLanguage' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createBatch' || name === 'continueBatch' || name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'closeAccount' || name === 'eraseAccount' || name === 'saveAccountLanguage' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res, name === 'createBatch' ? 'batch' : 'ordinary');
           await stillAllowed();
@@ -634,7 +637,13 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
           downloadTimeouts, () => signing.readFile(caller, requestId, file!),trackTask);
         return;
       }
+      if (name === 'readDocumentFile') {
+        await download(res, { kind: 'api', accountId: caller.accountId, filename: 'document.pdf' },
+          downloadTimeouts, () => signing.readDocumentFile(caller, String(req.params.documentId)), trackTask);
+        return;
+      }
       const body = req.body === undefined ? {} : req.body;
+      const reference = () => parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference }).accountReference;
       const work = async (): Promise<unknown> => {
         switch (name) {
           case 'getDocument': return signing.getDocument(caller, String(req.params.documentId));
@@ -656,10 +665,11 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
           case 'getTemplate': return templates.get(caller, templateId, parse(c.TemplateQuerySchema, req.query).version);
           case 'archiveTemplate': return templates.setArchived(caller, templateId, true);
           case 'restoreTemplate': return templates.setArchived(caller, templateId, false);
-          case 'saveAccount': {
-            const { accountReference } = parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference });
-            return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
-          }
+          case 'saveAccount': return keys.saveCustomer(caller, reference(), parse(c.SaveAccountSchema, body).name);
+          case 'getAccount': return accounts.find(caller, reference());
+          case 'closeAccount': return accounts.close(caller, reference(), parse(c.CloseAccountSchema, body));
+          case 'reopenAccount': return accounts.reopen(caller, reference());
+          case 'eraseAccount': return accounts.erase(caller, reference(), parse(c.EraseAccountSchema, body));
           case 'getAccountLanguage': return signing.accountLanguage(caller);
           case 'saveAccountLanguage': return signing.saveAccountLanguage(caller, parse(c.SaveAccountLanguageSchema, body));
           case 'getLook': return looks.get(caller);

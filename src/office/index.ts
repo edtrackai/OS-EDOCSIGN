@@ -23,6 +23,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
   /** What the session depends on, or null when it may not be used. A row that is missing or says too little never reads as "still allowed". */
   const standing = (found: FoundOfficeSession): Standing | null => {
     const { session, key, member } = found;
+    if (found.closed !== false) return null;
     if (typeof session.signInId === 'string' && session.apiKeyId === undefined)
       return allows(found.signIn, member, session) ? { session, expiresAt: null, signIn: found.signIn } : null;
     if (typeof session.apiKeyId !== 'string' || session.signInId !== undefined) return null;

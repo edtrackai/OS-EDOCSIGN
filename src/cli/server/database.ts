@@ -2,6 +2,7 @@ import pg from 'pg';
 import { z } from 'zod';
 import { databaseConnection, serviceDatabaseRole } from '../../config/index.js';
 import { LIMITS } from '../../contract/index.js';
+import { HOLD_ERASURES } from '../../store/closures.js';
 import { migrate, SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
 
@@ -102,12 +103,33 @@ const STOP_BATCHES = `UPDATE esign.batches SET data=data||jsonb_build_object('st
 /** For a database that was restored by hand. `migrateDatabase` does it for one that a restore put beside the live one. */
 export const endSignIns = () => withAdmin(async client => { await client.query(END_SIGN_INS); });
 
+/** Accounts that were erased, or are being erased, in the database that is in use now. None when there is no such database yet. */
+async function erasedAccounts(): Promise<Record<string, unknown>[]> {
+  try {
+    return await withAdmin(async client => (await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present
+      ? (await client.query("SELECT account_id,product_id,closed_at,closed_by,requests FROM esign.closures WHERE erased_at IS NOT NULL OR erase_started IS NOT NULL OR held='erased'")).rows : []);
+  } catch (error) { if ((error as { code?: string }).code === '3D000') return []; throw error; }
+}
+/**
+ * An account that was erased after the backup is back with it. It comes back shut: its links do not work and nothing of it goes out.
+ * The operator decides whether it is erased again, because sometimes it is the reason for the restore.
+ * Done at the last moment, when the service is off, so that no erase is missed.
+ */
+async function keepShut(client: pg.Client) {
+  if (!(await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present) return;
+  for (const { account_id, product_id, closed_at, closed_by, requests } of await erasedAccounts()) {
+    const { rowCount } = await client.query(`INSERT INTO esign.closures(account_id,product_id,closed_at,closed_by,requests,settled,held) SELECT $1,$2,$3,$4,$5,true,'erased' FROM esign.accounts WHERE account_id=$1
+      ON CONFLICT(account_id) DO UPDATE SET settled=true,held='erased',erase_at=NULL WHERE closures.erased_at IS NULL`, [account_id, product_id, closed_at, closed_by, requests]);
+    if (rowCount) await client.query('DELETE FROM esign.jobs WHERE account_id=$1', [account_id]);
+  }
+}
+
 export const migrateDatabase = (name?: string) => withAdmin(async client => {
   const version = await schemaVersion(client);
   if (version !== null && version > SCHEMA_VERSION) throw new CommandError('This database was made by a newer version of the service');
   await migrate(client, serviceDatabaseRole(process.env.DATABASE_URL));
   // A job that was being worked on when a backup was made would wait ten minutes for a worker that is not there any more.
-  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL; ' + END_SIGN_INS + ';' + STOP_BATCHES);
+  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL; ' + END_SIGN_INS + ';' + STOP_BATCHES + ';' + HOLD_ERASURES);
 }, name);
 
 export const listDatabases = () => withSuperuser(async client => (await client.query<{ name: string; bytes: string }>(
@@ -117,6 +139,7 @@ export const listDatabases = () => withSuperuser(async client => (await client.q
 /** Puts `name` in the place of the live database, which gets the name `aside`. Both happen or neither. */
 export async function swapDatabase(name: string, aside: string) {
   if (name !== incoming() && !isAside(name) || !isAside(aside) || name === aside) throw new CommandError('There is no such database');
+  if (await withSuperuser(client => exists(client, name))) await withAdmin(keepShut, name);
   return withSuperuser(async client => {
     await client.query('BEGIN');
     try {
@@ -172,6 +195,11 @@ export async function waiting(database?: string): Promise<string[]> {
       (SELECT count(*)::int FROM esign.batch_rows r WHERE r.account_id=b.account_id AND r.batch_id=b.id AND r.state='waiting') AS waiting
       FROM esign.batches b LEFT JOIN esign.template_versions v ON v.account_id=b.account_id AND v.template_id=b.data->'template'->>'id' AND v.version=(b.data->'template'->>'version')::int
       WHERE b.data->>'state'='running' OR b.data->>'state'='stopped' AND b.data->>'stoppedFor'='restored' ORDER BY b.data->>'createdAt',b.id`)).rows;
+    const closures = (await client.query<{ id: string; name: string; held: string; started: boolean }>(`SELECT a.id,a.data->>'name' AS name,c.held,c.erase_started IS NOT NULL AS started
+      FROM esign.closures c JOIN esign.accounts a ON a.account_id=c.account_id WHERE c.erased_at IS NULL AND c.held IS NOT NULL ORDER BY a.data->>'name',a.id`)).rows;
+    for (const { id, name, held, started } of closures) lines.push(started ? `  HALF ERASED: ${printable(name)}. The backup was made during its erase. Go on with it: osedocsign operator erase-account ${id} 0 --end-file-links`
+      : held === 'erased' ? `  ERASED BEFORE: ${printable(name)} is back with this backup. It is shut and sends nothing. Erase it again: osedocsign operator erase-account ${id} 0 --end-file-links`
+      : `  closed: ${printable(name)}. Its erase was planned when the backup was made and will not happen by itself. If it is still wanted: osedocsign operator erase-account ${id}`);
     for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${{ invite_signer: 'invitation', remind_signer: 'reminder' }[kind] ?? 'result'} to ${printable(email)}: ${printable(title)}`);
     if (people.length > 20) lines.push('  and more');
     for (const { name, person, rows, waiting, running } of batches) lines.push(running ? `  ${plural(waiting, 'document')} of ${printable(name)} to many people, by ${printable(person)}: they go out by themselves, one after another` : `  stopped: ${printable(name)} to many people, by ${printable(person)}: ${waiting} of ${plural(rows, 'document')} not sent. Only this person or software can send the rest.`);
@@ -187,6 +215,7 @@ const DescriptionSchema = z.object({
   keys: z.array(z.object({ id: z.string(), label: text, account: text, revoked: z.boolean() })), endpoints: z.array(z.object({ id: z.string(), url: text })),
   requests: z.array(z.object({ id: z.string(), status: text })), documents: z.array(z.object({ id: z.string() })), deletions: z.array(z.object({ id: z.string(), kind: z.string() })),
   looks: z.array(z.object({ id: z.string(), account: text, look: z.string() })),
+  closures: z.array(z.object({ id: z.string(), account: text, erased: z.boolean() })).default([]), templates: z.array(z.object({ id: z.string() })).default([]), accounts: z.array(z.object({ id: z.string(), name: text })).default([]),
   people: z.array(z.object({ id: z.string(), email: text, name: text, account: text, role: text, removed: z.boolean(), devices: z.array(z.string()) })),
 });
 export type Description = z.infer<typeof DescriptionSchema>;
@@ -201,7 +230,12 @@ export const describeDatabase = (name?: string): Promise<Description> => withAdm
   const looks = Boolean((await client.query("SELECT to_regclass('esign.looks') AS present")).rows[0].present);
   // And one from before 0.13.0 has no people.
   const withPeople = Boolean((await client.query("SELECT to_regclass('esign.members') AS present")).rows[0].present);
+  // And one from before 0.16.0 has no closed accounts.
+  const closures = Boolean((await client.query("SELECT to_regclass('esign.closures') AS present")).rows[0].present), templates = Boolean((await client.query("SELECT to_regclass('esign.templates') AS present")).rows[0].present);
   return {
+    closures: !closures ? [] : await rows("SELECT c.account_id AS id,a.data->>'name' AS account,(c.erased_at IS NOT NULL OR c.erase_started IS NOT NULL OR c.held IS NOT DISTINCT FROM 'erased') AS erased FROM esign.closures c LEFT JOIN esign.accounts a ON a.account_id=c.account_id ORDER BY 1"),
+    accounts: await rows("SELECT id,data->>'name' AS name FROM esign.accounts ORDER BY id"),
+    templates: !templates ? [] : await rows('SELECT id FROM esign.templates'),
     keys: await rows("SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id"),
     endpoints: await rows("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id"),
     deletions: await rows('SELECT kind,id FROM esign.deletions ORDER BY id'),
@@ -230,8 +264,12 @@ export function compareDatabases(before: Description, after: Description): strin
   list('These keys were revoked and will work again. Revoke them again with: osedocsign revoke KEY', [...restored.keys.values()].filter(key => !key.revoked && current.keys.get(key.id)?.revoked).map(key => `${key.id} ${key.account}, ${key.label}`));
   list('These keys were made after the backup and will stop working:', [...current.keys.values()].filter(key => !key.revoked && !restored.keys.has(key.id)).map(key => `${key.id} ${key.account}, ${key.label}`));
   list('These webhooks were deleted and will be back:', [...restored.endpoints].filter(([id]) => !current.endpoints.has(id)).map(([id, url]) => `${id} ${url}`));
-  list('These records were erased and will be back. Erase them again with: osedocsign operator delete-request (or delete-document)',
-    [...current.deletions].filter(([id]) => restored.requests.has(id) || restored.documents.has(id)).map(([id, kind]) => `${kind} ${id}`));
+  list('These records were erased and will be back. Erase them again with: osedocsign operator delete-request (or delete-document, delete-template)',
+    [...current.deletions].filter(([id]) => restored.requests.has(id) || restored.documents.has(id) || after.templates.some(row => row.id === id)).map(([id, kind]) => `${kind} ${id}`));
+  const closedNow = new Map(before.closures.map(row => [row.id, row])), closedThen = new Map(after.closures.map(row => [row.id, row])), names = new Map(after.accounts.map(row => [row.id, row.name]));
+  list('These accounts were erased and will be back, shut. send-waiting says how to erase them again:', before.closures.filter(({ id, erased }) => erased && names.has(id)).map(({ id }) => `${id} ${names.get(id)}`));
+  list('These accounts were closed after the backup and will be open again. Close them again with: osedocsign operator close-account', before.closures.filter(({ id, erased }) => !erased && !closedThen.has(id) && names.has(id)).map(({ id, account }) => `${id} ${account}`));
+  list('These accounts were opened again after the backup and will be closed. Open them with: osedocsign operator reopen-account', after.closures.filter(({ id, erased }) => !erased && !closedNow.has(id) && before.accounts.some(row => row.id === id)).map(({ id, account }) => `${id} ${account}`));
   const looks = new Map(after.looks.map(row => [row.id, row.look]));
   list('The logo and the colour of these accounts will be as they were:', [...before.looks, ...after.looks.filter(row => !before.looks.some(({ id }) => id === row.id))]
     .filter(row => (looks.get(row.id) ?? '') !== (before.looks.find(({ id }) => id === row.id)?.look ?? '')).map(row => `${row.id} ${row.account}`));

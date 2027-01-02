@@ -42,6 +42,10 @@ export const LIMITS = {
   placementMaxHours: 12,
   /** Measured from actual completion. */
   filesLinkDays: 90,
+  /** Between asking for the erase of a closed account and the erase. The operator chooses the days, and can go below the smallest for one account. */
+  eraseDaysMin: 7,
+  eraseDaysDefault: 30,
+  eraseDaysMax: 365,
   /** Largest boxes, in points, so that one person's mark takes up only a small part of a page. `textBoxPt` is for names and dates. */
   signatureBoxPt: { width: 300, height: 120 },
   signatureBoxMinPt: { width: 60, height: 18 },
@@ -187,6 +191,34 @@ export const CustomerAccountSchema = z.object({
   id: idSchema('account'), reference: AccountReferenceSchema, name: z.string(), createdAt: IsoInstantSchema,
 });
 export type CustomerAccount = z.infer<typeof CustomerAccountSchema>;
+
+/** `finish`: requests that are out for signing can be finished until their own end. `cancel`: all of them are cancelled. */
+export const CloseAccountSchema = z.object({ requests: z.enum(['finish', 'cancel']) }).strict();
+export type CloseAccountInput = z.infer<typeof CloseAccountSchema>;
+/** The id and the name again, so that a mixed-up reference erases nobody. `endFileLinks` gives up the download links that signers were promised. */
+export const EraseAccountSchema = z.object({ accountId: idSchema('account'), name: nameSchema, endFileLinks: z.boolean().default(false) }).strict();
+export type EraseAccountInput = z.infer<typeof EraseAccountSchema>;
+/** Where an account stands. After the erase only the id, the three times and the number of documents are left. */
+export const AccountStandingSchema = z.object({
+  id: idSchema('account'),
+  reference: AccountReferenceSchema.nullable(),
+  name: z.string().nullable(),
+  status: z.enum(['open', 'closed', 'erasing', 'erased']),
+  closedAt: IsoInstantSchema.nullable(),
+  /** What happens to requests that were out for signing when it was closed. */
+  requests: z.enum(['finish', 'cancel']).nullable(),
+  /** From then on it is erased and cannot be opened again. Null while nobody asked for that. */
+  eraseAt: IsoInstantSchema.nullable(),
+  erasedAt: IsoInstantSchema.nullable(),
+  /** Requests that were sent, and of these the finished ones and the ones that are still out. */
+  documents: z.number().int(),
+  finished: z.number().int().nullable(),
+  open: z.number().int().nullable(),
+  lastSentAt: IsoInstantSchema.nullable(),
+  /** Until when signers were promised that they can download finished documents. */
+  fileLinksUntil: IsoInstantSchema.nullable(),
+});
+export type AccountStanding = z.infer<typeof AccountStandingSchema>;
 
 // --- languages of the people who sign -----------------------------------------
 

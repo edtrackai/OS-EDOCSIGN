@@ -2,6 +2,7 @@ import { translateDatabaseError, translateDriverError } from './errors.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
 import { addLooks } from './looks.js';
+import { addClosures, closureTables, closureTx, isGone, LONG } from './closures.js';
 import { emailShares } from '../batches/check.js';
 import { BATCH_TABLES, batchCleanUp, batchFunctions, batchIndexes, batchRights, batchTables, batchTx, deleteBatch, forgetBatchRow } from './batches.js';
 import { MEMBER_TABLES, memberCleanUp, memberFunctions, memberIndexes, memberRights, memberStanding, memberTables, memberTx } from './members.js';
@@ -11,7 +12,7 @@ import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
 const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions', ...MEMBER_TABLES, ...BATCH_TABLES];
@@ -53,6 +54,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE TABLE IF NOT EXISTS esign.rate_limits (id text PRIMARY KEY, started timestamptz NOT NULL, hits integer NOT NULL);
       ${memberTables}
       ${batchTables}
+      ${closureTables}
     `);
     const version = (await admin.query('SELECT version FROM esign.schema_version')).rows[0]?.version;
     if (version !== undefined && !(Number.isInteger(version) && version >= 1 && version <= SCHEMA_VERSION)) throw new Error('Unsupported database schema version: ' + version);
@@ -122,13 +124,13 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ['find_key', 'h text', 'jsonb', "SELECT data FROM esign.keys WHERE data->>'keyHash'=h LIMIT 1"],
       // Only what is needed to refuse a session whose key stopped working. The key's own hash stays out.
       ...(['code','token'] as const).map(kind=>['find_office_'+kind, 'h text', 'jsonb', `SELECT jsonb_build_object('session',s.data,
-          'key',CASE WHEN k.data ?& ARRAY['revokedAt','expiresAt'] THEN jsonb_build_object('revokedAt',k.data->'revokedAt','expiresAt',k.data->'expiresAt') END,${memberStanding})
+          'key',CASE WHEN k.data ?& ARRAY['revokedAt','expiresAt'] THEN jsonb_build_object('revokedAt',k.data->'revokedAt','expiresAt',k.data->'expiresAt') END,'closed',EXISTS(SELECT 1 FROM esign.closures c WHERE c.account_id=s.account_id),${memberStanding})
         FROM esign.office_sessions s LEFT JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ...memberFunctions,
       ...batchFunctions,
-      ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
-      ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
-      ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n
+      ['find_account', 'r text', 'text', `SELECT account_id FROM esign.requests q WHERE id=r AND NOT ${isGone('q.account_id')} LIMIT 1`],
+      ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT account_id,id FROM esign.requests q WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n AND NOT ${isGone('q.account_id')} ORDER BY data->'request'->>'expiresAt' LIMIT l`],
+      ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n AND NOT EXISTS(SELECT 1 FROM esign.closures c WHERE c.account_id=q.account_id)
         AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='remind_signer' AND j.account_id=q.account_id AND j.data->>'requestId'=q.id)
         -- Reads the queue once. In a loop it would read it again for each request, which took longer than allowed after a rush of thousands.
         ORDER BY q.data->>'remindAt' LIMIT l`,'SET enable_nestloop=off'],
@@ -161,7 +163,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
             WHERE NOT j.failed AND j.data->>'kind'=a.kind AND j.account_id=a.account_id
               AND j.due<=(SELECT n FROM timepoint) AND (j.lease IS NULL OR j.lease<=(SELECT n FROM timepoint))
             ORDER BY j.due,j.id LIMIT l FOR UPDATE OF j SKIP LOCKED
-          ) j WHERE a.due<=(SELECT n FROM timepoint)
+          ) j WHERE a.due<=(SELECT n FROM timepoint) AND NOT ${isGone('a.account_id')}
         ), ranked AS (
           SELECT c.id,c.due,c.tries,c.max_attempts,coalesce(live.leases,0)+row_number() OVER (PARTITION BY c.account_id ORDER BY c.due,c.id)-1 AS priority
           FROM candidates c LEFT JOIN live ON live.account_id=c.account_id
@@ -222,6 +224,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
         REVOKE ALL ON FUNCTION esign.${name} FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION esign.${name} TO ${role};`);
     }
+    await addClosures(admin,role);
     await admin.query('COMMIT');
   } catch (error) {
     await admin.query('ROLLBACK');
@@ -347,6 +350,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
   return {
     ...memberTx(q,account),
     ...batchTx(q,account),
+    ...closureTx(q,(sql,args)=>query(client,sql,args,LONG.answer),account),
     async getAccount(){
       const record=await get('accounts',account);
       if(!record)throw new EsignError('not_found');
@@ -374,6 +378,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async findCustomer(reference){
       return (await q("SELECT data->>'customerId' AS id FROM esign.customers WHERE id=$1",[reference])).rows[0]?.id??null;
     },
+    async findReference(customerId){return (await q("SELECT id FROM esign.customers WHERE data->>'customerId'=$1",[customerId])).rows[0]?.id??null;},
     async addCustomer(reference,customer){
       const added=await q('INSERT INTO esign.customers(account_id,id,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[account,reference,{customerId:customer.id}]);
       // The other call has finished by now, because the insert waited for it.
@@ -598,6 +603,9 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async completeClaim(id,attempt) { return (await call('complete_owned_claim',[id,attempt])).rows[0]?.complete_owned_claim; },
     async failClaim(id,attempt,error,retryDelaySeconds) { return (await call('fail_owned_claim',[id,attempt,error,retryDelaySeconds])).rows[0]?.fail_owned_claim; },
     async retryFailedJobs() { return (await call('retry_failed_jobs',[])).rows[0]?.retry_failed_jobs; },
+    async listClosures(limit) { return (await call('closures_to_do',[limit])).rows.map(r=>({accountId:r.account_id as string,erase:r.erase as boolean})); },
+    eraseStep: account => transaction(pool,account,async c => { await query(c,LONG.statement); return (await query(c,'SELECT esign.erase_step($1) AS more',[account],LONG.answer)).rows[0]!.more as boolean; }),
+    async holdErasures() { return (await call('hold_erasures',[])).rows[0]?.hold_erasures; },
     async cleanUp(now) { await call('clean_up',[now]); },
     async hitRateLimit(key,limit,windowSeconds,now) { return (await call('rate',[key,limit,windowSeconds,now])).rows[0]?.rate; },
   };
@@ -788,7 +796,7 @@ export class PendingNoticesError extends EsignError {
 }
 
 /** Count distinct outstanding signers, including leased and permanently failed jobs. */
-export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accountId:string,kind:'request'|'document'|'batch',id:string):Promise<{waiting:number;failed:number}>{
+export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accountId:string,kind:'request'|'document'|'batch'|'template',id:string):Promise<{waiting:number;failed:number}>{
   const result=await admin.query(`SELECT count(*) FILTER(WHERE NOT failed)::int AS waiting,count(*) FILTER(WHERE failed)::int AS failed FROM (
     SELECT r.id,j.data->>'signerId' AS signer,bool_and(j.failed) AS failed
     FROM esign.requests r JOIN esign.jobs j ON j.account_id=r.account_id AND j.data->>'requestId'=r.id
@@ -809,8 +817,29 @@ export async function pendingOutcomeNotices(admin:pg.Client|pg.PoolClient,accoun
   return result.rows[0];
 }
 
-/** An operator with an administrative connection may erase a terminal record. */
-export async function deleteRecord(connection:AdminConnection,accountId:string,kind:'request'|'document'|'batch',id:string,reason:string,confirmation:string,now:string,withoutNotices=false,maximumNotices=Infinity):Promise<void>{
+/** With every version. Documents that were made from it stay as they are, and so does a PDF that one of them uses. Gives how many of these there are. */
+async function deleteTemplate(admin:pg.Client|pg.PoolClient,accountId:string,id:string):Promise<number>{
+  // Waits for whoever uses it at this moment, and whoever comes later finds nothing.
+  if(!(await admin.query('SELECT 1 FROM esign.templates WHERE account_id=$1 AND id=$2 FOR UPDATE',[accountId,id])).rowCount)throw new EsignError('not_found');
+  if((await admin.query("SELECT 1 FROM esign.batches WHERE account_id=$1 AND data->'template'->>'id'=$2 AND data->>'state'<>'finished' LIMIT 1",[accountId,id])).rowCount)
+    throw new EsignError('invalid_state',{issues:[{path:'template',message:'A table of documents that is not finished uses this template. Let it finish, or stop it and erase it with delete-batch. One that was only checked and never sent goes by itself after a day.'}]});
+  const files=(await admin.query("SELECT DISTINCT data->>'documentId' AS id FROM esign.template_versions WHERE account_id=$1 AND template_id=$2 ORDER BY 1",[accountId,id])).rows.map(row=>row.id as string);
+  await admin.query('DELETE FROM esign.template_versions WHERE account_id=$1 AND template_id=$2',[accountId,id]);
+  await admin.query('DELETE FROM esign.templates WHERE account_id=$1 AND id=$2',[accountId,id]);
+  let kept=0;
+  for(const file of files){
+    await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,file]);
+    if((await admin.query("SELECT 1 FROM esign.requests WHERE account_id=$1 AND data->'request'->>'documentId'=$2 LIMIT 1",[accountId,file])).rowCount){kept++;continue;}
+    if((await admin.query("SELECT 1 FROM esign.template_versions WHERE account_id=$1 AND data->>'documentId'=$2 LIMIT 1",[accountId,file])).rowCount)continue;
+    const document=(await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2 RETURNING data',[accountId,file])).rows[0]?.data as StoredDocument|undefined;
+    if(document)await admin.query('DELETE FROM esign.blobs WHERE account_id=$1 AND id=ANY($2::text[])',[accountId,[document.blobKey,document.presentedBlobKey]]);
+  }
+  return kept;
+}
+
+/** An operator with an administrative connection may erase a terminal record. Gives how many PDFs of a template had to stay. */
+export async function deleteRecord(connection:AdminConnection,accountId:string,kind:'request'|'document'|'batch'|'template',id:string,reason:string,confirmation:string,now:string,withoutNotices=false,maximumNotices=Infinity):Promise<number>{
+  let kept=0;
   if(confirmation!==id||!VoidRequestSchema.safeParse({reason}).success)throw new EsignError('invalid_request');
   const admin=connection instanceof pg.Pool?await connection.connect():connection;
   try{
@@ -841,6 +870,7 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
         await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,documentId]);
       }
     }else if(kind==='batch')await deleteBatch(admin,accountId,id);
+    else if(kind==='template')kept=await deleteTemplate(admin,accountId,id);
     else{
       await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,id]);
       const document=(await admin.query('SELECT data FROM esign.documents WHERE account_id=$1 AND id=$2 FOR UPDATE',[accountId,id])).rows[0]?.data as StoredDocument|undefined;
@@ -849,7 +879,7 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
       if(!withoutNotices&&notices.waiting+notices.failed>0)throw new PendingNoticesError(notices.waiting,notices.failed);
       if((await admin.query("SELECT 1 FROM esign.requests WHERE account_id=$1 AND data->'request'->>'documentId'=$2 LIMIT 1",[accountId,id])).rowCount)throw new EsignError('invalid_state');
       if((await admin.query("SELECT 1 FROM esign.template_versions WHERE account_id=$1 AND data->>'documentId'=$2 LIMIT 1",[accountId,id])).rowCount)
-        throw new EsignError('invalid_state',{issues:[{path:'template',message:'A template uses this PDF. Versions of a template are permanent, also when it was put away, so their PDF cannot be deleted.'}]});
+        throw new EsignError('invalid_state',{issues:[{path:'template',message:'A template uses this PDF. Versions of a template are permanent, also when it was put away, so their PDF cannot be deleted. delete-template erases the whole template with its PDFs.'}]});
       await admin.query('DELETE FROM esign.blobs WHERE account_id=$1 AND id=ANY($2::text[])',[accountId,[document.blobKey,document.presentedBlobKey]]);
       await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,id]);
     }
@@ -858,6 +888,7 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
     await admin.query("UPDATE esign.office_sessions SET data=data-'start' WHERE account_id=$1 AND data ? 'start'",[accountId]);
     await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,$4,$5)',[accountId,kind,id,now,reason.trim()]);
     await admin.query('COMMIT');
+    return kept;
   }catch(error){
     await admin.query('ROLLBACK');throw error;
   }finally{if(connection instanceof pg.Pool)(admin as pg.PoolClient).release();}

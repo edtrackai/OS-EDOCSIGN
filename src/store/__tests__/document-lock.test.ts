@@ -77,7 +77,7 @@ it.skipIf(!databaseUrl).each([false, true])('keeps a created request when creati
     await f.admin.query('LOCK TABLE esign.requests IN SHARE MODE');
     const creation = f.create();
     void creation.catch(() => {});
-    let deletion: Promise<void> | undefined;
+    let deletion: Promise<unknown> | undefined;
     try {
       await f.waitForLock('integration-service', '%INSERT INTO esign.requests%');
       deletion = f.erase();

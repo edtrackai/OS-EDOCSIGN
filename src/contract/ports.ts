@@ -3,6 +3,7 @@
  * interfaces only, so parts can be written, tested and replaced on their own.
  */
 import type {
+  AccountStanding, CloseAccountInput, EraseAccountInput,
   AccountLanguage, AgreedView, ChooseLanguageInput, SaveAccountLanguageInput,
   AccountLook,
   ApiScope,
@@ -374,6 +375,7 @@ export interface FoundOfficeSession {
   key: { revokedAt: string | null; expiresAt: string | null } | null;
   member: Pick<StoredMember, 'role' | 'removedAt'> | null;
   signIn: Omit<StoredSignIn, 'tokenHash'> | null;
+  closed: boolean;
 }
 
 export interface StoredWebhookEndpoint extends WebhookEndpoint {
@@ -454,6 +456,58 @@ export interface IdempotencyRecord {
 
 // --- storage ---------------------------------------------------------------------
 
+/** An account that was closed. The row stays after the erase and has nothing about a person. */
+export interface StoredClosure {
+  accountId: string;
+  /** The account of the software whose customer it is. */
+  productId: string | null;
+  closedAt: string;
+  /** The id of a key, or `operator`. */
+  closedBy: string;
+  requests: CloseAccountInput['requests'];
+  /** Batches and sessions ended, and with `cancel` every request that was out. */
+  settled: boolean;
+  eraseAt: string | null;
+  eraseStarted: boolean;
+  documents: number | null;
+  erasedAt: string | null;
+  /** Set by a restore: an erase that has to be asked for again, or an account that was erased before the restore. */
+  held: 'planned' | 'erased' | null;
+}
+export type AccountSummary = Pick<AccountStanding, 'fileLinksUntil' | 'lastSentAt' | 'documents'> & { finished: number; open: number };
+export interface ClosureTx {
+  getClosure(): Promise<StoredClosure | null>;
+  /** Stays true until the transaction ends. */
+  isOpen(): Promise<boolean>;
+  closeAccount(requests: CloseAccountInput['requests'], by: string): Promise<'closed' | 'product' | 'missing'>;
+  /** False when it is not closed, or when its erase has begun. */
+  reopenAccount(evenErased: boolean): Promise<boolean>;
+  planErase(input: { name: string; by: string; days: number; endFileLinks: boolean }): Promise<'planned' | 'open' | 'erased' | 'name' | 'product' | 'requests'>;
+  settleClosure(requests: CloseAccountInput['requests']): Promise<void>;
+  summariseAccount(): Promise<AccountSummary>;
+  /** Every office session, sign-in and code of the account. */
+  endAllAccess(now: string): Promise<void>;
+  listUnfinished(limit: number): Promise<string[]>;
+  listRunning(): Promise<string[]>;
+}
+
+/** Closing, opening again and erasing. `by` is the product's key or the operator. Everything can be repeated. */
+export interface AccountService {
+  find(caller: Caller, reference: string): Promise<AccountStanding>;
+  close(caller: Caller, reference: string, input: CloseAccountInput): Promise<AccountStanding>;
+  reopen(caller: Caller, reference: string): Promise<AccountStanding>;
+  erase(caller: Caller, reference: string, input: EraseAccountInput): Promise<AccountStanding>;
+  isClosed(accountId: string): Promise<boolean>;
+  forOperator: {
+    find(accountId: string): Promise<AccountStanding>;
+    close(accountId: string, input: CloseAccountInput): Promise<AccountStanding>;
+    reopen(accountId: string): Promise<AccountStanding>;
+    erase(accountId: string, input: Omit<EraseAccountInput, 'accountId'> & { days: number }): Promise<AccountStanding>;
+  };
+  /** Goes on with what closed accounts still need. True when there is more to do at once. */
+  work(signal?: AbortSignal): Promise<boolean>;
+}
+
 /**
  * One account's data. Everything inside one `forAccount` call commits together or
  * not at all.
@@ -463,7 +517,7 @@ export interface IdempotencyRecord {
  * is different must throw. The database enforces the same rule itself, so a wrong
  * query still cannot cross accounts.
  */
-export interface AccountTx extends MemberTx, BatchTx {
+export interface AccountTx extends MemberTx, BatchTx, ClosureTx {
   getAccount(): Promise<StoredAccount>;
   renameAccount(name: string): Promise<void>;
   /** Null for English. */
@@ -475,6 +529,8 @@ export interface AccountTx extends MemberTx, BatchTx {
   readLogo(): Promise<Uint8Array | null>;
   /** The id of the customer's account this account's software calls `reference`. */
   findCustomer(reference: string): Promise<string | null>;
+  /** The other way round. */
+  findReference(customerId: string): Promise<string | null>;
   /** Makes `account` for the reference, unless another call was first. Returns the id of the one that counts. */
   addCustomer(reference: string, account: StoredAccount): Promise<string>;
   insertApiKey(key: StoredApiKey): Promise<void>;
@@ -629,6 +685,12 @@ export interface SystemStore {
   failClaim(jobId: string, attempt: number, error: string, retryDelaySeconds: number | null): Promise<boolean>;
   /** Makes every permanently failed job due again, for an operator who has fixed the cause. Returns how many. */
   retryFailedJobs(): Promise<number>;
+  /** Closed accounts that need something: batches and requests to stop, or the erase whose time has come. */
+  listClosures(limit: number): Promise<{ accountId: string; erase: boolean }[]>;
+  /** One small step of an erase whose time has come. False when there is nothing to do for now. Can be repeated after a crash. */
+  eraseStep(accountId: string): Promise<boolean>;
+  /** After a restore: every planned erase has to be asked for again. Returns how many there were. */
+  holdErasures(): Promise<number>;
   /** Deletes rate-limit windows, office sessions, sign-ins and their codes older than a day and idempotency records older than 30 days. */
   cleanUp(now: string): Promise<void>;
 
@@ -823,6 +885,8 @@ export interface SigningService {
   /** Office screens. Each needs `caller.person`, and a sender can only reach their own records. */
   createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
   createOfficeDraftFromTemplate(caller: Caller, input: OfficeTemplateDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
+  /** The presented PDF, also when no request uses it. */
+  readDocumentFile(caller: Caller, documentId: string): Promise<FileDownload>;
   /** The presented PDF of a document, for a manager who places the boxes of a template. */
   readOfficeDocument(caller: Caller, documentId: string): Promise<FileDownload>;
   getOfficeRequest(caller: Caller, requestId: string): Promise<OfficeRequest>;
@@ -860,6 +924,8 @@ export interface SigningService {
   runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal, tries?: number): Promise<void>;
   runFinalise(job: FinaliseJob, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
+  /** Cancels one request that is out for signing, because its account was closed. */
+  cancelForClosure(accountId: string, requestId: string, by: string): Promise<void>;
   /** Puts due reminders into the queue. Returns how many. */
   remindDue(limit: number): Promise<number>;
 }

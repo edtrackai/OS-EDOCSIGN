@@ -51,6 +51,8 @@ export function createClient({ baseUrl, apiKey, account }) {
         headers: { 'content-type': 'application/pdf', ...once(key) },
       }),
     getDocument: (id) => call('GET', `/v1/documents/${id}`),
+    /** Its PDF, also when it was only uploaded for a template. */
+    documentFile: (id) => call('GET', `/v1/documents/${id}/file`, { raw: true }),
     createRequest: (input, key) => call('POST', '/v1/signature-requests', { json: input, headers: once(key) }),
     /** `input.template` is `{ id }` or `{ reference }`, and `input.people` has one `{ role, name, email }` for each role. `input.values` has the texts for its blanks, by key. */
     createRequestFromTemplate: (input, key) => call('POST', '/v1/signature-requests/from-template', { json: input, headers: once(key) }),
@@ -79,10 +81,17 @@ export function createClient({ baseUrl, apiKey, account }) {
     archiveTemplate: (id) => call('POST', `/v1/templates/${id}/archive`),
     restoreTemplate: (id) => call('POST', `/v1/templates/${id}/restore`),
     saveAccount: (reference, name) => call('PUT', `/v1/accounts/${encodeURIComponent(reference)}`, { json: { name } }),
-    /** One colour such as `#174a80`, or null to take it away. */
+    /** Keep `id` of the answer: after an erase, only that finds what is left of the account. */
+    getAccount: (reference) => call('GET', `/v1/accounts/${encodeURIComponent(reference)}`),
+    /** A customer leaves: nothing new from now on. `requests` is 'finish' or 'cancel', for what is still out for signing. */
+    closeAccount: (reference, requests) => call('POST', `/v1/accounts/${encodeURIComponent(reference)}/close`, { json: { requests } }),
+    reopenAccount: (reference) => call('POST', `/v1/accounts/${encodeURIComponent(reference)}/reopen`),
+    /** `input` is `{ accountId, name }`, as the service knows them. It happens later: see `eraseAt` in the answer. */
+    eraseAccount: (reference, input) => call('POST', `/v1/accounts/${encodeURIComponent(reference)}/erase`, { json: input }),
     getAccountLanguage: () => call('GET', '/v1/account/language'),
     /** For the people who sign: 'en-GB', or one of `available` in the answer. */
     saveAccountLanguage: (language) => call('PUT', '/v1/account/language', { json: { language } }),
+    /** One colour such as `#174a80`, or null to take it away. */
     saveLook: (accentColor) => call('PUT', '/v1/account/look', { json: { accentColor } }),
     getLook: () => call('GET', '/v1/account/look'),
     /** `png` has the bytes of a PNG picture. */

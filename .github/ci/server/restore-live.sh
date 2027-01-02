@@ -60,3 +60,21 @@ server export --plain "$space/other.backup"
 folder=$space/server
 refuses 'This backup belongs to https://other.example.com' server restore "$space/other.backup" --confirm "$address"
 client same last
+
+step 'A customer leaves after a backup, and the backup brings them back shut'
+server backup
+# shellcheck disable=SC2012 # The script chose these names.
+backup=$(ls -t "$folder"/backups/manual-*.backup | head -n 1)
+name=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT data->>'name' FROM esign.accounts WHERE id='$account'")
+refuses 'Close the account first' server operator erase-account "$account" 0 --confirm "$name"
+server operator close-account "$account" cancel
+refuses 'not the name' server operator erase-account "$account" 0 --end-file-links --confirm wrong
+server operator erase-account "$account" 0 --end-file-links --confirm "$name" | tee "$space/said"
+grep -q 'Documents that were sent: ' "$space/said"
+grep -q 'The account was erased' "$space/said"
+server restore "$backup" --confirm "$address" | tee "$space/said"
+grep -A1 'were erased and will be back, shut' "$space/said" | grep "$account"
+server send-waiting --confirm 'the old server is off' | grep "ERASED BEFORE: $name"
+server operator erase-account "$account" 0 --end-file-links --confirm "$name"
+server operator closed-accounts | grep "^$account  erased"
+server status

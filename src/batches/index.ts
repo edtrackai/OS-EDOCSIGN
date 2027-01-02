@@ -52,6 +52,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     return batch;
   };
   const start = async (tx: AccountTx, batch: StoredBatch, action: 'confirmed' | 'continued', caller: Caller, confirmedBy: string, origin: RequestOrigin) => {
+    if (!await tx.isOpen()) throw new EsignError('account_closed');
     await tx.assertBatchStart(BATCH_LIMITS.running);
     const actor = actorOf(caller), at = now();
     Object.assign(batch, { state: 'running', round: batch.round + 1, confirmed: { ...actor, at, ip: origin.ip, userAgent: origin.userAgent, agreedBy: confirmedBy }, waiting: null, stoppedFor: null, endedAt: null } satisfies Partial<StoredBatch>);
@@ -68,6 +69,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
   };
   /** Asked again for each row. What is missing never reads as "still allowed". */
   const ended = async (tx: AccountTx, { id, confirmed }: StoredBatch): Promise<BatchStopReason | null> => {
+    if (!await tx.isOpen()) return 'account_closed';
     const standing = await tx.batchStanding(id), key = standing?.key, member = standing?.member;
     if (confirmed?.apiKeyId) return key && key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > time()) ? null : 'key_ended';
     return confirmed?.person && confirmed.signedInWith && member && member.removedAt === null ? null : 'person_removed';
@@ -281,6 +283,12 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
         if (batch?.state === 'running') { await halt(tx, batch, 'restored'); count++; }
       });
       return count;
+    },
+    async stopAccount(accountId) {
+      for (const id of await store.forAccount(accountId, tx => tx.listRunning())) await store.forAccount(accountId, async tx => {
+        const batch = await tx.lockBatch(id);
+        if (batch?.state === 'running') await halt(tx, batch, 'account_closed');
+      });
     },
     async wakeIdle(limit) {
       let count = 0;

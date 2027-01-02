@@ -34,7 +34,7 @@ export interface StoredBatch {
   /** Who started, stopped and continued it. The evidence of a request cannot hold that, because it is not about one request. */
   history: ({ action: 'confirmed' | 'stopped' | 'continued' | 'finished'; at: string } & Partial<BatchActor>)[];
 }
-export type BatchStopReason = ErrorCode | 'key_ended' | 'person_removed' | 'restored';
+export type BatchStopReason = ErrorCode | 'key_ended' | 'person_removed' | 'restored' | 'account_closed';
 export interface BatchActor {
   apiKeyId: string | null;
   /** As in `Caller`. */
@@ -177,6 +177,8 @@ export interface BatchService {
    * every running batch stops, and a person decides. Gives how many there were.
    */
   stopAll(): Promise<number>;
+  /** Everything that runs in an account that was closed. */
+  stopAccount(accountId: string): Promise<void>;
   /** Goes on with running batches that lost their job. Returns how many. */
   wakeIdle(limit: number): Promise<number>;
 }

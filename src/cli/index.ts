@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
-import { databaseConnection } from '../config/index.js';
+import { databaseConnection, eraseAfterDays } from '../config/index.js';
 import { showCode } from '../sign-in/codes.js';
 import { ApiScopeSchema, EsignError, idSchema, LIMITS, MemberInputSchema, OfficeRoleSchema, VoidRequestSchema, SaveAccountSchema, type ApiKeyService, type Clock, type MemberService, type OfficeRole, type SystemStore } from '../contract/index.js';
 
@@ -135,11 +135,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     }
     const {createPostgresStore,deleteRecord,pendingOutcomeNotices,PendingNoticesError}=await import('../store/index.js');
     const {realClock,realIds}=await import('../lifecycle/index.js');
-    if(args[0]==='delete-request'||args[0]==='delete-document'||args[0]==='delete-batch'){
+    if(args[0]==='delete-request'||args[0]==='delete-document'||args[0]==='delete-batch'||args[0]==='delete-template'){
       const [command,account,id,reason,option]=args;
-      const kind=command==='delete-request'?'request':command==='delete-batch'?'batch':'document';
+      const kind=command==='delete-request'?'request':command==='delete-batch'?'batch':command==='delete-template'?'template':'document';
       if((args.length!==4&&!(args.length===5&&option==='--without-notices'))||!idSchema('account').safeParse(account).success||!idSchema(kind).safeParse(id).success||!VoidRequestSchema.safeParse({reason}).success)
-        throw new CommandError('Usage: node dist/cli/index.js delete-request|delete-document|delete-batch ACCOUNT_ID ID REASON [--without-notices]');
+        throw new CommandError('Usage: node dist/cli/index.js delete-request|delete-document|delete-batch|delete-template ACCOUNT_ID ID REASON [--without-notices]');
       let connectionString:string;
       try{connectionString=databaseConnection('ADMIN_DATABASE_URL');}
       catch(error){throw new CommandError((error as Error).message);}
@@ -156,7 +156,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
         try{confirmation=await prompt.question('Type the record ID to confirm permanent deletion: ');}
         finally{prompt.close();}
         if(confirmation!==id)throw new CommandError('Deletion cancelled');
-        await deleteRecord(admin,account!,kind,id!,reason!,confirmation,realClock.now().toISOString(),override,count);
+        const kept=await deleteRecord(admin,account!,kind,id!,reason!,confirmation,realClock.now().toISOString(),override,count);
+        if(kept)console.log(`${kept} ${kept===1?'PDF':'PDFs'} of the template stayed, because documents were made from ${kept===1?'it':'them'}.`);
       }catch(error){if(error instanceof EsignError&&error.issues)throw new CommandError(error.issues.map(issue=>issue.message).join('\n'));throw error;}
       finally{await admin.end();}
       console.log('Record deleted.');return;
@@ -166,7 +167,13 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     catch(error){throw new CommandError((error as Error).message);}
     const store=await createPostgresStore(connectionString);
     try{
-      if(args[0]==='reissue-links'){
+      const {ACCOUNT_COMMANDS,runAccountCommand}=await import('./accounts.js');
+      if((ACCOUNT_COMMANDS as readonly string[]).includes(args[0]!)){
+        let settings:{adminUrl:string;eraseAfterDays:number};
+        try{settings={adminUrl:args[0]==='closed-accounts'||args.at(-1)==='--again'?databaseConnection('ADMIN_DATABASE_URL'):'',eraseAfterDays:eraseAfterDays()};}
+        catch(error){throw new CommandError((error as Error).message);}
+        await runAccountCommand(args,{store,clock:realClock,...settings});
+      }else if(args[0]==='reissue-links'){
         if(args.length!==1)throw new CommandError('Usage: node dist/cli/index.js reissue-links');
         const encoded=process.env.LINK_KEY??'';
         const key=Buffer.from(encoded,'base64');
