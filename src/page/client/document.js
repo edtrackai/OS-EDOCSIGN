@@ -1,6 +1,6 @@
 import { getDocument, PDFWorker } from './pdf/pdf.mjs';
 import { element, button, control } from './dom.js';
-import { percentages, sha256 } from './logic.js';
+import { percentages, point, sha256 } from './logic.js';
 import { navigationState, readingProgress, pageReadable, readingText, recommendedZoom, zoomLevels, pageRenderBudget } from './reading.js';
 import { isHarmlessPdfWarning } from './pdf-warnings.js';
 import { readTab, writeTab } from './session.js';
@@ -107,8 +107,8 @@ function printedLayer(parent,info,items) {
   parent.append(svg);
 }
 
-/** `printed` gives the texts and ticks that somebody filled in. */
-export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,printed=()=>[]) {
+/** `printed` gives the texts and ticks that somebody filled in. `tapped` gets the box of the signer that was pressed on the page. */
+export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,printed=()=>[],tapped) {
   const section = element('section',undefined,parent);
   element('h2','Document pages',section);
   let current=1, loading=false, failed=false, selected=null, rendered=false, zoomIndex=0;
@@ -116,37 +116,41 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   let extractedItems=[],lastTinyText='';
   const budget=pageRenderBudget();
   const progress = readingProgress(pages.length,progressKey ? readTab(progressKey,[]) : []);
-  const label = element('p','',section);
+  // Read out in full. On the screen it is the line between the arrows, and a note when there is something to do.
+  const label = element('p','',section);label.className='heard';
   label.setAttribute('role','status');
-  const navItems=[];
-  function navigation(parent) {
-    const nav=element('div',undefined,parent);nav.className='actions';
-    const prev=button('Previous page',nav,()=>navigate('previous',current-1));
-    const next=button('Next page',nav,()=>navigate('next',current+1));
-    const unread=button('Next unread page',nav,()=>{const n=progress.nextUnread(current);if(n!==null)show(n);});
-    const retry=button('Retry page',nav,()=>navigate('retry',current));
-    retry.addEventListener('blur',()=>{if(!failed)retry.hidden=true;});
-    const jump=control(nav,'Page number','input','number');
-    jump.min='1';jump.max=String(pages.length);jump.step='1';jump.value='1';
-    const go=button('Go to page',nav,()=>show(Number(jump.value)));
-    jump.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();show(Number(jump.value));}});
-    navItems.push({prev,next,unread,retry,jump,go});
-  }
-  navigation(section);
-  const zoom=element('div',undefined,section);zoom.className='actions';
+  const nav=element('div',undefined,section);nav.className='pager';
+  const arrow=(text,name,action)=>{const node=button(text,nav,action);node.setAttribute('aria-label',name);node.hidden=pages.length===1;return node;};
+  const prev=arrow('←','Previous page',()=>navigate('previous',current-1));
+  const where=element('span','',nav);where.setAttribute('aria-hidden','true');
+  const next=arrow('→','Next page',()=>navigate('next',current+1));
+  const more=button('More',nav,()=>{rare.hidden=!rare.hidden;more.setAttribute('aria-expanded',String(!rare.hidden));});more.className='more';
+  // Everything that is needed now and then.
+  const rare=element('div',undefined,section);rare.className='rare';rare.hidden=!editable;more.setAttribute('aria-expanded',String(editable));
+  const note=element('p','',section);note.className='note';note.setAttribute('aria-hidden','true');
+  const offers=element('div',undefined,section);offers.className='actions offers';
+  const retry=button('Retry page',offers,()=>navigate('retry',current));
+  const readable=button('Make text readable',offers,()=>{if(rendered&&!loading)resize(recommendedZoom(smallest,fitDensity(),zoomIndex));});
+  const whole=button('Show the whole page',offers,()=>resize(0));
+  // A button never disappears while it has the focus.
+  for(const node of [retry,readable,whole])node.addEventListener('blur',()=>updateNavigation(node));
+  const jumps=element('div',undefined,rare);jumps.className='actions';
+  const unread=button('Next unread page',jumps,()=>{const n=progress.nextUnread(current);if(n!==null)show(n);});
+  const jump=control(jumps,'Page number','input','number');
+  jump.min='1';jump.max=String(pages.length);jump.step='1';jump.value='1';
+  button('Go to page',jumps,()=>show(Number(jump.value)));
+  jump.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();show(Number(jump.value));}});
+  const zoom=element('div',undefined,rare);zoom.className='actions';
   const smaller=button('Zoom out',zoom,()=>resize(Math.max(0,zoomIndex-1)));
   const zoomLabel=element('span','Fit to width',zoom);zoomLabel.setAttribute('role','status');
   const larger=button('Zoom in',zoom,()=>resize(Math.min(zoomLevels.length-1,zoomIndex+1)));
-  const readable=button('Make text readable',zoom,()=>{if(rendered&&!loading)resize(recommendedZoom(smallest,fitDensity(),zoomIndex));});
-  element('span','Use Zoom out to shrink the page again.',zoom);
   const frame=element('div',undefined,section);
   frame.className='page-frame';frame.tabIndex=0;
   frame.setAttribute('role','region');frame.setAttribute('aria-label','Scrollable document page');
   const page=element('div',undefined,frame);page.className='page';
   const tiny=element('div',undefined,section);tiny.hidden=true;tiny.className='small-text';
   element('h3','Text too small to read at this zoom',tiny);
-  const tinyFull=element('p','',tiny);tinyFull.className='transcript';
-  navigation(section);
+  const tinyFull=element('p','',tiny);tinyFull.className='transcript';tinyFull.tabIndex=0;
   const text=element('details',undefined,section);
   element('summary','Read page text',text);
   element('p','This text comes from the file and can differ from the picture. If you cannot read the document, ask the sender for a readable version before agreeing.',text);
@@ -161,18 +165,21 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
     smaller.setAttribute('aria-disabled',String(zoomIndex===0));
     larger.setAttribute('aria-disabled',String(zoomIndex===zoomLevels.length-1));
   }
-  function updateNavigation() {
+  function say(place,hint='') {
+    label.textContent=place+hint;
+    where.textContent=pages.length===1?'1 page':current+' of '+pages.length;
+    // The button to make the text readable says enough.
+    note.textContent=rendered?progress.snapshot().includes(current)?hint:'':place;
+  }
+  function updateNavigation(left) {
     const state=navigationState(current,pages.length,loading,failed);
-    readable.setAttribute('aria-disabled',String(!rendered||loading||recommendedZoom(smallest,fitDensity(),zoomIndex)===zoomIndex));
-    for(const {prev,next,unread,retry,jump,go} of navItems) {
-      prev.setAttribute('aria-disabled',String(!state.previous));
-      next.setAttribute('aria-disabled',String(!state.next));
-      retry.setAttribute('aria-disabled',String(!state.retry));
-      retry.hidden=!failed && document.activeElement!==retry;
-      unread.setAttribute('aria-disabled',String(!progress.remaining));
-      if (document.activeElement!==jump) jump.value=String(current);
-      go.setAttribute('aria-disabled','false');
-    }
+    const offer=(node,possible)=>{node.setAttribute('aria-disabled',String(!possible));node.hidden=!possible&&(node===left||document.activeElement!==node);};
+    offer(readable,rendered&&!loading&&recommendedZoom(smallest,fitDensity(),zoomIndex)!==zoomIndex);
+    offer(whole,zoomIndex>0);offer(retry,state.retry);
+    prev.setAttribute('aria-disabled',String(!state.previous));
+    next.setAttribute('aria-disabled',String(!state.next));
+    unread.setAttribute('aria-disabled',String(!progress.remaining));
+    if (document.activeElement!==jump) jump.value=String(current);
   }
   function navigate(action,number) {
     if(navigationState(current,pages.length,loading,failed)[action]) show(number);
@@ -190,7 +197,7 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
       if(box.page!==current)continue;
       const node=element('div',undefined,page);
       node.className='box'+(box.other?' other-box':'')+(box===selected?' selected':'')+(editable?' editable':'');
-      node.dataset.box=String(index);node.setAttribute('aria-hidden','true');
+      node.dataset.box=String(index);node.setAttribute('aria-hidden','true');if(tapped&&!box.other)node.classList.add('open');
       // The number would cover what somebody filled in.
       if(!items.some(item=>item.x>=box.x&&item.x<box.x+box.width&&item.y>=box.y&&item.y<=box.y+box.height))element('span',String(index+1),node).className='box-label';
       const rect=percentages(box,pages[current-1]);
@@ -208,7 +215,7 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   }
   function failure() {
     progress.invalidate();rendered=false;failed=true;
-    label.textContent='Page could not be displayed completely. Check your connection and retry the page or reload. If it still fails, ask the sender for a new PDF.';
+    say('Page could not be displayed completely. Check your connection and retry the page or reload. If it still fails, ask the sender for a new PDF.');
     updateNavigation();notify();
   }
   function cssScale() { return page.getBoundingClientRect().width/pages[current-1].widthPt; }
@@ -227,9 +234,8 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
     const density=cssScale();
     updateReadingText(density);
     if (pageReadable(smallest,density,zoomIndex>0,sharp)) progress.record(current,true);
-    label.textContent='Page '+current+' of '+pages.length+'. '+progress.remaining+' unread.'+
-      (progress.snapshot().includes(current)?'':' Zoom in until the text is readable.')+
-      (lastTinyText?' Small text is written below the page.':'');
+    say('Page '+current+' of '+pages.length+'. '+progress.remaining+' unread.',(progress.snapshot().includes(current)?'':' Zoom in until the text is readable.')+
+      (lastTinyText?' Small text is written below the page.':''));
     updateNavigation();notify();
   }
   // Render the visible part at screen density. The bounded preview underneath
@@ -269,11 +275,18 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
     }
   }
   function scheduleTile() { clearTimeout(timer);timer=setTimeout(renderTile,100); }
+  // For fingers and mice only: everything in a box can be reached in the form as well.
+  if(tapped)page.addEventListener('click',event=>{
+    if(!rendered)return;
+    const at=point(event.clientX,event.clientY,page.getBoundingClientRect(),pages[current-1]),near=10/cssScale();
+    const hit=room=>boxes().find(box=>!box.other&&box.page===current&&at.x>=box.x-room&&at.x<=box.x+box.width+room&&at.y>=box.y-room&&at.y<=box.y+box.height+room);
+    const box=hit(0)??hit(near);if(box)tapped(box);
+  });
   frame.addEventListener('scroll',scheduleTile);
   const observer=new ResizeObserver(()=>{if(rendered){updateReadingText();updateNavigation();scheduleTile();}});observer.observe(frame);
   async function draw(number) {
     current=number;loading=true;rendered=false;clearTimeout(timer);
-    label.textContent='Loading page '+number;updateNavigation();notify();
+    say('Loading page '+number);updateNavigation();notify();
     clearCanvas(tile);clearCanvas(preview);tile=preview=undefined;
     source?.cleanup();source=undefined;page.replaceChildren();transcript.textContent='';
     extractedItems=[];smallest=null;lastTinyText='';tiny.hidden=true;tinyFull.textContent='';dimensions();
@@ -313,7 +326,23 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   }
   queueMicrotask(()=>pdf.onIncomplete(()=>{if(!disposed)failure();}));
   dimensions();updateNavigation();
-  return {show,page,frame,overlay,select(box){selected=box;overlay();},get current(){return current;},
+  const select=box=>{selected=box;overlay();};
+  return {show,page,frame,overlay,select,more:rare,
+    /** Opens the page of a box and moves it into view, also when the page is enlarged. */
+    async reveal(box) {
+      if((current!==box.page||!rendered)&&!await show(box.page))return false;
+      select(box);
+      const scale=cssScale();
+      frame.scrollTo((box.x+box.width/2)*scale-frame.clientWidth/2,(box.y+box.height/2)*scale-frame.clientHeight/2);
+      frame.scrollIntoView({block:'nearest'});return true;
+    },
+    /** The next thing to do for reading: enlarge this page, or open the next one. */
+    readNext() {
+      const unread=progress.nextUnread(current-1);
+      if(unread===current&&rendered)resize(recommendedZoom(smallest,fitDensity(),zoomIndex));
+      else if(unread!==null)void show(unread);
+      section.scrollIntoView({block:'start'});
+    },get current(){return current;},
     visible() {
       const area=page.getBoundingClientRect(),clip=frame.getBoundingClientRect(),info=pages[current-1],scale=cssScale();
       const x=Math.max(0,clip.left-area.left)/scale,y=Math.max(0,clip.top-area.top)/scale;

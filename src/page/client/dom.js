@@ -22,6 +22,8 @@ export function control(parent, label, tag = 'input', type = 'text') {
   if (tag === 'input') node.type = type;
   return node;
 }
+/** Puts the focus on a field and the field in the middle of the screen, clear of the bar at the bottom. */
+export function goTo(node) { node.focus({ preventScroll: true }); node.scrollIntoView({ block: 'center' }); }
 export function screen(title, message) {
   content.replaceChildren();
   heading.textContent = title;

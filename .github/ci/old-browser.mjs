@@ -91,6 +91,7 @@ try{
   await call('POST','/element/'+nameId+'/clear',{});
   await call('POST','/element/'+nameId+'/value',{text:'Signer'});
   await click('signature consent','Array.from(document.querySelectorAll("input[type=checkbox]")).find(e=>e.getClientRects().length&&!e.checked)');
+  await click('zoom and other rare buttons',button('More'));
   for(let attempt=0;attempt<5;attempt++){
     if(await script('return Boolean('+button('Sign document')+')'))break;
     if(await script('return Boolean('+button('Zoom in')+')'))await click('zoom',button('Zoom in'));

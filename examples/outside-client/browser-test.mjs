@@ -98,7 +98,8 @@ async function open(link, width = 1280, expectedFailures = [], prepare = async (
 }
 
 async function readCurrent(page, remaining) {
-  const status = page.locator('section p[role=status]').first();
+  const status = page.locator('section p[role=status]').first(), more = page.getByRole('button',{name:'More',exact:true});
+  if(await more.getAttribute('aria-expanded')==='false')await more.click();
   await status.filter({hasText:/^Page \d+ of \d+\./}).waitFor();
   for(let attempt=0;attempt<20;attempt++){
     const text=await status.textContent();

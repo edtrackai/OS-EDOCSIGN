@@ -115,7 +115,8 @@ try {
   async function narrow(target=page){const before=target.viewportSize();await target.setViewportSize({width:320,height:800});if(await target.evaluate(()=>document.documentElement.scrollWidth>document.documentElement.clientWidth+1))throw Error('Horizontal overflow at 320px');if(before)await target.setViewportSize(before);}
   async function loaded(target=page){await target.locator('section p[role=status]').first().filter({hasText:/^Page \d+ of \d+\./}).waitFor();}
   async function read(target=page){
-    const status=target.locator('section p[role=status]').first();
+    const status=target.locator('section p[role=status]').first(),more=target.getByRole('button',{name:'More',exact:true});
+    await loaded(target);if(await more.getAttribute('aria-expanded')==='false')await more.click();
     for(let count=0;count<3000;count++){
       await loaded(target);const before=await status.textContent();
       if(before.includes('0 unread'))return;

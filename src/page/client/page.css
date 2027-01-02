@@ -73,3 +73,65 @@ fieldset { max-width: 100%; }
 .hint { margin-block: .25rem; font-size: .9rem; overflow-wrap: anywhere; }
 .issue { margin-block: .25rem; font-weight: 600; }
 .hint:empty, .issue:empty { display: none; }
+
+/* Turning pages takes one line. Read out, the line is a full sentence. */
+.heard { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pager { display: flex; align-items: center; gap: .5rem; }
+.pager span { min-width: 3.5rem; text-align: center; }
+.pager button { min-width: 44px; }
+.pager .more { margin-left: auto; }
+.note { margin-block: .5rem; }
+.note:empty { display: none; }
+.offers { margin-block: 0; }
+.offers button { margin-top: .5rem; }
+.rare { border-block: 1px solid var(--edge); margin-block: .5rem; padding-block: .25rem .75rem; }
+.page-frame { margin-top: .5rem; }
+.box.open { pointer-events: auto; cursor: pointer; }
+/* Small text can be a whole page. It stays in its own frame, unless the screen is low or much enlarged. */
+@media (min-height: 30rem) { .small-text .transcript { max-height: 11rem; overflow: auto; } }
+
+/* The page for signing: phone first, and on a wide screen the document beside what is filled in. */
+.signing-page { --line: #d3dae1; }
+@media (prefers-color-scheme: dark) { .signing-page { --line: #3d4853; } }
+.signing-page body { background: var(--surface); }
+.signing-page h1 { margin-bottom: .25rem; }
+/* The title gets the focus so that it is read out first. Nobody can do anything with it. */
+.signing-page h1:focus { outline: none; }
+.signing-page #status { margin: 0; color: var(--muted); }
+.signing-page #content > p { margin-block: .5rem; }
+.signing section { border: 0; border-top: 1px solid var(--line); border-radius: 0; margin: 0; padding: 1.25rem 0; }
+.signing .reading section { border: 0; padding-block: .5rem; scroll-margin-top: .5rem; }
+.signing .reading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.signing h2 { margin: 0 0 .5rem; }
+.signing .rare { border-color: var(--line); }
+.signing .page-frame { border: 1px solid var(--line); background: #e4e9ee; }
+.signing ul { padding-left: 1.25rem; margin-block: .5rem; }
+.signing .ask { border: 0; margin-block: 1rem; padding: 0; }
+.signing .ask label { margin: 0; }
+/* Close enough to leave the words above readable. */
+.signing input:focus-visible, .signing select:focus-visible { outline-offset: 0; }
+.signing .hint { color: var(--muted); }
+.signing .hint button { min-height: 24px; padding: 0 .25rem; border: 0; text-decoration: underline; background: none; }
+.next-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .6rem; background: var(--surface); border-top: 1px solid var(--line); }
+.next-bar p { margin: 0; font-weight: 600; }
+.next-bar button { flex: none; min-width: 6rem; }
+.next-bar.away { visibility: hidden; }
+/* What gets the focus never stops behind the bar. */
+html.signing-page { scroll-padding-bottom: 6rem; }
+@media (max-width: 40rem) {
+  .signing .page-frame { margin-inline: calc(-1 * clamp(.75rem, 3vw, 2rem)); max-width: none; border-inline: 0; }
+  .signing-page h1 { font-size: 1.3rem; }
+  .signing .actions:not(.offers) .primary { flex: 1; }
+}
+@media (min-width: 79rem) {
+  .signing-page main { max-width: 92rem; }
+  .signing { display: grid; grid-template-columns: minmax(0, 1fr) 25rem; gap: 2rem; align-items: start; }
+  .signing .reading { position: sticky; top: 0; max-height: calc(100vh - 4.5rem); overflow-y: auto; }
+  .signing .steps > section:first-child { border-top: 0; padding-top: .5rem; }
+  .signing .page-frame { max-height: calc(100vh - 9rem); }
+}
+@media (max-height: 30rem) {
+  .next-bar, .signing .reading { position: static; max-height: none; }
+  html.signing-page { scroll-padding-bottom: 0; }
+  .signing .page-frame { max-height: 70vh; }
+}

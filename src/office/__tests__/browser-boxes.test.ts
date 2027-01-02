@@ -51,6 +51,7 @@ async function signer(link: string, width = 390) {
   return page;
 }
 async function readAll(page: Page) {
+  await press(page, 'More');
   for (let n = 1; n <= 3; n++) {
     await page.getByRole('spinbutton', { name: 'Page number' }).first().fill(String(n));
     await page.getByRole('button', { name: 'Go to page' }).first().click();
@@ -58,7 +59,7 @@ async function readAll(page: Page) {
     const readable = page.getByRole('button', { name: 'Make text readable' });
     await until(async () => {
       if (await page.getByText(`Page ${n} of 3. ${3 - n} unread.`).count()) return true;
-      if (await readable.getAttribute('aria-disabled') === 'false') await readable.click();
+      if (await readable.isVisible() && await readable.getAttribute('aria-disabled') === 'false') await readable.click();
       return undefined;
     });
   }

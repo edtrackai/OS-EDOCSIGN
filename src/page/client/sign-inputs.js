@@ -1,4 +1,4 @@
-import { element, button, control } from './dom.js';
+import { element, button, control, goTo } from './dom.js';
 import { answerLength, describeAnswer } from './inputs.js';
 import { errorMessage } from './logic.js';
 import { formIssues } from './form-issues.js';
@@ -23,6 +23,7 @@ export function inputForm(view, call, draft, changed) {
   let section, retry, state, lines = [], checkedAs = null, checking = null;
 
   const answers = () => Object.fromEntries(rows.filter(row => row.input).map(row => [row.input.key, row.value()]));
+  const wanted = row => (!row.input || row.input.required) && (row.value() === false || (typeof row.value() === 'string' && !row.value().trim()));
   const initialsRow = () => rows.find(row => !row.input);
   const given = () => ({ ...(inputs.length ? { answers: answers() } : {}), ...(initialsRow() ? { initials: initialsRow().value() } : {}) });
   /** Ticks are drawn by the page, so they never need the service. */
@@ -58,7 +59,7 @@ export function inputForm(view, call, draft, changed) {
           if (typed() !== asked) continue;
           lines = result.lines; checkedAs = asked;
           show(formIssues(result), false); rows.forEach(describe);
-          state.textContent = result.issues.length ? '' : 'The document above shows what will be printed.';
+          state.textContent = result.issues.length ? '' : 'The document shows what will be printed.';
           return !result.issues.length;
         }
       } catch (error) {
@@ -78,17 +79,18 @@ export function inputForm(view, call, draft, changed) {
   }
   function add(parent, input, rowBoxes, documentView, node, value, hint) {
     const row = { input, node, boxes: rowBoxes, value };
-    const about = element('p', hint, parent); about.className = 'hint';
+    const about = element('p', hint + ' ', parent); about.className = 'hint';
     row.printed = element('p', '', parent); row.printed.className = 'hint';
     row.issue = element('p', '', parent); row.issue.className = 'issue';
     const number = rows.push(row);
     [about, row.printed, row.issue].forEach((part, index) => { part.id = 'answer-' + number + '-' + index; });
     node.setAttribute('aria-describedby', [about.id, row.printed.id, row.issue.id].join(' '));
     let place = -1;
-    const look = button('Show on the page', parent, async () => {
+    const look = button('Show', about, () => {
       place = (place + 1) % rowBoxes.length;
-      if (await documentView.show(rowBoxes[place].page)) { documentView.select(rowBoxes[place]); documentView.frame.scrollIntoView({ block: 'nearest' }); }
+      return documentView.reveal(rowBoxes[place]);
     });
+    node.addEventListener('focus', () => { const here = rowBoxes.find(box => box.page === documentView.current); if (here) documentView.select(here); });
     look.setAttribute('aria-label', 'Show on the page: ' + (input ? input.label : 'Your initials'));
     node.addEventListener(input?.kind === 'checkbox' ? 'change' : 'input', () => edited(row));
     if (input?.kind !== 'checkbox') node.addEventListener('blur', leave);
@@ -98,6 +100,7 @@ export function inputForm(view, call, draft, changed) {
     if (!inputs.length && !ownInitials.length) return;
     section = element('section', undefined, parent);
     element('h2', 'To fill in', section);
+    element('p', 'Fill in everything that does not say it can stay empty.', section);
     element('p', 'Before you start: every signer and the sender get the finished PDF and its certificate. Both show what you fill in here, together with your name.' +
       (view.signers.length > 1 ? ' People who sign after you already see it before they sign. People who sign at the same time as you see it when the document is finished.' : ''), section);
     let next = 0;
@@ -118,15 +121,15 @@ export function inputForm(view, call, draft, changed) {
       node.setAttribute('aria-required', String(required));
       const own = displayed.slice(next, next += input.boxes.length);
       add(ask, input, own, documentView, node, () => kind === 'checkbox' ? node.checked : node.value,
-        (required ? kind === 'checkbox' ? 'Has to be ticked. ' : 'Has to be filled in. ' : 'You can leave this empty. ') +
-        (kind === 'money' ? 'For example 1250.50. ' : '') + (maxLength ? 'Up to ' + maxLength + ' letters. ' : '') + 'It stands on ' + pagesOf(own) + '.');
+        (!required ? 'Can stay empty. ' : kind === 'checkbox' ? 'Has to be ticked. ' : '') +
+        (kind === 'money' ? 'For example 1250.50. ' : '') + (maxLength ? 'Up to ' + maxLength + ' letters. ' : '') + 'On ' + pagesOf(own) + '.');
     }
     if (ownInitials.length) {
       const ask = element('div', undefined, section); ask.className = 'ask';
       const node = control(ask, 'Your initials'); node.maxLength = 20; node.autocomplete = 'off';
       node.value = typeof draft?.initials === 'string' ? draft.initials : view.initials?.proposal ?? '';
       node.setAttribute('aria-required', 'true');
-      add(ask, null, ownInitials, documentView, node, () => node.value, 'You type them once, 1 to 5 letters. They stand on ' + pagesOf(ownInitials) + '.');
+      add(ask, null, ownInitials, documentView, node, () => node.value, '1 to 5 letters, typed once. On ' + pagesOf(ownInitials) + '.');
     }
     state = element('p', '', section); state.setAttribute('role', 'status');
     retry = button('Check again', section, leave); retry.hidden = true;
@@ -134,12 +137,18 @@ export function inputForm(view, call, draft, changed) {
   }
   return {
     boxes, otherBoxes, build, check, show, given,
+    /** Goes to the field of a box on the page, or to the first one that still needs something. */
+    open(box) {
+      const row = box ? rows.find(row => row.boxes.includes(box)) : rows.find(row => wanted(row) || row.node.validity?.badInput || row.issue.textContent) ?? rows[0];
+      if (row) goTo(row.node);
+      return Boolean(row);
+    },
     /** What stands on the pages because somebody filled it in. */
     printed: () => [...earlier, ...lines, ...rows.filter(row => row.value() === true).flatMap(row => crosses(row.boxes))],
     /** What is missing before signing, in words. */
     missing() {
-      const empty = rows.filter(row => (!row.input || row.input.required) && (row.value() === false || (typeof row.value() === 'string' && !row.value().trim())));
-      const messages = empty.length ? ['Fill in ' + (empty[0].input ? quoted(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : '')] : [];
+      const empty = rows.filter(wanted);
+      const messages = empty.length ? [(empty[0].input?.kind === 'checkbox' ? 'Tick ' : 'Fill in ') + (empty[0].input ? quoted(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : '')] : [];
       const half = rows.find(row => row.node.validity?.badInput);
       if (half) messages.push('Complete the date for ' + quoted(half.input.label) + ', or empty it');
       if (rows.some(row => row.issue.textContent)) messages.push('Correct what you filled in');

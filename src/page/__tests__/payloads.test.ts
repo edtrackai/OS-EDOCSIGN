@@ -31,6 +31,8 @@ const ui = vi.hoisted(() => {
     append() {}
     replaceChildren() {}
     focus() {}
+    classList={toggle(){}};
+    remove() {}
     pixels?:Uint8ClampedArray;
     getContext() {
       const data=this.pixels=new Uint8ClampedArray(600*180*4);
@@ -71,6 +73,7 @@ vi.mock('../client/dom.js', () => ({
     ui.controls.set(label, node);
     return node;
   },
+  goTo: (node: { focus(): void }) => node.focus(),
   button: (text: string, _parent: unknown, action: (event: unknown) => unknown) => {
     const node = new ui.Node('button', text);
     node.addEventListener('click', action);
@@ -142,7 +145,7 @@ beforeEach(() => {
   const storage=new Map<string,string>();
   vi.stubGlobal('sessionStorage',{getItem:(key:string)=>storage.get(key)??null,setItem:(key:string,value:string)=>storage.set(key,value),removeItem:(key:string)=>storage.delete(key)});
   vi.stubGlobal('ImageData',class {constructor(readonly data:Uint8ClampedArray,readonly width:number,readonly height:number){}});
-  vi.stubGlobal('document', { createTextNode: (text: string) => text,addEventListener(){},removeEventListener(){} });
+  vi.stubGlobal('document', { documentElement: { classList: { add() {}, remove() {} } }, createTextNode: (text: string) => text,addEventListener(){},removeEventListener(){} });
   ui.windowEvents.clear();
   vi.stubGlobal('window',{addEventListener:(name:string,fn:()=>void)=>ui.windowEvents.set(name,fn),removeEventListener:(name:string)=>ui.windowEvents.delete(name)});
   vi.stubGlobal('location',{pathname:'/sign/test'});

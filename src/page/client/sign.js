@@ -1,4 +1,4 @@
-import { element, button, control, content, screen } from './dom.js';
+import { element, button, control, content, goTo, screen } from './dom.js';
 import { verifiedDocument, viewer } from './document.js';
 import { errorMessage, singleAction, sameName, printableTime, saveBytes, drawingMeetsLimits } from './logic.js';
 import { signingRequirements, mutationOutcome } from './reading.js';
@@ -6,6 +6,7 @@ import { readingKey, scopedKey, readTab, writeTab } from './session.js';
 import { outcomePresentation } from './outcome-view.js';
 import { formIssues,signingIssueLabel } from './form-issues.js';
 import { inputForm, pagesOf } from './sign-inputs.js';
+import { nextBar } from './next-bar.js';
 
 export async function signing(call) {
   const terminalKey=scopedKey('signing-result'),uncertainKey=scopedKey('uncertain-actions'),pendingKey=scopedKey('pending-signing-action'),draftKey=scopedKey('signature-draft');
@@ -64,7 +65,11 @@ export async function signing(call) {
   function copy(parent) {
     button('Save a copy (unsigned PDF)',parent,()=>saveBytes(bytes,'unsigned-document.pdf'));
   }
-  copy(content);
+  // The document, and beside it on a wide screen everything that the signer does.
+  document.documentElement.classList.add('signing-page');
+  const both=element('div',undefined,content);both.className='signing';
+  const reading=element('div',undefined,both),steps=element('div',undefined,both);reading.className='reading';steps.className='steps';
+  const bar=nextBar(content);
   let remaining=view.pages.length,pageReady=false;
   const filling=inputForm(view,call,draft,edited=>{
     // The signature stands for the answers, so after a change the signer agrees again.
@@ -73,21 +78,21 @@ export async function signing(call) {
   });
   const ownFields=[...view.fields,...filling.boxes],otherFields=[...view.otherFields,...filling.otherBoxes];
   const displayFields=[...ownFields,...otherFields.map(field=>({...field,other:true}))];
-  const documentView=viewer(content,pdf,view.pages,()=>displayFields,(_,missing,rendered)=>{remaining=missing;pageReady=rendered;update();},false,readingKey(view.documentSha256),filling.printed);
+  const documentView=viewer(reading,pdf,view.pages,()=>displayFields,(_,missing,rendered)=>{remaining=missing;pageReady=rendered;update();},false,readingKey(view.documentSha256),filling.printed,box=>{if(!filling.open(box))toSignature();});
+  copy(documentView.more);
   if(ownFields.length){
-    const actions=element('div',undefined,content);actions.className='actions';
+    const actions=element('div',undefined,documentView.more);actions.className='actions';
     const fieldLabel=element('span','',actions);fieldLabel.setAttribute('role','status');
     let index=-1;
     button('Next box',actions,async()=>{
       index=(index+1)%ownFields.length;const field=ownFields[index];
-      if(await documentView.show(field.page)){
-        documentView.select(field);
+      if(await documentView.reveal(field)){
         fieldLabel.textContent='Box '+(index+1)+' of '+ownFields.length+', '+field.type+', page '+field.page;
-        documentView.frame.scrollIntoView({block:'nearest'});
       }
     });
   }
-  const preview=element('section',undefined,content);
+  filling.build(steps,documentView,filling.boxes);
+  const preview=element('section',undefined,steps);
   element('h2','What will be added and recorded',preview);
   const additions=element('ul',undefined,preview);
   if(view.addsSignaturePage)element('li','A signature page will be added at the end.',additions);
@@ -109,13 +114,14 @@ export async function signing(call) {
     if(!field.other&&field.type==='signature')signatureEntries.push({item,description});
     if(!field.other&&field.type==='date')dateEntries.push({item,index:i,description:'Box '+(i+1)+', page '+field.page+': date (yours)'});
   }
-  if(filling.boxes.length)element('li','What you fill in below. The certificate lists it with your name.',additions);
+  if(filling.boxes.length)element('li','What you fill in here. The certificate lists it with your name.',additions);
   if(view.otherInputs?.some(input=>input.answer===undefined))element('li','Boxes of others that are still empty are filled in when those people sign. The finished PDF shows them.',additions);
   const dateLine=element('li','Printed signing date: '+view.printedDate+'.',additions);
   element('li','The certificate records the name and email on the invitation, the internet address and browser details reported when you respond (if available), and the times recorded by the service. The service does not check your identity.',additions);
   element('li','If the PDF cannot print some letters in a name, those letters appear as codes instead.',additions);
-  element('h3','Signers',preview);
-  const people=element('ul',undefined,preview);
+  const signers=element('details',undefined,preview);
+  element('summary','Signers: '+view.signers.filter(person=>person.status==='signed').length+' of '+view.signers.length+' signed',signers);
+  const people=element('ul',undefined,signers);
   for(const person of view.signers){
     let detail=({waiting:'waiting for their turn',invited:'signing link available',viewed:'document offered for download',signed:'signed',declined:'declined'})[person.status]??person.status;
     if(person.signature?.method==='typed')detail+='; typed signature: '+person.signature.typedName;
@@ -123,16 +129,15 @@ export async function signing(call) {
     if(person.signedAt)detail+=' on '+printableTime(person.signedAt);
     element('li',person.order+'. '+person.name+': '+detail,people);
   }
-  filling.build(content,documentView,filling.boxes);
-  const form=element('section',undefined,content);
+  const form=element('section',undefined,steps);
   element('h2','Your signature',form);
   const method=control(form,'Signature method','select');
   for(const [value,label] of [['typed','Type your name'],['drawn','Draw your signature']]){
     const option=element('option',label,method);option.value=value;
   }
   const typedPanel=element('div',undefined,form);
-  element('p','Use Latin, Greek or Cyrillic letters. If your name cannot be printed, draw your signature.',typedPanel);
   const typed=control(typedPanel,'Your name');
+  element('p','Use Latin, Greek or Cyrillic letters. If your name cannot be printed, draw your signature.',typedPanel).className='hint';
   const typedIssue=element('p','',typedPanel);typedIssue.id='typed-issue';typed.setAttribute('aria-describedby',typedIssue.id);
   typed.maxLength=200;typed.autocomplete='name';
   method.value=draft?.method==='drawn'?'drawn':'typed';
@@ -228,7 +233,7 @@ export async function signing(call) {
     return act('submitSignature',{signature,consent:{version:view.consent.version,accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate,...filling.given(),...(view.earlierAnswersSha256?{earlierAnswersSha256:view.earlierAnswersSha256}:{})},feedback);
   },true);
   submit.setAttribute('aria-describedby',requirements.id);
-  const declinePanel=element('section',undefined,content);declinePanel.hidden=true;
+  const declinePanel=element('section',undefined,steps);declinePanel.hidden=true;
   element('h2','Decline to sign',declinePanel);
   element('p','Declining ends the request for everyone and cannot be undone. Any reason you give goes on the record.',declinePanel);
   const reason=control(declinePanel,'Reason (optional)','textarea');reason.maxLength=500;
@@ -236,18 +241,23 @@ export async function signing(call) {
   const decline=button('Confirm decline',declinePanel,()=>{if(!busy&&!finished)act('decline',{reason:reason.value.trim()},declineFeedback);});
   const cancel=button('Cancel',declinePanel,()=>{if(!busy){declinePanel.hidden=true;openDecline.focus();}});
   const openDecline=button('Decline',actions,()=>{if(!busy){declinePanel.hidden=false;reason.focus();}});
+  function toSignature(){goTo(method.value==='typed'?typed:method);}
+  const places={Read:()=>documentView.readNext(),Add:toSignature,Tick:()=>goTo(consent)};
   function update(){
     const differs=method.value==='typed'&&Boolean(typed.value.trim())&&(!sameName(typed.value,view.signerName)||forceDifference);
     differenceLabel.hidden=!differs;
     const signed=method.value==='typed'?Boolean(typed.value.trim()):drawn;
     for(const {item,description} of signatureEntries)item.textContent=description+(method.value==='typed'&&typed.value.trim()?': '+typed.value.trim():method.value==='drawn'&&drawn?': drawn signature':'');
-    const missing=signingRequirements(remaining,signed,consent.checked,busy);
-    if(!busy&&!pageReady)missing.push('Wait for the page to display');
-    if(!busy)missing.unshift(...filling.missing());
+    // One list for the button and for the bar, in the order of the page. Each step knows where it is done.
+    const missing=signingRequirements(remaining,signed,consent.checked,busy).map(message=>({message,go:places[message.split(' ')[0]]}));
+    const before=(word,...more)=>{const at=missing.findIndex(each=>each.message.startsWith(word));missing.splice(at<0?missing.length:at,0,...more);};
+    if(!busy)before(signed?'Tick the box':'Add',...filling.missing().map(message=>({message,go:()=>filling.open()})));
+    if(!busy&&differs&&!difference.checked)before('Tick the box',{message:'Confirm the different typed name',go:()=>goTo(difference)});
+    if(!busy&&!pageReady)missing.push({message:'Wait for the page to display',go:()=>documentView.frame.scrollIntoView({block:'nearest'})});
     filling.busy(busy);
-    if(datePending)missing.push('Check the new printed date');
-    if(!busy&&differs&&!difference.checked)missing.push('Confirm the different typed name');
-    const message=missing.length?missing.join('. ')+'.':'Ready to sign.';
+    if(datePending)missing.push({message:'Check the new printed date',go:()=>goTo(dateRetry.hidden?submit:dateRetry)});
+    const message=missing.length?missing.map(each=>each.message).join('. ')+'.':'Ready to sign.';
+    bar.show(missing[0]??{message:'Ready to sign',go:()=>goTo(submit)},!missing.length);
     if(requirements.textContent!==message)requirements.textContent=message;
     // Keep focus on the action while a request is pending.
     submit.disabled=!busy&&missing.length>0;
@@ -258,7 +268,7 @@ export async function signing(call) {
     if(clearDraft)writeTab(draftKey,null);else saveDraft();
     finished=true;
     window.removeEventListener('pagehide',saveDraft);window.removeEventListener('resize',interruptDrawing);
-    documentView.dispose();
+    documentView.dispose();bar.remove();document.documentElement.classList.remove('signing-page');
     void pdf.destroy();
   }
   async function reconcileAction(actionFeedback,confirmed){
@@ -329,5 +339,7 @@ export async function signing(call) {
   consent.addEventListener('change',()=>{consentIssue.textContent='';consent.setAttribute('aria-invalid','false');update();});
   displayMethod();restoreDrawing();
   window.addEventListener('pagehide',saveDraft);
+  // Nobody draws on the bar by mistake, and next to the button it has nothing more to say.
+  bar.awayFor(canvas,'always');bar.awayFor(submit,'ready');
   update();await documentView.show(1);
 }
