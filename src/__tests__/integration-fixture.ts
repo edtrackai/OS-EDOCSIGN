@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PDFDocument } from 'pdf-lib';
@@ -9,13 +9,19 @@ import { createLogger } from '../config/logger.js';
 import { ApiScopeSchema, SENDER_CONFIRMATION, type EmailMessage } from '../contract/index.js';
 import { createClient } from '../../examples/outside-client/client.mjs';
 
-export async function freePort() {
-  const socket = createServer();
-  await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const address = socket.address();
-  if (!address || typeof address === 'string') throw new Error('Expected TCP address');
-  await new Promise<void>(resolve => socket.close(() => resolve()));
-  return address.port;
+/**
+ * From a range that systems do not use for outgoing connections (Linux takes those from 32768, Windows and macOS from 49152).
+ * Otherwise such a connection can take the port before the test listens on it.
+ */
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = randomInt(20_000, 32_000);
+    const free = await new Promise<boolean>(resolve => {
+      const socket = createServer().once('error', () => resolve(false));
+      socket.listen(port, '127.0.0.1', () => socket.close(() => resolve(true)));
+    });
+    if (free) return port;
+  }
 }
 export async function until<T>(read: () => Promise<T | undefined> | T | undefined): Promise<T> {
   for (let tries = 0; tries < 150; tries++) {
