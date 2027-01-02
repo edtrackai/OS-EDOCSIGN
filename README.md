@@ -17,9 +17,9 @@ An open-source, self-hosted service that adds simple electronic signatures to yo
 - **Finished files**: the signed PDF, a certificate of what was recorded, and a [proof file](#verify-completed-files) to check later that they are unchanged.
 - **Your own [digital signature](docs/operators.md#a-digital-signature-inside-the-finished-pdfs)** inside those PDFs, if you have a certificate for it.
 
-<p><img src="docs/pictures/signing-phone.webp" width="24%" alt="The signing page on a phone, with the logo of the sender, the document, and a bar at the bottom that says what is next."> <img src="docs/pictures/signed-files.webp" width="72%" alt="The signed agreement with a drawn and a typed signature, and beside it the first page of its certificate."></p>
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/pictures/signing-phone-dark.webp"><img src="docs/pictures/signing-phone.webp" width="185" alt="The signing page on a phone, with the logo of the sender, the document, and a bar at the bottom that says what is next."></picture> <img src="docs/pictures/signed-files.webp" width="595" alt="The signed agreement with a drawn and a typed signature, and beside it the first page of its certificate."></p>
 
-More pictures: [the list of documents](docs/pictures/office-documents.webp), [signing on a phone, dark](docs/pictures/signing-phone-dark.webp).
+One more picture: [the list of documents](docs/pictures/office-documents.webp).
 
 ## How it works
 

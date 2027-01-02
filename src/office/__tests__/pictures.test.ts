@@ -72,11 +72,14 @@ const boxes = { mode: 'fields', fields: [
   { signer: 'landlord', type: 'signature', page: 1, x: 310, y: 470, width: 220, height: 56 }, { signer: 'landlord', type: 'date', page: 1, x: 310, y: 556, width: 130, height: 24 }] };
 
 /** WebP is small and sharp. Chrome makes it from its own picture, so nothing has to be installed for it. */
-async function save(page: Page, name: string) {
+async function save(page: Page, name: string, phone = false) {
   await page.mouse.move(0, 0);
   const png = (await page.screenshot({ animations: 'disabled' })).toString('base64'), maker = await b.browser.newPage();
   const made = (quality: number) => maker.evaluate(`(async () => { const image = new Image(); image.src = 'data:image/png;base64,${png}'; await image.decode();
-    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; canvas.getContext('2d').drawImage(image, 0, 0);
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height; const g = canvas.getContext('2d');
+    // Round corners and a thin line, so that a phone has an edge on a white page and on a black one.
+    if (${phone}) { g.beginPath(); g.roundRect(2, 2, image.width - 4, image.height - 4, 40); g.save(); g.clip(); }
+    g.drawImage(image, 0, 0); if (${phone}) { g.restore(); g.strokeStyle = '#8b96a1'; g.lineWidth = 4; g.stroke(); }
     return canvas.toDataURL('image/webp', ${quality}).split(',')[1]; })()`) as Promise<string>;
   let bytes = Buffer.alloc(0);
   for (const quality of [0.92, 0.85, 0.78, 0.7]) { bytes = Buffer.from(await made(quality), 'base64'); if (bytes.length < 150_000) break; }
@@ -173,10 +176,10 @@ picture('the page for signing on a phone', async () => {
   await page.goto(await invitation(tenant.email));
   await ready(page); await page.locator('.logo img').waitFor();
   await settled(page);
-  await save(page, 'signing-phone');
+  await save(page, 'signing-phone', true);
   await page.emulateMedia({ colorScheme: 'dark' });
   await settled(page);
-  await save(page, 'signing-phone-dark');
+  await save(page, 'signing-phone-dark', true);
   await page.close();
 });
 
