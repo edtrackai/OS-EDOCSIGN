@@ -43,7 +43,9 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   element('h2',filling?'Boxes':'Signature boxes',panel);
   const choosing=element('div',undefined,panel);choosing.className='grid';
   const main=element('div',undefined,panel);main.className='actions';
-  const added=element('p','',panel);added.className='note';added.setAttribute('role','status');
+  // Always there, so that nothing moves when a box is made.
+  const last=element('div',undefined,panel);last.className='last-box';
+  const added=element('p','No box is chosen.',last);added.setAttribute('role','status');
   element('h2','Change a box',editing);
   element('p','Names that the PDF font cannot print will be shown as character codes. Check the presented copy before sending.',editing);
   const signer=control(choosing,filling?'Who signs, or what is filled in':'Signer','select');
@@ -66,7 +68,8 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   }
   /** With `at`, the box stands on the line that was pressed there, and a tick around it. */
   function addBox(event,at){
-    if(busy||conflict||!ready||fields.length>=200)return;
+    // The second click of a double click belongs to the first.
+    if(busy||conflict||!ready||fields.length>=200||event?.detail>1)return;
     confirmCoordinates();
     const page=doc.current;
     const size=blankOf(signer.value),kind=type.value.startsWith('ask:')?type.value.slice(4):null;
@@ -75,7 +78,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
     if(kind&&!size){let n=Object.keys(asks).length;do{n++;}while(asks['ask'+n]);box.ask='ask'+n;asks[box.ask]=newAsk(kind);}
     serviceIssues=[];feedback.textContent='';fields.push(box);selected=box;refresh(true);
-    added.textContent='Added: '+description(box,fields.length-1)+'.';
+    added.textContent='Added: box '+fields.length+' for '+nameOf(box)+'.';
     if(box.ask)question.label.focus();else if(!at&&event?.detail===0)coordinates.x.focus();
   }
   const add=button('Add box to this page',main,event=>addBox(event));
@@ -155,10 +158,10 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     serviceIssues=[];fields.push(...copies);refresh(true);
     feedback.textContent=(copies.length?'Copied to '+copies.length+(copies.length===1?' page.':' pages.'):'Nothing was copied.')+(skipped.length?' Not on page '+skipped.join(', ')+', because another box stands there or it does not fit.':'');
   });
-  button('Delete box',tools,()=>{if(!busy&&selected){
-    const {ask}=selected;serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;added.textContent='';
+  const remove=button('Delete box',last,()=>{if(!busy&&selected){
+    const {ask}=selected;serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;added.textContent='The box was deleted.';
     if(ask&&!fields.some(box=>box.ask===ask))delete asks[ask];
-    refresh(true);list.focus();
+    refresh(true);add.focus();
   }});
   const overlap=element('p','',panel);overlap.setAttribute('role','status');
   const feedback=element('p','',panel);feedback.className='transcript';feedback.setAttribute('role','alert');feedback.tabIndex=-1;
@@ -197,7 +200,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     // The cursor moves at once and not after the page has loaded: by then somebody may be typing in another field.
     if(unasked){selected=unasked;refresh(true);question.label.focus();feedback.textContent='Say what you ask in box '+(fields.indexOf(unasked)+1)+', so the signer knows what to fill in.';await doc.show(unasked.page);return;}
     const closed=closeBoxes(fields,asks);
-    serviceIssues=[];busy=true;refresh();added.textContent='';feedback.textContent='Saving…';
+    serviceIssues=[];busy=true;refresh();feedback.textContent='Saving…';
     try{
       const result=await call('savePlacement',{revision,placement:closed.placement});
       expiry(result.expiresAt);
@@ -226,7 +229,8 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const save=button('Save boxes',main,saveBoxes,true);
   // Commit on click, before a blur can shift the button by changing the feedback.
   save.addEventListener('pointerdown',event=>{if(event.button===0&&pendingCoordinates.size)event.preventDefault();});
-  function description(box,index){return 'Box '+(index+1)+', '+(signers.find(p=>p.key===box.signer)?.name??box.signer)+' – '+boxName(box,asks)+' – page '+box.page;}
+  function nameOf(box){return signers.find(p=>p.key===box.signer)?.name??box.signer;}
+  function description(box,index){return 'Box '+(index+1)+', '+nameOf(box)+' – '+boxName(box,asks)+' – page '+box.page;}
   function refresh(resetCoordinates=false){
     if(finished)return;
     if(resetCoordinates)pendingCoordinates.clear();
@@ -236,6 +240,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     const placeholder=element('option','Choose a box',list);placeholder.value='-1';
     fields.forEach((box,index)=>{const option=element('option',description(box,index),list);option.value=String(index);});
     list.value=String(fields.indexOf(selected));editor.hidden=!selected;showQuestion(resetCoordinates);
+    remove.setAttribute('aria-disabled',String(!selected||busy));
     again.hidden=!askOf(selected);everywhere.hidden=pages.length<2||selected?.type==='signature';again.disabled=everywhere.disabled=busy||Boolean(conflict);
     selection.textContent=selected?description(selected,fields.indexOf(selected)):'';
     if(selected){
@@ -270,11 +275,11 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   function gone(){if(!finished)confirmCoordinates();cleanup();}
   function cleanup(){clearInterval(timer);window.removeEventListener('pagehide',gone);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
   window.addEventListener('pagehide',gone);
-  let drag=null,pressed=null;
+  let drag=null,pressed=null,made=-Infinity;
   const surface=doc.page;
   surface.addEventListener('pointerdown',event=>{
     // Where it was pressed, and not where the click ends: a field that loses the cursor can move the page in between.
-    pressed=event.button===0&&event.isPrimary&&!event.target.closest('[data-box]')?{x:event.clientX,y:event.clientY,page:doc.current,at:point(event.clientX,event.clientY,surface.getBoundingClientRect(),pages[doc.current-1])}:null;
+    pressed=event.button===0&&event.isPrimary&&!event.target.closest('[data-box]')?{x:event.clientX,y:event.clientY,time:event.timeStamp,page:doc.current,at:point(event.clientX,event.clientY,surface.getBoundingClientRect(),pages[doc.current-1])}:null;
     if(drag||busy||conflict||!ready||event.button!==0)return;
     const target=event.target.closest('[data-box]'),found=target&&fields[Number(target.dataset.box)];
     if(!found)return;
@@ -291,7 +296,9 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   // A click also comes after a box was moved. Only one that began and ended on an empty place makes a new box.
   surface.addEventListener('click',event=>{
     const start=pressed;pressed=null;
-    if(start&&start.page===doc.current&&Math.hypot(event.clientX-start.x,event.clientY-start.y)<8)addBox(event,start.at);
+    // Two quick taps count as one press, like a double click.
+    if(!start||start.page!==doc.current||start.time-made<500||Math.hypot(event.clientX-start.x,event.clientY-start.y)>=8)return;
+    made=start.time;addBox(event,start.at);
   });
   for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,()=>{drag=null;});
   refresh();await doc.show(1);if(restored&&revision!==view.revision){showComparison(view);refresh();}
