@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The database of 0.7.0 comes to this version, by an upgrade and by a restore, and goes back to 0.7.0.
-# 0.7.0 was published without the server script. Here it gets that, and everything else is as it was published.
+# 0.7.0 was published without the server script. Here it gets that and its commands, and everything else is as it was published.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
@@ -12,6 +12,7 @@ git -C "$repository" archive FETCH_HEAD | tar -C "$old" -x
 git -C "$repository" archive HEAD | tar -C "$new" -x
 cp -R "$new/server" "$old/"
 cp -R "$new/src/cli" "$new/src/index.ts" "$old/src/"
+cp "$new/src/webhooks/index.ts" "$old/src/webhooks/"
 grep -q '^export const SCHEMA_VERSION = 6;' "$old/src/store/index.ts"
 database_is() { [ "$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc 'SELECT version FROM esign.schema_version')" = "$1" ] || wrong "the database does not have version $1"; }
 

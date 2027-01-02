@@ -171,10 +171,10 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.9.0.tar.gz
-mkdir osedocsign-0.9.0
-tar -xzf osedocsign.tar.gz -C osedocsign-0.9.0 --strip-components=1
-sudo bash osedocsign-0.9.0/server/osedocsign.sh install
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.10.0.tar.gz
+mkdir osedocsign-0.10.0
+tar -xzf osedocsign.tar.gz -C osedocsign-0.10.0 --strip-components=1
+sudo bash osedocsign-0.10.0/server/osedocsign.sh install
 ```
 
 The script asks for the address and the mail account, signs in to the mail server to check them, makes all keys and passwords,
@@ -185,7 +185,7 @@ what it says and run it again: it goes on with the same keys. After that there i
 sudo osedocsign status
 sudo osedocsign allow https://app.example.com   # your software may show the screens
 sudo osedocsign export signing.backup           # a backup with a password, for another computer
-sudo osedocsign upgrade 0.9.1
+sudo osedocsign upgrade 0.10.1
 ```
 
 It makes a backup every day, on the same server. **Copy an `export` to another computer regularly:** it holds the documents and

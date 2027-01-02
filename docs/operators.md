@@ -45,7 +45,7 @@ TEST_EMAIL=you@example.com
 
 ```sh
 chmod 600 answers.env
-sudo bash osedocsign-0.9.0/server/osedocsign.sh install --answers answers.env
+sudo bash osedocsign-0.10.0/server/osedocsign.sh install --answers answers.env
 rm answers.env
 ```
 
@@ -66,7 +66,7 @@ sudo nano /opt/osedocsign/settings/service.env        # the mail account and eve
 sudo osedocsign apply                                 # use what you changed there
 ```
 
-`apply` checks the settings first. If they are wrong, the service goes on with the ones from before. The address of the service cannot
+`apply` checks the settings first, and refuses names that the service does not have. Anything else for its containers belongs in [`compose.override.yaml`](#several-installations-and-additions-of-your-own). If they are wrong, the service goes on with the ones from before. The address of the service cannot
 change, because it is in every link that was sent. Do not change the keys here, except as described in
 [Proof verification and key changes](#proof-verification-and-key-changes).
 
@@ -92,7 +92,7 @@ computer, for example by running `scp you@signing.example.com:signing.backup .` 
 **Nobody can open it without the password.** `--plain` leaves the
 password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
 its proof, and writes to nobody. On another computer that has Docker and the downloaded program it is
-`sudo bash osedocsign-0.9.0/server/osedocsign.sh check-backup signing.backup`.
+`sudo bash osedocsign-0.10.0/server/osedocsign.sh check-backup signing.backup`.
 
 Making an export needs free space for about twice the size of the database.
 
@@ -102,7 +102,7 @@ Download the same version or a newer one [as for an installation](../README.md#p
 point the DNS record at it, and run:
 
 ```sh
-sudo bash osedocsign-0.9.0/server/osedocsign.sh restore signing.backup
+sudo bash osedocsign-0.10.0/server/osedocsign.sh restore signing.backup
 ```
 
 The address, the keys and all documents are as they were when the backup was made. Links that people received before still work.
@@ -119,12 +119,15 @@ Only an outside signer is asked for one trial signature at each start, if you us
 
 `send-waiting` lists the emails and webhooks that wait and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
 
+Restore only files that you or somebody you trust made: whoever wrote the file knows its keys and decides what is in it.
+
 A backup also brings back what was removed after it was made: revoked keys, deleted webhooks and erased documents. Look at your
 notes and remove them again.
 
 ### Go back to a backup on the same server
 
-`sudo ls /opt/osedocsign/backups` shows the backups, and `sudo osedocsign restore /opt/osedocsign/backups/NAME` restores one of them, or an exported file, beside the database that is in use, checks the result, and then shows what would be missing and which revoked keys,
+`sudo ls /opt/osedocsign/backups` shows the backups, and `sudo osedocsign restore /opt/osedocsign/backups/NAME` restores one of them, or an exported file. The script first tries the backup out
+in a database of its own that reaches nothing else, checks it, and then shows what would be missing and which revoked keys,
 deleted webhooks and erased documents would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
 `send-waiting`.
 
@@ -134,7 +137,7 @@ documents were erased for a person who asked for it, they are also in the databa
 ### Upgrade and going back
 
 ```sh
-sudo osedocsign upgrade 0.9.1
+sudo osedocsign upgrade 0.10.1
 ```
 
 Read the [changelog](../CHANGELOG.md) first. The script downloads the version and builds it while the service still runs, and looks for repairs of PostgreSQL 16 and Caddy 2. Then it stops the service, makes a backup,
@@ -142,16 +145,16 @@ brings the database to the new version and starts it. This takes a minute or so,
 on by itself. If it fails later, the script prints the exact command that goes back with the backup it just made. If the upgrade is cut off, run the same command again.
 
 An older version cannot be installed over a newer one. To go back later, the script of the old version restores the backup that was made before the
-upgrade. What was signed after the upgrade is then missing. To go back to 0.9.0, for example, with the name that the first command shows:
+upgrade. What was signed after the upgrade is then missing. To go back to 0.10.0, for example, with the name that the first command shows:
 
 ```sh
 sudo ls /opt/osedocsign/backups
-sudo bash /opt/osedocsign/versions/0.9.0/server/osedocsign.sh restore /opt/osedocsign/backups/before-upgrade-from-0.9.0-TIME.backup
+sudo bash /opt/osedocsign/versions/0.10.0/server/osedocsign.sh restore /opt/osedocsign/backups/before-upgrade-from-0.10.0-TIME.backup
 sudo osedocsign send-waiting
 ```
 
 The programs and images of earlier versions stay. When you are sure that you do not need one any more:
-`sudo docker image rm osedocsign:0.9.0` and delete its folder in `versions/`.
+`sudo docker image rm osedocsign:0.10.0` and delete its folder in `versions/`.
 
 To install a version that you downloaded yourself, add `--from FOLDER`.
 
@@ -559,7 +562,7 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and versions 0.8.0 and 0.9.0 use version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and versions 0.8.0 to 0.10.0 use version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier

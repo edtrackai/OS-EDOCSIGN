@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readConfig } from '../../../config/index.js';
-import { allowFrame, checkService, formatFiles, newSettings, parseFiles, parseValues, restoredSettings, type Values } from '../settings.js';
+import { allowFrame, checkService, formatFiles, newSettings, onlyKnown, parseFiles, parseValues, restoredSettings, type Values } from '../settings.js';
 
 const password = `a$b#c'd"e\\f g\`h`;
 const answers = (more: Record<string, string> = {}): Values => new Map(Object.entries({ ADDRESS: 'signing.example.com', SMTP_HOST: 'mail.example.com',
@@ -24,7 +24,10 @@ it('makes complete settings with new keys that the service accepts', () => {
 
 it('keeps every character of a value on its way through the files', () => {
   const made = newSettings(answers());
-  const again = parseFiles(formatFiles(made), ['service', 'admin', 'server']);
+  const lines = formatFiles(made).split('\n');
+  // The script takes nothing that does not end like this.
+  expect(lines.pop()).toBe('complete');
+  const again = parseFiles(lines.join('\n'), ['service', 'admin', 'server']);
   expect(again.service).toEqual(made.service);
   expect(again.service!.get('SMTP_PASSWORD')).toBe(password);
 });
@@ -74,6 +77,16 @@ it('restores on a server in use with its own database, name and port, whatever t
   expect(Object.fromEntries(made.server)).toMatchObject({ OSEDOCSIGN_PROJECT: 'here', OSEDOCSIGN_PORT: '3001', OSEDOCSIGN_WAY: 'behind', OSEDOCSIGN_OUTGOING: 'hold' });
   const other = newSettings(answers({ ADDRESS: 'https://other.example.com' }));
   expect(() => restoredSettings(files('backup', other.service) + installed)).toThrow('This backup belongs to https://other.example.com');
+});
+
+it('takes only the names of the service from a backup, and says which others there are', () => {
+  const old = newSettings(answers()), backup = files('backup', old.service), server = files('backup-server', old.server);
+  expect(restoredSettings(backup + 'backup PROOF_RETIRED_PUBLIC_KEYS=\nbackup PDF_TIMESTAMP_URL=\n' + server).service.get('LINK_KEY')).toBe(old.service.get('LINK_KEY'));
+  for (const name of ['NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS', 'NODE_TLS_REJECT_UNAUTHORIZED', 'ADMIN_DATABASE_URL', 'POSTGRES_PASSWORD', 'PGPASSWORD', 'HTTPS_PROXY', 'LD_PRELOAD', 'PATH', 'PDF_OTHER'])
+    expect(() => restoredSettings(`${backup}backup ${name}=--import=data:text/javascript,1\n${server}`)).toThrow(new RegExp(`This backup has settings that do not belong there: ${name}$`));
+  expect(() => restoredSettings(`${backup}${server}backup-server COMPOSE_FILE=/tmp/x\n`)).toThrow('COMPOSE_FILE');
+  for (const values of [new Map([['NODE_OPTIONS', 'x']]), new Map([['OSEDOCSIGN_PROJECT', 'x']])]) expect(() => onlyKnown(values, 'service.env')).toThrow('service.env has settings');
+  expect(() => allowFrame('NODE_OPTIONS=x\n', 'https://app.example.com')).toThrow('NODE_OPTIONS');
 });
 
 it('adds an address for the screens, keeps the rest of the file, and refuses a wrong one', () => {

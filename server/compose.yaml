@@ -50,6 +50,8 @@ services:
       - "${OSEDOCSIGN_SOURCE:?}/server/backup.sh:/backup.sh:ro,z"
       - "${OSEDOCSIGN_SETTINGS:?}:/settings:ro,z"
       - "${OSEDOCSIGN_FOLDER:?}/backups:/backups:z"
+    # The image wants a volume there, and nothing is kept in it.
+    tmpfs: ["/var/lib/postgresql/data"]
     depends_on: { db: { condition: service_healthy } }
     networks: [inside]
     logging: *logs

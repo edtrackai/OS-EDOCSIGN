@@ -3,7 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from '../../../store/__tests__/database.js';
 import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
-import { compareDatabases, deleteDatabase, listDatabases, migrateDatabase, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
+import { compareDatabases, deleteDatabase, describeDatabase, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
 
 const live = 'server_' + randomBytes(6).toString('hex'), incoming = live + '_incoming', aside = live + '_before_20270102t101500z';
 const service = live + '_service', owner = live + '_owner';
@@ -91,6 +91,11 @@ it('puts a restored database in the place of the live one, both names or neither
   expect(await marks(aside)).toEqual(['acc_old']);
   expect(await names()).toEqual([live, aside]);
 
+  // Only a database without anything of the service in it counts as empty.
+  await expect(deleteDatabase(aside, true)).rejects.toThrow('not empty');
+  await superuser.query(`CREATE DATABASE ${live}_before_20270102t111600z`);
+  await deleteDatabase(live + '_before_20270102t111600z', true);
+  expect(await names()).toEqual([live, aside]);
   const second = live + '_before_20270102t111500z';
   await swapDatabase(aside, second);
   expect(await marks()).toEqual(['acc_old']);
@@ -135,7 +140,8 @@ it('keeps the live database when the restored one cannot take its name', async (
 it('says what a restore brings back and what it loses', async () => {
   const row = (name: string, table: string, id: string, data: unknown) => withAdmin(client => client.query(`INSERT INTO esign.${table} VALUES('acc_old',$1,$2)`, [id, data]), name);
   await mark(incoming, 'old');
-  expect(await compareDatabases(live, incoming)).toEqual(['The backup holds everything that the live database holds.']);
+  const compared = async () => compareDatabases(await describeDatabase(live), parseDescription(JSON.stringify(await describeDatabase(incoming))));
+  expect(await compared()).toEqual(['The backup holds everything that the live database holds.']);
   const key = (revokedAt: string | null, hash: string) => ({ label: 'server', revokedAt, keyHash: hash });
   await row(live, 'keys', 'key_leaked', key('2027-01-02T00:00:00Z', 'a')); await row(incoming, 'keys', 'key_leaked', key(null, 'a'));
   await row(live, 'keys', 'key_later', key(null, 'b'));
@@ -145,7 +151,7 @@ it('says what a restore brings back and what it loses', async () => {
   await row(live, 'requests', 'req_open', request('completed')); await row(incoming, 'requests', 'req_open', request('in_progress'));
   await row(incoming, 'requests', 'req_erased', request('completed'));
   await withAdmin(client => client.query("INSERT INTO esign.deletions VALUES('acc_old','request','req_erased',now(),'asked'),('acc_old','request','req_long_gone',now(),'asked')"), live);
-  const text = (await compareDatabases(live, incoming)).join('\n');
+  const text = (await compared()).join('\n');
   expect(text).toContain('1 request made after the backup will be missing, 1 of them signed and finished.');
   expect(text).toContain('1 request finished after the backup will be unfinished again.');
   expect(text).toMatch(/revoked and will work again.*\n {2}key_leaked old, server/);
@@ -153,5 +159,7 @@ it('says what a restore brings back and what it loses', async () => {
   expect(text).toMatch(/will be back:\n {2}whe_gone https:\/\/example\.com\/\?\[2J/);
   expect(text).toMatch(/erased and will be back.*\n {2}request req_erased/);
   expect(text).not.toContain('req_long_gone');
+  const whole = JSON.stringify(await describeDatabase(incoming));
+  for (const part of ['', '{}', whole.slice(0, -1)]) expect(() => parseDescription(part)).toThrow('not complete');
 });
 });

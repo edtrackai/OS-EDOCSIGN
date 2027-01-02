@@ -15,7 +15,11 @@ export type ServerSettings = Record<SettingsFile, Values>;
 
 const DATABASE = 'osedocsign';
 /** What may be answered or restored. Everything else in service.env is made or fixed by this file. */
-const FREE = /^(?:SMTP_(?:HOST|PORT|FROM|USER|PASSWORD)|OFFICE_FRAME_ORIGINS|ACCOUNT_STORAGE_MB|ACCOUNT_EMAILS_PER_DAY|PDF_[A-Z_]+)$/;
+const FREE = /^(?:SMTP_(?:HOST|PORT|FROM|USER|PASSWORD)|OFFICE_FRAME_ORIGINS|ACCOUNT_STORAGE_MB|ACCOUNT_EMAILS_PER_DAY|PDF_(?:SIGNING_(?:CERTIFICATE|KEY|URL|TOKEN)|TIMESTAMP_URL))$/;
+/** Made by this file or by docs/operators.md. */
+const MADE = ['BASE_URL', 'LINK_KEY', 'WEBHOOK_ENCRYPTION_KEY', 'PROOF_SIGNING_KEY', 'PROOF_RETIRED_PUBLIC_KEYS', 'PROOF_COMPROMISED_PUBLIC_KEYS',
+  'DATABASE_URL', 'DATABASE_ALLOW_INSECURE', 'LISTEN_HOST', 'PORT', 'TRUST_PROXY'];
+const SERVER = ['PROJECT', 'WAY', 'HOST', 'ADDRESS', 'PORT', 'CERTIFICATES', 'OUTGOING'].map(name => 'OSEDOCSIGN_' + name);
 const ANSWERS = ['ADDRESS', 'WAY', 'LOCAL_PORT', 'CERTIFICATES', 'PROJECT'];
 
 /** Errors name the setting and never show its value. */
@@ -48,8 +52,18 @@ export function parseFiles(text: string, names: readonly string[]): Record<strin
   return Object.fromEntries(names.map(name => [name, parseValues(parts[name]!, name)]));
 }
 
+/**
+ * These become the environment of Node, where a name such as NODE_OPTIONS is a program. So a file may only have the names of the
+ * service, and a file that somebody else wrote above all.
+ */
+export function onlyKnown(values: Values, name: string, known = (key: string) => FREE.test(key) || MADE.includes(key)): Values {
+  const others = [...values.keys()].filter(key => !known(key));
+  if (others.length) throw new CommandError(`${name} has settings that do not belong there: ${others.slice(0, 10).join(', ')}`);
+  return values;
+}
+
 export const formatFiles = (settings: ServerSettings) =>
-  FILES.flatMap(file => [...settings[file]].map(([key, value]) => `${file} ${key}=${value}`)).join('\n');
+  FILES.flatMap(file => [...settings[file]].map(([key, value]) => `${file} ${key}=${value}`)).join('\n') + '\ncomplete';
 
 /** The service's own check, without its warning about the database: that one has no way out of the server. */
 export function checkService(service: Values): Config {
@@ -119,6 +133,8 @@ export function newSettings(answers: Values): ServerSettings {
 export function restoredSettings(input: string): ServerSettings {
   const files = parseFiles(input, ['backup', 'backup-server', 'answer', ...FILES]) as Record<'backup' | 'backup-server' | 'answer' | SettingsFile, Values>;
   if (!files.backup.size) throw new CommandError('The backup has no settings');
+  onlyKnown(files.backup, 'This backup');
+  onlyKnown(files['backup-server'], 'This backup', key => SERVER.includes(key));
   const installed = files.service.size || files.admin.size || files.server.size ? files : undefined;
   const choose = (name: string, answer: string, fallback: string) => installed ? installed.server.get(name) ?? '' :
     files.answer.get(answer) || files['backup-server'].get(name) || fallback;
@@ -130,7 +146,7 @@ export function restoredSettings(input: string): ServerSettings {
 
 /** service.env with one more address that may show the office screens. Comments and the order stay as they are. */
 export function allowFrame(text: string, address: string): string {
-  const service = parseValues(text, 'service.env');
+  const service = onlyKnown(parseValues(text, 'service.env'), 'service.env');
   const url = URL.canParse(address) ? new URL(address) : null;
   const origins = new Set((service.get('OFFICE_FRAME_ORIGINS') ?? '').split(',').map(value => value.trim()).filter(Boolean));
   origins.add(url && url.href === url.origin + '/' ? url.origin : address);

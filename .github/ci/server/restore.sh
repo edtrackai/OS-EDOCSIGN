@@ -24,7 +24,7 @@ mkdir "$empty"
 check() { (cd "$empty" && folder=$empty/none && server --folder "$folder" check-backup "$@"); }
 check "$space/export.backup" --password-file "$space/password" | tee "$space/checked"
 grep -q 'Checked 5 documents, 2 finished requests' "$space/checked"
-[ -z "$(docker ps --all --quiet --filter label=osedocsign.check=1)$(docker network ls --quiet --filter label=osedocsign.check=1)" ] || wrong 'the check left something behind'
+[ -z "$(docker ps --all --quiet --filter label=osedocsign.check)$(docker network ls --quiet --filter label=osedocsign.check)" ] || wrong 'the check left something behind'
 echo 'another password' >"$space/wrong-password"
 refuses 'password is wrong' check "$space/export.backup" --password-file "$space/wrong-password"
 size=$(stat -c %s "$space/export.backup")

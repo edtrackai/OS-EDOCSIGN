@@ -23,7 +23,7 @@ Use: osedocsign COMMAND
   send-waiting            after a restore: let the waiting emails and webhooks go
   use-old [NAME]          go back to a database that a restore put aside
   delete-old [NAME]       delete a database that a restore put aside
-  upgrade VERSION         for example: upgrade 0.9.1
+  upgrade VERSION         for example: upgrade 0.10.1
   operator COMMAND        retry-failed, end-failed, reissue-links, delete-request or delete-document
   start, stop, logs
 
@@ -87,6 +87,7 @@ settings=$folder/settings
 for name in $(compgen -e); do case $name in COMPOSE_* | OSEDOCSIGN_*) unset "$name" ;; esac; done
 
 temporary=()
+files=()
 containers=()
 network=''
 half_restored=''
@@ -97,12 +98,24 @@ clean_up() {
   if [ -n "$half_restored" ]; then
     use_settings "$settings"
     tools delete-database osedocsign_incoming >/dev/null 2>&1 || true
-    rm -rf "$folder/settings.next"
   fi
   if ((${#containers[@]})); then docker rm --force --volumes "${containers[@]}" >/dev/null 2>&1 || true; fi
   if [ -n "$network" ]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
-  if ((${#temporary[@]})); then rm -rf -- "${temporary[@]}"; fi
+  remove_temporary
   exit "$status"
+}
+# Only what this run made itself: folders with exactly these names, and single files. Nothing else is ever deleted with what is in it.
+remove_temporary() {
+  local each
+  for each in "${temporary[@]}"; do
+    case $each in
+      "$folder/settings.next") if ! swap_cut_off; then rm -rf -- "$each"; fi ;;
+      "$folder/settings.new" | /*/work.??????) rm -rf -- "$each" ;;
+    esac
+  done
+  for each in "${files[@]}"; do if [ -f "$each" ] && [ ! -L "$each" ]; then rm -f -- "$each"; fi; done
+  temporary=()
+  files=()
 }
 trap clean_up EXIT
 trap 'exit 130' INT
@@ -206,6 +219,7 @@ have_image() { docker image inspect "$image" >/dev/null 2>&1; }
 
 copy_source() { # FROM TO
   local part=$folder/versions/.part
+  [[ $2 =~ ^"$folder"/versions/[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'This is not the folder of a version. Nothing was changed.'
   mkdir -p "$folder/versions"
   rm -rf "$part"
   mkdir "$part"
@@ -259,9 +273,10 @@ start_service() {
 
 # Everything but the database. A container that shares the network of the app, such as an adapter, has to start again with it.
 stop_service() {
-  local name others=()
-  while read -r name; do case $name in '' | db | app | backup) ;; *) others+=("$name") ;; esac; done <<<"$(compose ps --all --services)"
-  compose stop app backup "${others[@]}"
+  local name there others=()
+  there=$(compose ps --all --services) || die 'Docker did not say what runs. Nothing was changed by this step: run the command again.'
+  while read -r name; do case $name in '' | db | app | backup) ;; *) others+=("$name") ;; esac; done <<<"$there"
+  compose stop app backup "${others[@]}" || die 'The service could not be stopped. Run the command again.'
 }
 
 # --- reaching it from outside -----------------------------------------------------------------------------------------
@@ -323,16 +338,18 @@ TEXT
 # --- settings ---------------------------------------------------------------------------------------------------------
 
 split_settings() { # Reads "file KEY=value" lines and writes them into FOLDER/file.env
-  local to=$1 line file
-  rm -rf "$to"
-  mkdir "$to"
+  local to=$1 line file complete=''
+  # Called in conditions, where bash does not stop by itself: every step says what happens when it fails.
+  rm -rf "$to" && mkdir "$to" || return 1
   while IFS= read -r line; do
     file=${line%% *}
     case $file in
-      service | admin | server) printf '%s\n' "${line#* }" >>"$to/$file.env" ;;
+      service | admin | server) printf '%s\n' "${line#* }" >>"$to/$file.env" || return 1 ;;
+      complete) complete=yes ;;
       *) return 1 ;;
     esac
   done
+  [ "$complete" = yes ] || return 1
   for file in service admin server; do [ -s "$to/$file.env" ] || return 1; done
   sync "$to"/*
 }
@@ -400,14 +417,20 @@ check_ports() {
 
 # Old documents without their keys would be lost for good if new keys were made over them.
 refuse_leftovers() {
-  local volumes
-  volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project")
-  if [ -z "$volumes" ]; then volumes=$(docker volume ls --quiet | grep -x "${project}_database" || true); fi
+  local volumes there
+  local unknown='Docker did not say which databases and containers there are. Nothing was changed.'
+  [[ $project =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die 'The name can have up to 40 small letters, numbers and -.'
+  volumes=$(docker volume ls --quiet --filter "label=com.docker.compose.project=$project") || die "$unknown"
+  if [ -z "$volumes" ]; then
+    volumes=$(docker volume ls --quiet) || die "$unknown"
+    volumes=$(grep -x "${project}_database" <<<"$volumes") || volumes=''
+  fi
   if [ -n "$volumes" ]; then
     die "There is a database of an installation with the name $project, and its settings are not in $settings. Nothing was changed.
 Use the folder that belongs to it, or bring a backup back under another name: osedocsign.sh restore FILE --name OTHER-NAME --folder OTHER-FOLDER"
   fi
-  if [ -n "$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project")" ]; then die "Docker has containers of something else with the name $project. Choose another one with --name."; fi
+  there=$(docker ps --all --quiet --filter "label=com.docker.compose.project=$project") || die "$unknown"
+  if [ -n "$there" ]; then die "Docker has containers of something else with the name $project. Choose another one with --name."; fi
 }
 
 prepare_folder() {
@@ -463,27 +486,47 @@ make_settings() {
 
 # --- work that was cut off --------------------------------------------------------------------------------------------
 
-databases() { tools list-databases; }
-has_database() { grep -q "^$1 " <<<"$(databases)"; }
+# A question that failed is never a "no". The list ends with a line that says so, and without it nothing goes on.
+database_list=''
+read_databases() {
+  database_list=$(tools list-databases) || database_list=''
+  [ "${database_list##*$'\n'}" = complete ] || die 'The database did not say what is in it. Nothing was changed by this step: run the command again.'
+}
+listed() { grep -q "^$1 [0-9]" <<<"$database_list"; }
+# Into $found_version: a number, or "none" for a database without anything in it.
+read_version() {
+  found_version=$(tools database-version) || found_version=''
+  [[ $found_version =~ ^([0-9]+|none)$ ]] || die 'The database did not say its version. Nothing was changed by this step: run the command again.'
+}
 
 # A restore writes down what it is about to do. Whatever happened in between, this ends it, and can itself be repeated.
 finish_swap() {
-  local word name aside kind here=$settings
-  read -r word name aside kind <"$folder/restoring"
-  [ "$word" = swapping ] || die "The file $folder/restoring is not complete."
+  local word name aside kind kept here=$settings time='[0-9]{8}t[0-9]{6}z'
+  read -r word name aside kind <"$folder/restoring" || true
+  [[ "$word $name $aside $kind" =~ ^swapping\ osedocsign_(incoming|before_$time)\ osedocsign_before_$time\ (new|replaces)$ ]] || die "The file $folder/restoring is not complete. Nothing was changed."
+  kept=$folder/settings-${aside#osedocsign_}
   [ -d "$here" ] || here=$folder/settings.next
   use_settings "$here"
   start_database
   stop_service
-  if has_database "$name"; then tools swap-database "$name" "$aside" >/dev/null; fi
-  if [ -d "$folder/settings.next" ]; then
-    if [ "$kind" = replaces ] && [ -d "$settings" ] && [ ! -d "$folder/settings-${aside#osedocsign_}" ]; then mv "$settings" "$folder/settings-${aside#osedocsign_}"; fi
-    rm -rf "$settings"
-    mv "$folder/settings.next" "$settings"
+  read_databases
+  if listed "$name"; then
+    tools swap-database "$name" "$aside" >/dev/null || die 'The databases did not change places yet. Nothing is lost: run the command again.'
+    read_databases
   fi
+  # Only after it was seen that both are where they belong.
+  if ! listed osedocsign || listed "$name" || { [ "$kind" = replaces ] && ! listed "$aside"; }; then die 'The databases are not where they belong. Nothing was deleted: run the command again.'; fi
+  if [ -d "$folder/settings.next" ]; then
+    if [ -d "$settings" ]; then mv -T "$settings" "$kept"; fi
+    mv -T "$folder/settings.next" "$settings"
+  fi
+  use_settings "$settings"
   if [ "$name" != osedocsign_incoming ]; then rm -rf "$folder/settings-${name#osedocsign_}"; fi
-  # On an empty server there was at most a database without anything in it.
-  if [ "$kind" = new ]; then tools delete-database "$aside"; fi
+  # On an empty server there was at most a database without anything in it. The command looks itself, and deletes no other.
+  if [ "$kind" = new ]; then
+    if ! listed "$aside" || tools delete-database "$aside" --empty; then rm -rf "$kept"
+    else warn "There was a database already. It is kept as $aside, and its settings are in $kept."; fi
+  fi
   rm -f "$folder/upgrading"
   rm "$folder/restoring"
   use_settings "$settings"
@@ -520,7 +563,6 @@ command_install() {
     guard
     build_image
   else
-    [[ $project =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die 'The name can have up to 40 small letters, numbers and -.'
     refuse_leftovers
     use_version "$project"
     build_image
@@ -534,7 +576,7 @@ command_install() {
     check_mail
     extra_answer PRODUCT >"$folder/.first-product"
     # All settings are complete before the first volume exists, and they appear in one step.
-    mv "$folder/settings.new" "$settings"
+    mv -T "$folder/settings.new" "$settings"
     use_settings "$settings"
   fi
   set_current
@@ -588,8 +630,8 @@ command_status() {
   say "Version $version in $folder"
   if [ -f "$folder/upgrading" ]; then warn "AN UPGRADE WAS CUT OFF. Finish it: osedocsign upgrade $(cut -d' ' -f2 "$folder/upgrading")"; fi
   if [ -f "$folder/restoring" ]; then warn 'A RESTORE WAS CUT OFF. Run it again.'; fi
-  running=$(compose ps --services --status running | sort | tr '\n' ' ') || true
-  say "Running: ${running:-nothing. Start it with: osedocsign start}"
+  if running=$(compose ps --services --status running | sort | tr '\n' ' '); then say "Running: ${running:-nothing. Start it with: osedocsign start}"
+  else warn 'Docker did not say what runs.'; fi
   if problem=$(reach 2>&1); then
     say "Reached: $OSEDOCSIGN_ADDRESS answers on this server"
     if [ "$OSEDOCSIGN_WAY" = https ]; then say "Certificate until: $(tools certificate-end "$OSEDOCSIGN_HOST" caddy)"; fi
@@ -609,15 +651,17 @@ command_status() {
   held_note
 }
 
-make_backup() { compose run --rm -T --no-deps backup make "$1" </dev/null; }
+make_backup() { # KIND, and its name into $made. Nothing that is not the name of a new backup gets out of here.
+  made=$(compose run --rm -T --no-deps backup make "$1" </dev/null) || return 1
+  [[ $made =~ ^[a-z0-9.-]+-[0-9]{8}t[0-9]{6}z\.backup$ && $made == "$1"-* && -f $folder/backups/$made ]]
+}
 
 command_backup() {
-  local name
   open_installation
   guard
   start_database
-  name=$(make_backup manual) || die 'No backup was made.'
-  say "Backup: $folder/backups/$name"
+  make_backup manual || die 'No backup was made.'
+  say "Backup: $folder/backups/$made"
   say 'It was read again and is complete. It is on this computer only, and it holds the keys of the service.'
   say 'Make one for another computer with: osedocsign export'
 }
@@ -636,7 +680,7 @@ read_password() { # Into $password
 with_password() { { printf '%s\n' "$password"; cat; } | plain_tool "$1"; }
 
 command_export() {
-  local target=${args[0]:-} name file sum
+  local target=${args[0]:-} file part sum
   password=''
   if [ -n "$target" ]; then
     target=$(readlink -f "$target") || die 'The folder for this file does not exist.'
@@ -649,26 +693,28 @@ command_export() {
     ((${#password} >= 12)) || die 'The password must have at least 12 characters.'
   fi
   start_database
-  name=$(make_backup export) || die 'No backup was made.'
-  file=$folder/backups/$name
-  temporary+=("$file")
+  make_backup export || die 'No backup was made.'
+  file=$folder/backups/$made
+  files+=("$file")
   if [ -z "$target" ]; then
     mkdir -p "$folder/exports"
-    target=$folder/exports/$OSEDOCSIGN_HOST-${name#export-}
+    target=$folder/exports/$OSEDOCSIGN_HOST-${made#export-}
     if [ -z "$plain" ]; then target+=.encrypted; fi
   fi
-  temporary+=("$target.part")
+  part=$(mktemp "$target.XXXXXX")
+  files+=("$part")
   need_space "$(dirname "$target")" "$(stat -c %s "$file")"
-  if [ -n "$plain" ]; then cp "$file" "$target.part"
+  if [ -n "$plain" ]; then cp "$file" "$part"
   else
-    with_password encrypt-backup <"$file" >"$target.part" || die 'The file could not be written.'
-    sum=$(with_password decrypt-backup <"$target.part" | sha256sum) || die 'The new file could not be read again.'
+    with_password encrypt-backup <"$file" >"$part" || die 'The file could not be written.'
+    sum=$(with_password decrypt-backup <"$part" | sha256sum) || die 'The new file could not be read again.'
     [ "$sum" = "$(sha256sum <"$file")" ] || die 'The new file is not the same as the backup.'
   fi
-  sync "$target.part"
+  sync "$part"
   # A file that somebody asked for in a place of their own is theirs to copy.
-  if [ -n "${args[0]:-}" ] && [ -n "$sudo" ]; then chown "$SUDO_UID:$SUDO_GID" "$target.part"; fi
-  mv "$target.part" "$target"
+  if [ -n "${args[0]:-}" ] && [ -n "$sudo" ]; then chown "$SUDO_UID:$SUDO_GID" "$part"; fi
+  mv -n "$part" "$target"
+  [ ! -e "$part" ] || die "$target exists already."
   say "Backup for another computer: $target"
   if [ -n "$plain" ]; then warn 'It holds the keys of the service and all documents, without a password. Whoever has this file has everything.'
   else say 'Copy it to another computer and keep the password somewhere else. Without the password nobody can open it.'; fi
@@ -676,7 +722,7 @@ command_export() {
 
 # Checks a backup and takes it apart in $work. Nothing is used before all of it was proven.
 open_backup() {
-  local file=$1 tar=$1 size members='manifest.json service.env server.env database.dump SHA256SUMS'
+  local file=$1 tar=$1 size supported members='manifest.json service.env server.env database.dump SHA256SUMS'
   [ -f "$file" ] && [ -r "$file" ] || die 'This file does not exist, or it cannot be read.'
   size=$(stat -c %s "$file")
   need_space "$(dirname "$work")" $((2 * size + 50 * 1048576))
@@ -692,8 +738,10 @@ open_backup() {
   rm -f "$work/backup.tar"
   if [ "$(sed 's/^[0-9a-f]\{64\}  //' "$work/SHA256SUMS" | tr '\n' ' ')" != 'manifest.json service.env server.env database.dump ' ] ||
     ! (cd "$work" && sha256sum --check --status --strict SHA256SUMS); then die 'The file is damaged: its contents are not what was written. Nothing was changed.'; fi
+  [[ $(manifest databaseBytes) =~ ^[0-9]{1,15}$ && $(manifest databaseVersion) =~ ^[0-9]{1,6}$ ]] || die 'The file is damaged: it does not say what is in it. Nothing was changed.'
   [ "$(manifest format)" = 1 ] || die 'This backup was made by a newer version. Nothing was changed.'
-  [ "$(manifest databaseVersion)" -le "$(plain_tool supported-database-version </dev/null)" ] 2>/dev/null ||
+  supported=$(plain_tool supported-database-version </dev/null) && [[ $supported =~ ^[0-9]+$ ]] || die 'The program of this version does not answer. Nothing was changed.'
+  (($(manifest databaseVersion) <= supported)) ||
     die "This backup was made by version $(manifest service), which is newer than this one ($version). Nothing was changed."
   say "Backup of $(manifest madeAt) from version $(manifest service): $(manifest requests) requests, $(manifest finished) of them finished."
 }
@@ -704,7 +752,8 @@ prefixed() { sed "s/^/$1 /" "$2"; }
 # PostgreSQL runs the commands in this file, so it does that with the role that owns the tables and not as its administrator.
 restore_dump() { # CONTAINER COMMAND... , then the database
   if ! "$@" pg_restore --exit-on-error --username=osedocsign_migrator --dbname="$database" <"$work/database.dump" 2>"$work/problem"; then
-    tail -n 3 "$work/problem" >&2
+    # Some of this text comes out of the backup.
+    tail -n 3 "$work/problem" | LC_ALL=C tr -cd '\n -~' >&2
     die 'The database in this backup could not be restored. Nothing that was in use has changed.'
   fi
 }
@@ -715,8 +764,47 @@ need_database_space() { # COMMAND... that runs something beside the database
   ((free >= need)) || die "Not enough space for the database: $(megabytes "$free") MB are free and $(megabytes "$need") MB are needed. Nothing was changed."
 }
 
+# Restores the backup in $work into a database of its own on a network that has no way out, and looks at everything in it. The settings are
+# only those of the backup: nothing in the file can reach the administrator of a database that is in use, or anybody outside.
+try_out() {
+  local db end left label=osedocsign.check=$folder
+  prefixed backup "$work/service.env" >"$work/answers"
+  prefixed backup-server "$work/server.env" >>"$work/answers"
+  plain_tool restored-settings <"$work/answers" | split_settings "$work/settings" || die 'The settings in this backup cannot be used. Nothing was changed.'
+  # What a check that was cut off left behind. The lock says that no other one is working for this folder.
+  if { true >&8; } 2>/dev/null; then
+    left=$(docker ps --all --quiet --filter "label=$label") && if [ -n "$left" ]; then xargs docker rm --force --volumes <<<"$left" >/dev/null; fi
+    left=$(docker network ls --quiet --filter "label=$label") && if [ -n "$left" ]; then xargs docker network rm <<<"$left" >/dev/null; fi
+  fi
+  network=osedocsign-check-$$-$RANDOM
+  db=$network-db
+  docker network create --internal --label "$label" "$network" >/dev/null
+  containers+=("$db")
+  docker run -d --rm --name "$db" --network "$network" --network-alias db --label "$label" --log-driver none \
+    --env-file "$work/settings/admin.env" postgres:16 >/dev/null
+  end=$((SECONDS + 120))
+  until docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; do
+    ((SECONDS < end)) || die 'The database for the check did not start.'
+    sleep 1
+  done
+  need_database_space docker exec "$db"
+  check_tool prepare-database
+  database=osedocsign
+  restore_dump docker exec -i "$db"
+  check_tool migrate-database
+  check_tool check-database || die 'THIS BACKUP IS NOT GOOD. Nothing was changed.'
+}
+check_tool() {
+  docker run --rm --network "$network" --log-driver none --env-file "$work/settings/service.env" --env-file "$work/settings/admin.env" \
+    --entrypoint node "$image" dist/cli/index.js "$@" </dev/null
+}
+end_try_out() {
+  docker rm --force --volumes "$network-db" >/dev/null
+  docker network rm "$network" >/dev/null
+  network=''
+}
+
 command_check_backup() {
-  local db end
   ((${#args[@]} == 1)) || die 'Say which file: osedocsign check-backup FILE'
   check_tools
   use_version osedocsign-check
@@ -728,31 +816,7 @@ command_check_backup() {
   have_image || build_image
   work_folder
   open_backup "${args[0]}"
-  { prefixed backup "$work/service.env"; prefixed backup-server "$work/server.env"; } | plain_tool restored-settings | split_settings "$work/settings" ||
-    die 'The settings in this backup are not complete.'
-
-  # A database of its own on a network that has no way out, so nobody is written to. Both are removed at the end.
-  network=osedocsign-check-$$-$RANDOM
-  db=$network-db
-  docker network create --internal --label osedocsign.check=1 "$network" >/dev/null
-  containers+=("$db")
-  docker run -d --rm --name "$db" --network "$network" --network-alias db --label osedocsign.check=1 --log-driver none \
-    --env-file "$work/settings/admin.env" postgres:16 >/dev/null
-  end=$((SECONDS + 120))
-  until docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; do
-    ((SECONDS < end)) || die 'The database for the check did not start.'
-    sleep 1
-  done
-  check_tool() {
-    docker run --rm --network "$network" --log-driver none --env-file "$work/settings/service.env" --env-file "$work/settings/admin.env" \
-      --entrypoint node "$image" dist/cli/index.js "$@" </dev/null
-  }
-  need_database_space docker exec "$db"
-  check_tool prepare-database
-  database=osedocsign
-  restore_dump docker exec -i "$db"
-  check_tool migrate-database
-  check_tool check-database || die 'THIS BACKUP IS NOT GOOD.'
+  try_out
   say 'The backup is good. It was restored into a throwaway database, which is gone again. Nobody was written to.'
 }
 
@@ -787,16 +851,35 @@ command_restore() {
     check_ports
     say building >"$folder/restoring"
     : >"$folder/.first-product"
-    mv "$folder/settings.new" "$settings"
+    mv -T "$folder/settings.new" "$settings"
     use_settings "$settings"
     set_current
   fi
-  rm -rf "$folder/settings.next"
-  { prefixed backup "$work/service.env"; prefixed backup-server "$work/server.env"; for file in service admin server; do prefixed "$file" "$settings/$file.env"; done; } |
-    plain_tool restored-settings | split_settings "$folder/settings.next" || { rm -rf "$folder/settings.next"; die 'Nothing was changed.'; }
+  temporary+=("$folder/settings.next")
+  # Not inside a condition, where a file that cannot be read would count as an empty one.
+  { prefixed backup "$work/service.env"; prefixed backup-server "$work/server.env"; } >"$work/answers"
+  for file in service admin server; do prefixed "$file" "$settings/$file.env" >>"$work/answers"; done
+  plain_tool restored-settings <"$work/answers" | split_settings "$folder/settings.next" || die 'Nothing was changed.'
 
   start_database
-  if has_database osedocsign && [ "$(tools database-version)" != none ]; then kind=replaces; fi
+  read_databases
+  if listed osedocsign; then
+    read_version
+    if [ "$found_version" != none ]; then kind=replaces; fi
+  fi
+  # Nothing out of the file comes near the database that is in use before somebody has said yes to it.
+  if [ "$kind" = replaces ]; then
+    say 'Trying the backup out in a database of its own.'
+    try_out
+    check_tool describe-database >"$work/description" || die 'The backup could not be compared with what is in use. Nothing was changed.'
+    end_try_out
+    say
+    say "What changes on $OSEDOCSIGN_ADDRESS when this backup takes the place of the database that is in use:"
+    compose run --rm -T --no-deps tools compare-databases osedocsign <"$work/description" || die 'The backup could not be compared with what is in use. Nothing was changed.'
+    say
+    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held until you run send-waiting.'
+    confirm "$OSEDOCSIGN_ADDRESS"
+  fi
   need_database_space compose exec -T db
   half_restored=yes
   tools prepare-database osedocsign_incoming --empty
@@ -807,17 +890,9 @@ command_restore() {
   tools migrate-database osedocsign_incoming
   tools check-database osedocsign_incoming || die 'The backup is not good. What was in use has not changed.'
   use_settings "$settings"
-
-  if [ "$kind" = replaces ]; then
-    say
-    say "What changes on $OSEDOCSIGN_ADDRESS when this backup takes the place of the database that is in use:"
-    tools compare-databases osedocsign osedocsign_incoming || warn 'The two could not be compared.'
-    say
-    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held until you run send-waiting.'
-    confirm "$OSEDOCSIGN_ADDRESS"
-  fi
-  set_current
   stop_service
+  # Before the next line but one: the command that finishes a restore has to be the one of this version.
+  set_current
   aside=osedocsign_before_$(date -u +%Y%m%dt%H%M%Sz)
   manifest madeAt >"$folder/.restored"
   printf 'swapping osedocsign_incoming %s %s\n' "$aside" "$kind" >"$folder/restoring.new"
@@ -858,9 +933,10 @@ command_send_waiting() {
   say 'Emails and webhooks go out again.'
 }
 
-old_databases() { databases | sed -n 's/^\(osedocsign_before_[0-9tz]*\) .*/\1/p'; }
+old_databases() { sed -n 's/^\(osedocsign_before_[0-9]\{8\}t[0-9]\{6\}z\) [0-9].*/\1/p' <<<"$database_list"; }
 choose_old() { # Into $old
   old=${args[0]:-}
+  read_databases
   if [ -z "$old" ]; then
     say 'Databases that a restore put aside (the name has the time of the restore, UTC):'
     old_databases
@@ -876,11 +952,14 @@ command_use_old() {
   choose_old
   local file kept=$folder/settings-${old#osedocsign_}
   [ -d "$kept" ] || die "The settings of this database are not in $kept."
-  { prefixed backup "$kept/service.env"; for file in service admin server; do prefixed "$file" "$settings/$file.env"; done; } | plain_tool restored-settings |
-    split_settings "$folder/settings.next" || die 'Nothing was changed.'
+  temporary+=("$folder/settings.next")
+  work_folder
+  prefixed backup "$kept/service.env" >"$work/answers"
+  for file in service admin server; do prefixed "$file" "$settings/$file.env" >>"$work/answers"; done
+  plain_tool restored-settings <"$work/answers" | split_settings "$folder/settings.next" || die 'Nothing was changed.'
   tools migrate-database "$old"
   say "What changes on $OSEDOCSIGN_ADDRESS:"
-  tools compare-databases osedocsign "$old" || warn 'The two could not be compared.'
+  tools compare-databases osedocsign "$old" || die 'The two could not be compared. Nothing was changed.'
   confirm "$OSEDOCSIGN_ADDRESS"
   stop_service
   printf 'swapping %s osedocsign_before_%s replaces\n' "$old" "$(date -u +%Y%m%dt%H%M%Sz)" >"$folder/restoring.new"
@@ -899,7 +978,7 @@ command_delete_old() {
   choose_old
   say "This deletes $old with its documents for good."
   confirm "$old"
-  tools delete-database "$old"
+  tools delete-database "$old" || die 'It could not be deleted.'
   rm -rf "$folder/settings-${old#osedocsign_}"
   say 'Deleted.'
 }
@@ -922,7 +1001,7 @@ fetch_version() { # Into versions/$1
 command_upgrade() {
   local wanted=${args[0]:-} unfinished=''
   wanted=${wanted#v}
-  [[ $wanted =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Say which version, for example: osedocsign upgrade 0.9.1'
+  [[ $wanted =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Say which version, for example: osedocsign upgrade 0.10.1'
   open_installation
   if [ -f "$folder/restoring" ]; then guard; fi
   if [ -f "$folder/upgrading" ]; then
@@ -931,7 +1010,7 @@ command_upgrade() {
   elif [ "$wanted" = "$version" ]; then say "Version $version is installed already."; return
   elif ! at_least "$wanted" "$version"; then die "Version $version is installed, and $wanted is older. Going back needs a backup of that time: see docs/operators.md."; fi
   if [ -z "$unfinished" ] || [ ! -d "$folder/versions/$wanted" ]; then fetch_version "$wanted"; fi
-  if ((${#temporary[@]})); then rm -rf "${temporary[@]}"; fi
+  remove_temporary
   # From here on the new version decides what an upgrade to it needs.
   exec bash "$folder/versions/$wanted/server/osedocsign.sh" --folder "$folder" continue-upgrade
 }
@@ -941,6 +1020,10 @@ command_continue_upgrade() {
   local before='' backup='' schema word name
   open_installation
   if [ -f "$folder/upgrading" ]; then read -r before word backup <"$folder/upgrading"; else before=$(version_of "$folder/current"); fi
+  [[ $before =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -d $folder/versions/$before ]] || die "It is not clear which version ran before: see $folder/upgrading. Nothing was changed."
+  if [ -n "$backup" ] && { [[ ! $backup =~ ^before-upgrade-from-[a-z0-9.-]+\.backup$ ]] || [ ! -f "$folder/backups/$backup" ]; }; then
+    die "The backup that this upgrade made is not in $folder/backups any more: $backup. Put it back and run the command again. Nothing was changed."
+  fi
   build_image
   plain_tool check-settings <"$settings/service.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
   printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
@@ -949,16 +1032,17 @@ command_continue_upgrade() {
   say "Stopping version $before."
   stop_service
   start_database
-  if [ -z "$backup" ] || [ ! -f "$folder/backups/$backup" ]; then
+  if [ -z "$backup" ]; then
     say 'Making a backup.'
     data_version=$before
     use_settings "$settings"
-    backup=$(make_backup "before-upgrade-from-$before") || go_back "$before" 'No backup could be made.'
+    make_backup "before-upgrade-from-$before" || go_back "$before" 'No backup could be made.'
+    backup=$made
     data_version=''
     use_settings "$settings"
     printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
   fi
-  schema=$(tools database-version) || go_back "$before" 'The database does not answer.'
+  schema=$(tools database-version) && [[ $schema =~ ^[0-9]+$ ]] || go_back "$before" 'The database does not answer.'
   say 'Bringing the database to the new version.'
   if ! tools migrate-database; then
     # The migration is one step: it finishes or changes nothing. Only the database itself can say which one it was.
@@ -994,7 +1078,7 @@ command_allow() {
   ((${#args[@]} == 1)) || die 'Say which address, for example: osedocsign allow https://app.example.com'
   open_installation
   guard
-  plain_tool allow-frame "${args[0]}" <"$settings/service.env" >"$settings/service.env.new" || { rm -f "$settings/service.env.new"; die 'Nothing was changed.'; }
+  plain_tool allow-frame "${args[0]}" <"$settings/service.env" >"$settings/service.env.new" && [ -s "$settings/service.env.new" ] || { rm -f "$settings/service.env.new"; die 'Nothing was changed.'; }
   mv "$settings/service.env.new" "$settings/service.env"
   start_database
   start_service || die 'The service did not start again. See: osedocsign logs app'
@@ -1027,7 +1111,9 @@ command_operator() {
   if ((!service_on)); then stop_service; fi
   # The service warns about a database without encryption, and this one is on a network that nothing else can reach.
   if [ -n "$confirmation" ]; then printf '%s\n' "$confirmation" | "${run[@]}" -T --entrypoint node tools "$program" "${args[@]}" 2> >(grep -v 'sslmode=disable' >&2) || status=$?
-  elif [ -t 0 ]; then "${run[@]}" --entrypoint node tools "$program" "${args[@]}" || status=$?
+  elif [ -t 0 ]; then
+    say 'A warning about a connection without encryption is normal here: the database is on a network inside this computer.'
+    "${run[@]}" --entrypoint node tools "$program" "${args[@]}" || status=$?
   else "${run[@]}" -T --entrypoint node tools "$program" "${args[@]}" 2> >(grep -v 'sslmode=disable' >&2) || status=$?; fi
   if ((!service_on)); then start_service || die 'The service did not start again. See: osedocsign logs app'; fi
   exit "$status"

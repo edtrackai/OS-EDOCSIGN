@@ -48,7 +48,7 @@ case $what in
     server backup
     backup=$(ls "$folder"/backups/manual-*.backup)
     client sign after
-    for at in 'prepare-database osedocsign_incoming' 'pg_restore' 'check-database osedocsign_incoming' 'stop app backup' 'swap-database' 'up --detach'; do
+    for at in 'describe-database' 'prepare-database osedocsign_incoming' 'pg_restore' 'check-database osedocsign_incoming' 'stop app backup' 'swap-database' 'up --detach'; do
       cut_off "$when" "$at" "$folder/osedocsign" restore "$backup" --confirm "$address"
       # Any command ends what was begun. If the swap had not begun, the state from before is still in use.
       server start

@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { z } from 'zod';
 import { databaseConnection, serviceDatabaseRole } from '../../config/index.js';
 import { migrate, SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
@@ -97,8 +98,10 @@ export async function swapDatabase(name: string, aside: string) {
   });
 }
 
-export async function deleteDatabase(name: string) {
+/** With `empty`, only a database that never had anything of the service in it. */
+export async function deleteDatabase(name: string, empty = false) {
   if (!isAside(name) && name !== incoming()) throw new CommandError('Only a database that a restore put aside can be deleted');
+  if (empty && await withAdmin(schemaVersion, name) !== null) throw new CommandError('This database is not empty. It was not deleted.');
   await withSuperuser(client => client.query(`DROP DATABASE IF EXISTS ${client.escapeIdentifier(name)} WITH (FORCE)`));
 }
 
@@ -126,20 +129,35 @@ export async function waiting(database?: string): Promise<string[]> {
 /** Names come from other people, so nothing in them may move the cursor of the operator's terminal. */
 export const printable = (value: unknown) => String(value ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
 
+const text = z.string().nullable();
+const DescriptionSchema = z.object({
+  keys: z.array(z.object({ id: z.string(), label: text, account: text, revoked: z.boolean() })), endpoints: z.array(z.object({ id: z.string(), url: text })),
+  requests: z.array(z.object({ id: z.string(), status: text })), documents: z.array(z.object({ id: z.string() })), deletions: z.array(z.object({ id: z.string(), kind: z.string() })),
+});
+export type Description = z.infer<typeof DescriptionSchema>;
+export function parseDescription(input: string): Description {
+  try { return DescriptionSchema.parse(JSON.parse(input)); } catch { throw new CommandError('The description of the other database is not complete'); }
+}
+
+/** What `compareDatabases` needs to know, so that a backup can be compared without being beside the live database. */
+export const describeDatabase = (name?: string): Promise<Description> => withAdmin(async client => {
+  const rows = async <T extends pg.QueryResultRow>(text: string) => (await client.query<T>(text)).rows;
+  return {
+    keys: await rows("SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id"),
+    endpoints: await rows("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id"),
+    deletions: await rows('SELECT kind,id FROM esign.deletions ORDER BY id'),
+    requests: await rows("SELECT id,data->'request'->>'status' AS status FROM esign.requests"),
+    documents: await rows('SELECT id FROM esign.documents'),
+  };
+}, name);
+
 /** What going back to a backup undoes, in words. `before` is the live database and `after` the restored one. */
-export async function compareDatabases(before: string, after: string): Promise<string[]> {
-  const read = (name: string) => withAdmin(async client => {
-    const rows = async <T extends pg.QueryResultRow>(text: string) => (await client.query<T>(text)).rows;
-    return {
-      keys: new Map((await rows<{ id: string; label: string; account: string; revoked: boolean }>(
-        "SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id")).map(row => [row.id, row])),
-      endpoints: new Map((await rows<{ id: string; url: string }>("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id")).map(row => [row.id, row.url])),
-      deletions: new Map((await rows<{ id: string; kind: string }>('SELECT kind,id FROM esign.deletions ORDER BY id')).map(row => [row.id, row.kind])),
-      requests: new Map((await rows<{ id: string; status: string }>("SELECT id,data->'request'->>'status' AS status FROM esign.requests")).map(row => [row.id, row.status])),
-      documents: new Set((await rows<{ id: string }>('SELECT id FROM esign.documents')).map(row => row.id)),
-    };
-  }, name);
-  const [current, restored] = [await read(before), await read(after)];
+export function compareDatabases(before: Description, after: Description): string[] {
+  const sorted = ({ keys, endpoints, deletions, requests, documents }: Description) => ({
+    keys: new Map(keys.map(row => [row.id, row])), endpoints: new Map(endpoints.map(row => [row.id, row.url])), deletions: new Map(deletions.map(row => [row.id, row.kind])),
+    requests: new Map(requests.map(row => [row.id, row.status])), documents: new Set(documents.map(row => row.id)),
+  });
+  const current = sorted(before), restored = sorted(after);
   const lines: string[] = [];
   const list = (title: string, items: string[]) => { if (items.length) lines.push(title, ...items.map(item => '  ' + printable(item))); };
   const newer = [...current.requests].filter(([id]) => !restored.requests.has(id));

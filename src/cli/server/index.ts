@@ -5,10 +5,10 @@ import { SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
 import { decryptBackup, encryptBackup, readPassword } from './backup-file.js';
 import { checkDatabase } from './check.js';
-import { checkName, compareDatabases, deleteDatabase, listDatabases, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
+import { checkName, compareDatabases, deleteDatabase, describeDatabase, listDatabases, parseDescription, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
 import { checkMail } from './mail.js';
 import { describeProducts, endKey, makeKey, makeProduct } from './products.js';
-import { allowFrame, checkService, formatFiles, newSettings, parseValues, restoredSettings, type Values } from './settings.js';
+import { allowFrame, checkService, formatFiles, newSettings, onlyKnown, parseValues, restoredSettings, type Values } from './settings.js';
 
 /** What `server/osedocsign.sh` calls. Secrets come in through the input and the environment, never as an argument. */
 type Command = (args: string[]) => Promise<void>;
@@ -68,26 +68,28 @@ const commands: Record<string, Command> = {
   'new-settings': async () => { console.log(formatFiles(newSettings(parseValues(await readInput(), 'The answers')))); },
   'restored-settings': async () => { console.log(formatFiles(restoredSettings(await readInput()))); },
   'allow-frame': async args => { const address = one(args, 'an address'); process.stdout.write(allowFrame(await readInput(), address)); },
-  'check-settings': async () => { checkService(parseValues(await readInput(), 'service.env')); console.log('The settings are complete.'); },
+  'check-settings': async () => { checkService(onlyKnown(parseValues(await readInput(), 'service.env'), 'service.env')); console.log('The settings are complete.'); },
   'check-mail': async args => { await checkMail(checkService(environment()).smtp, args.length ? one(args, 'one address') : undefined); },
   'prepare-database': async args => { const { found, rest } = options(args, [], ['--empty']); await prepareDatabase(name(rest), found['--empty'] !== undefined); },
   'migrate-database': async args => { await migrateDatabase(name(args)); },
   'database-version': async args => { console.log(await withAdmin(schemaVersion, name(args)) ?? 'none'); },
   'supported-database-version': async () => { console.log(SCHEMA_VERSION); },
-  'list-databases': async () => { show((await listDatabases()).map(row => `${row.name} ${row.bytes}`)); },
+  'list-databases': async () => { show((await listDatabases()).map(row => `${row.name} ${row.bytes}`)); console.log('complete'); },
   'swap-database': async args => {
     if (args.length !== 2) throw new CommandError('Give both names');
     console.log(await swapDatabase(args[0]!, args[1]!) ? 'swapped' : 'new');
   },
-  'delete-database': async args => { await deleteDatabase(one(args, 'the name of a database')); },
+  'delete-database': async args => { const { found, rest } = options(args, [], ['--empty']); await deleteDatabase(one(rest, 'the name of a database'), found['--empty'] !== undefined); },
+  'describe-database': async args => { console.log(JSON.stringify(await describeDatabase(name(args)))); },
   'compare-databases': async args => {
-    if (args.length !== 2) throw new CommandError('Give both names');
-    show(await compareDatabases(checkName(args[0]!), checkName(args[1]!)));
+    const [before, after] = args;
+    if (!before || args.length > 2) throw new CommandError('Give both names, or one and the description of the other on the input');
+    show(compareDatabases(await describeDatabase(checkName(before)), after ? await describeDatabase(checkName(after)) : parseDescription(await readInput(512 * 1024 * 1024))));
   },
   'check-database': async args => {
     const { lines, problems } = await checkDatabase(checkService(environment()), name(args));
     show(lines);
-    show(problems.slice(0, 20));
+    show(problems.slice(0, 20).map(printable));
     if (problems.length > 20) console.log(`and ${problems.length - 20} more`);
     if (problems.length) throw new CommandError(`The check found ${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}.`);
     console.log('Everything fits together.');
