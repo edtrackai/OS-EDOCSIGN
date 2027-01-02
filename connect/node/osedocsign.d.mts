@@ -16,14 +16,15 @@ export type Placement = { mode: 'signature_page' } | { mode: 'fields'; fields: B
 /** By the id, or by your own name for it. Without `version`, the newest one. */
 export type TemplateChoice = ({ id: string } | { reference: string }) & { version?: number };
 
-interface StartWords { title?: string; message?: string; expiresInDays?: number; senderName?: string }
+/** `remindEveryDays`: 1 to 30, or null for no reminders. */
+interface StartWords { title?: string; message?: string; expiresInDays?: number; remindEveryDays?: number | null; senderName?: string }
 export type Start =
   | StartWords & { template: TemplateChoice; people?: { role: string; name?: string; email?: string }[]; values?: Record<string, string> }
   | StartWords & { documentId: string; title: string; signers?: Signer[]; placement?: Placement };
 
 /** Somebody on your side has read the statement in the API description, and says so for this document. */
 export interface SenderConfirmation { version: string; accepted: true; confirmedBy: string }
-interface Sending { senderName: string; senderConfirmation: SenderConfirmation; message?: string; expiresInDays?: number; metadata?: Record<string, string> }
+interface Sending { senderName: string; senderConfirmation: SenderConfirmation; message?: string; expiresInDays?: number; remindEveryDays?: number | null; metadata?: Record<string, string> }
 export interface DocumentToSend extends Sending { documentId: string; title: string; placement?: Placement }
 export interface TemplateToSend extends Sending { template: TemplateChoice; title?: string; values?: Record<string, string> }
 
@@ -68,7 +69,7 @@ export class SigningError extends Error {
 }
 
 export class Signing {
-  /** `timeout` is in seconds, for each call. Normally 10. */
+  /** `timeout` is in seconds, for each call. Normally 10, and 60 for an upload and for each finished file. */
   constructor(settings: { url: string; key: string | undefined; webhook?: Webhook; timeout?: number });
   link(person: Person, customer?: Customer, more?: { role?: 'sender' | 'manager'; metadata?: Record<string, string>; start?: Start; confirmEveryMinutes?: number }): Promise<{ url: string; expiresAt: string }>;
   uploadDocument(pdf: Uint8Array, customer?: Customer, filename?: string): Promise<StoredDocument>;

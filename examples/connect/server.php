@@ -8,16 +8,7 @@
 // Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
 declare(strict_types=1);
 
-// THIS STANDS IN FOR YOUR OWN SIGN-IN, and everybody who has it is "Example User". Replace it with the login that your software has.
-// Without it, whoever finds PUBLIC_URL could open the signing screens. Only the webhook works without signing in, because it checks the signature.
-if (PHP_SAPI === 'cli') {
-    $startKey = bin2hex(random_bytes(24));
-    putenv('START_KEY=' . $startKey);
-    echo "Open http://localhost:4000/?key=$startKey\n";
-    passthru(escapeshellarg(PHP_BINARY) . ' -S localhost:4000 ' . escapeshellarg(__FILE__));
-    exit;
-}
-
+ini_set('display_errors', '0'); // errors belong in the log, not in an answer
 require_once __DIR__ . '/../../connect/php/OsEdocsign.php'; // yours lies next to your own files
 
 use OsEdocsign\{Signing, SigningError};
@@ -25,26 +16,49 @@ use OsEdocsign\{Signing, SigningError};
 $signingUrl = getenv('SIGNING_URL') ?: 'http://localhost:3000';
 $publicUrl = getenv('PUBLIC_URL');
 
-/** Stands for your own database: one small file for each name. */
-function stored(string $name, mixed $value = null): mixed
+/** Stands for your own database: one small file for each name. While $change works on a value, everybody else waits. */
+function stored(string $name, ?callable $change = null): mixed
 {
-    $file = sys_get_temp_dir() . '/osedocsign-example-' . hash('sha256', $name);
-    if ($value !== null) {
-        touch($file);
-        chmod($file, 0600);
-        file_put_contents($file, json_encode($value), LOCK_EX);
+    umask(0077);
+    $file = fopen(sys_get_temp_dir() . '/osedocsign-example-' . hash('sha256', $name), 'c+') ?: throw new RuntimeException('Cannot open a file for ' . $name);
+    flock($file, LOCK_EX);
+    $value = json_decode(stream_get_contents($file), true);
+    if ($change) {
+        $value = $change($value);
+        ftruncate($file, 0);
+        rewind($file);
+        fwrite($file, json_encode($value));
     }
-    return is_file($file) ? json_decode(file_get_contents($file), true) : null;
+    fclose($file);
+    return $value;
 }
 
 // guide: signing
 $webhook = $publicUrl ? [
     'url' => $publicUrl . '/signing-webhook/{customer}',
     'secrets' => fn (string $customerId) => stored("secrets of $customerId") ?? [],
-    'save' => fn (string $customerId, string $secret) => stored("secrets of $customerId", [...stored("secrets of $customerId") ?? [], $secret]),
+    'save' => fn (string $customerId, #[SensitiveParameter] string $secret) => stored("secrets of $customerId", fn ($earlier) => [...$earlier ?? [], $secret]),
 ] : null;
 $signing = new Signing($signingUrl, (string) getenv('SIGNING_API_KEY'), $webhook);
 // guide: end
+$signedFolder = getenv('SIGNED_FOLDER') ?: sys_get_temp_dir();
+
+// THIS STANDS IN FOR YOUR OWN SIGN-IN, and everybody who has it is "Example User". Replace it with the login that your software has.
+// Without it, whoever finds PUBLIC_URL could open the signing screens. Only the webhook works without signing in, because it checks the signature.
+if (PHP_SAPI === 'cli') {
+    $startKey = bin2hex(random_bytes(24));
+    putenv('START_KEY=' . $startKey);
+    echo "Open http://localhost:4000/?key=$startKey\n";
+    $server = proc_open([PHP_BINARY, '-S', 'localhost:4000', __FILE__], [STDIN, STDOUT, STDERR], $pipes);
+    // PHP does nothing between two pages. In your software a small script does this, which cron starts every minute.
+    while (proc_get_status($server)['running']) {
+        if ($publicUrl) {
+            fetch_signed($signing, $signedFolder);
+        }
+        sleep(5);
+    }
+    exit;
+}
 
 /** Stands for a record in your database. */
 $flat = ['id' => 'flat-4', 'address' => '4 Main Street, Example Town', 'first_day' => '2027-02-01', 'rent' => '950.00',
@@ -111,11 +125,8 @@ function lease_link(Signing $signing, array $person, array $customer, string $ro
 function report_link(Signing $signing, array $person, array $customer, string $role, array $flat): array
 {
     // Keep the id with your record. A PDF that is made again is another document, and pressing the button again would then make a second draft.
-    $documentId = stored("report of {$flat['id']}");
-    if (!$documentId) {
-        $pdf = simple_pdf(['Handover report', '', $flat['address'], '', 'The flat was handed over with two keys.']);
-        $documentId = stored("report of {$flat['id']}", $signing->uploadDocument($pdf, $customer, 'handover-report.pdf')['id']);
-    }
+    $documentId = stored("report of {$flat['id']}", fn ($id) => $id ?? $signing->uploadDocument(
+        simple_pdf(['Handover report', '', $flat['address'], '', 'The flat was handed over with two keys.']), $customer, 'handover-report.pdf')['id']);
     return $signing->link($person, $customer, ['role' => $role, 'confirmEveryMinutes' => 15, 'metadata' => ['record' => $flat['id'], 'document' => 'report'], 'start' => [
         'documentId' => $documentId, 'title' => 'Handover report',
         // Without a complete name and address, leave these two out: the screen asks for the people.
@@ -128,28 +139,54 @@ function signature_of(string $signer): array
     return ['mode' => 'fields', 'fields' => [['signer' => $signer, 'type' => 'signature', 'page' => 1, 'x' => 60, 'y' => 600, 'width' => 220, 'height' => 50]]];
 }
 
-/** Stands for your own work with a signed document. The same event can come twice, and then this writes the same file again. */
-function keep_signed(string $record, string $requestId, string $pdf): void
+/** Stands for a table in your database: one small file for each event, with the id of the event as its name. */
+function save_event(array $event, string $customerId, string $folder): void
 {
-    $file = (getenv('SIGNED_FOLDER') ?: sys_get_temp_dir()) . "/$requestId.pdf";
-    if (file_put_contents($file, $pdf) === false) {
-        throw new RuntimeException("Cannot write $file"); // PHP itself only warns
+    $name = "$folder/{$event['id']}";
+    if (is_file("$name.done")) {
+        return; // the same event can come twice
     }
-    error_log("Signed: $record, " . strlen($pdf) . " bytes, $file");
+    $text = json_encode(['customerId' => $customerId, 'requestId' => $event['data']['requestId'], 'record' => $event['data']['metadata']['record'] ?? '']);
+    if (file_put_contents("$name.new", $text) === false || !rename("$name.new", "$name.json")) {
+        throw new RuntimeException("Cannot save in $folder"); // PHP itself only warns
+    }
 }
 
-/** Answer within a few seconds. After an error the service sends the event again later. */
-function hear_webhook(Signing $signing, string $customerId): void
+function hear_webhook(string $customerId, string $signedFolder): void
 {
     // guide: webhook
-    http_response_code(500); // First of all: PHP can answer 200 after an error, and then the service thinks that you have the document.
-    $event = Signing::readWebhook(getallheaders(), file_get_contents('php://input'), stored("secrets of $customerId") ?? []);
+    http_response_code(500); // First of all: PHP can answer 200 after an error, and then the service thinks that you have the event.
+    $body = file_get_contents('php://input', length: 1_000_001);
+    if (strlen($body) > 1_000_000) { // strangers can call this address too
+        http_response_code(413);
+        return;
+    }
+    $event = Signing::readWebhook(getallheaders(), $body, stored("secrets of $customerId") ?? []);
     if ($event['type'] === 'request.completed') {
-        $sealed = $signing->files($event['data']['requestId'], ['id' => $customerId])['sealed'];
-        keep_signed($event['data']['metadata']['record'] ?? '', $event['data']['requestId'], $sealed); // your own work
+        save_event($event, $customerId, $signedFolder); // in your database, by $event['id']
     }
     http_response_code(204); // Only now.
     // guide: end
+}
+
+/** Your own work, for every event that is saved and not done. What goes wrong is tried again the next time. */
+function fetch_signed(Signing $signing, string $folder): void
+{
+    foreach (glob("$folder/evt_*.json") as $file) {
+        try {
+            ['customerId' => $customerId, 'requestId' => $requestId, 'record' => $record] = json_decode(file_get_contents($file), true);
+            // guide: fetch
+            $sealed = $signing->files($requestId, ['id' => $customerId])['sealed'];
+            // guide: end
+            if (file_put_contents("$folder/$requestId.pdf", $sealed) === false) {
+                throw new RuntimeException("Cannot write $requestId.pdf");
+            }
+            rename($file, str_replace('.json', '.done', $file));
+            echo "Signed: $record, " . strlen($sealed) . " bytes, $requestId.pdf in $folder\n";
+        } catch (Throwable $error) {
+            error_log($error->getMessage());
+        }
+    }
 }
 
 /** One page with a few lines of plain text. Your software has its own way to make PDFs. */
@@ -195,7 +232,7 @@ try {
         header('Content-Type: ' . $files[$path][1] . '; charset=utf-8');
         readfile(__DIR__ . '/' . $files[$path][0]);
     } elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && str_starts_with($path, '/signing-webhook/')) {
-        hear_webhook($signing, rawurldecode(substr($path, strlen('/signing-webhook/'))));
+        hear_webhook(rawurldecode(substr($path, strlen('/signing-webhook/'))), $signedFolder);
     } elseif ($_SERVER['REQUEST_METHOD'] !== 'POST' || !isset($links[$path])) {
         http_response_code(404);
     } elseif (($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'same-origin') !== 'same-origin') {

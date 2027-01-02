@@ -28,10 +28,11 @@ export class SigningError extends Error {
 }
 /** An unset setting would otherwise pass as the text "undefined". */
 const fits = (value, pattern) => (typeof value === 'string' || typeof value === 'number') && pattern.test(value);
+const unexpected = () => new SigningError('The answer is not from a signing service. Check the address.', { code: 'unexpected_answer' });
 const wrongInput = message => new SigningError(message, { code: 'wrong_input' });
 
 export class Signing {
-  #url; #key; #webhook; #timeout; #known = new Set(); // customers whose account exists
+  #url; #key; #webhook; #timeout; #turns = new Map();
 
   /**
    * `webhook` is optional. Every customer then gets a webhook at the address `webhook.url`, in which `{customer}` stands for
@@ -42,8 +43,11 @@ export class Signing {
    * When your key belongs to one single account and you leave out the customer, leave {customer} out of the address too. The customer's id is then an empty text.
    * When a webhook cannot be registered, the link fails with that error, on purpose: otherwise nobody would notice that no
    * webhook ever comes. The error 403 `insufficient_scope` then means that the key has no `webhooks:manage`.
+   * Two processes that make a customer at the same moment can register two webhooks. Every event then comes twice, with the same id.
+   *
+   * `timeout` is the longest time for one call, in seconds. Normally 10, and 60 for an upload and for each finished file.
    */
-  constructor({ url, key, webhook, timeout = 10 }) {
+  constructor({ url, key, webhook, timeout }) {
     // The key travels with every call, so nothing but https is good enough, except on your own computer.
     if (!fits(url, /^(https:\/\/[^\s/@?#\\]+|http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?)\/?$/))
       throw wrongInput('The address of the signing service must be like https://signing.example.com');
@@ -56,26 +60,27 @@ export class Signing {
    * A link that opens the signing screens for this person, once and within a minute: { url, expiresAt }.
    * `more` can have `role`, `metadata`, `start` and `confirmEveryMinutes`, as the guide explains.
    */
-  link(person, customer, more = {}) {
-    return this.#withAccount(customer, () => this.call('POST', '/v1/office-sessions', { customer, body: { person, ...more } }));
+  async link(person, customer, more = {}) {
+    const link = await this.#withAccount(customer, () => this.call('POST', '/v1/office-sessions', { customer, body: { ...more, person } }));
+    if (!link?.url) throw unexpected();
+    return link;
   }
 
-  /** Stores a PDF that your software made, as bytes. Keep the `id` of the answer. The same PDF with the same name is stored once. */
-  uploadDocument(pdf, customer, filename = 'document.pdf') {
-    return this.#withAccount(customer, async () => {
-      // The service can refuse a large file before it has read it, and then the answer can get lost. So the account comes first.
-      if (customer != null && !this.#known.has(customerId(customer))) await this.addCustomer(customer);
-      return this.call('POST', '/v1/documents?filename=' + encodeURIComponent(filename),
-        { customer, body: pdf, idempotencyKey: sha256(filename, '\0', pdf) });
-    });
+  /** Stores a PDF that your software made, as bytes. Keep the `id` of the answer. The same PDF with the same name is stored once.
+   * It can take 60 seconds, or your `timeout`. */
+  async uploadDocument(pdf, customer, filename = 'document.pdf') {
+    if (!(pdf instanceof Uint8Array)) throw wrongInput('The PDF must be bytes');
+    return this.#withAccount(customer, () => this.call('POST', '/v1/documents?filename=' + encodeURIComponent(filename),
+      { customer, body: pdf, idempotencyKey: sha256(filename, '\0', pdf) }));
   }
 
   /**
    * Sends a document without the screens. `document` has `documentId` or `template`, `title`, `senderName` and `senderConfirmation`,
    * and `signers` are the people: { key, name, email, order }, or { role, name, email } for a template.
-   * Give the same `idempotencyKey` when you try again, for example the id of your record: then it is never sent twice.
+   * With the same `idempotencyKey`, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
+   * cancelled it, give a new key.
    */
-  createAndSend(document, signers, customer, idempotencyKey) {
+  async createAndSend(document, signers, customer, idempotencyKey) {
     if (!idempotencyKey) throw wrongInput('createAndSend needs an idempotency key');
     const [path, body] = document.template
       ? ['/v1/signature-requests/from-template', { ...document, people: signers }] : ['/v1/signature-requests', { ...document, signers }];
@@ -83,22 +88,23 @@ export class Signing {
   }
 
   /** Where a request stands: `status`, `signers`, your `metadata` and more. */
-  request(id, customer) {
+  async request(id, customer) {
     return this.call('GET', requestPath(id), { customer });
   }
 
-  /** The finished files as bytes: { sealed, certificate, proof }. `sealed` is the signed PDF. Error `not_ready` before everybody signed. */
+  /** The finished files as bytes: { sealed, certificate, proof }. `sealed` is the signed PDF. Error `not_ready` before everybody signed.
+   * Each of them can take 60 seconds, or your `timeout`. */
   async files(id, customer) {
     const files = {};
     for (const name of ['sealed', 'certificate', 'proof']) files[name] = await this.#send('GET', `${requestPath(id)}/files/${name}`, { customer });
     const { hashes } = await this.request(id, customer);
     for (const name in files)
-      if (sha256(files[name]) !== hashes[name]) throw new SigningError('A file arrived damaged: ' + name, { code: 'file_damaged' });
+      if (sha256(files[name]) !== hashes?.[name]) throw new SigningError('A file arrived damaged: ' + name, { code: 'file_damaged' });
     return files;
   }
 
   /** Cancels a request that is not finished. The people who were invited get the reason by email. */
-  void(id, reason, customer) {
+  async void(id, reason, customer) {
     return this.call('POST', requestPath(id) + '/void', { customer, body: { reason } });
   }
 
@@ -109,11 +115,18 @@ export class Signing {
   async addCustomer(customer) {
     await this.call('PUT', '/v1/accounts/' + encodeURIComponent(customerId(customer)), { body: { name: customer.name } });
     if (this.#webhook) await this.#registerWebhook(customer);
-    this.#known.add(customerId(customer));
   }
 
+  /** One at a time for a customer: two first links at the same moment would otherwise register two. */
   async #registerWebhook(customer) {
-    const id = this.#webhookId(customer), url = this.#webhook.url.replace('{customer}', encodeURIComponent(id));
+    const id = this.#webhookId(customer);
+    const turn = (this.#turns.get(id) ?? Promise.resolve()).catch(() => {}).then(() => this.#registerNow(id, customer));
+    this.#turns.set(id, turn);
+    try { await turn; } finally { if (this.#turns.get(id) === turn) this.#turns.delete(id); }
+  }
+
+  async #registerNow(id, customer) {
+    const url = this.#webhook.url.replace('{customer}', encodeURIComponent(id));
     const old = (await this.call('GET', '/v1/webhook-endpoints', { customer })).filter(endpoint => endpoint.url === url);
     if (old.length && await this.#hasSecret(customer)) return;
     // Registered before, but its secret was never saved, so nobody can check what it sends. With a new secret it still sends what is waiting.
@@ -133,13 +146,14 @@ export class Signing {
     return customer == null ? '' : customerId(customer);
   }
 
-  /** Any other call of the HTTP API. `body` is sent as JSON, or as a PDF when it is bytes. */
+  /** Any other call of the HTTP API. `body` is sent as JSON, or as it is when it is bytes: a PDF, or a PNG for a logo. */
   async call(method, path, options = {}) {
     const bytes = await this.#send(method, path, options);
     if (!bytes.length) return null;
-    try { return JSON.parse(bytes.toString()); } catch {
-      throw new SigningError('The answer is not from a signing service. Check the address.', { code: 'unexpected_answer' });
-    }
+    let answer;
+    try { answer = JSON.parse(bytes.toString()); } catch { /* refused below */ }
+    if (!answer || typeof answer !== 'object') throw unexpected();
+    return answer;
   }
 
   async #hasSecret(customer) { return Boolean((await this.#webhook.secrets(this.#webhookId(customer)))?.length); }
@@ -148,11 +162,7 @@ export class Signing {
     // No secret yet: a new customer, or the webhook could not be registered the last time.
     if (this.#webhook && !await this.#hasSecret(customer))
       await (customer == null ? this.#registerWebhook() : this.addCustomer(customer));
-    try {
-      const answer = await ask();
-      if (customer != null) this.#known.add(customerId(customer));
-      return answer;
-    } catch (error) {
+    try { return await ask(); } catch (error) {
       if (customer == null || error.code !== 'account_unknown') throw error;
     }
     await this.addCustomer(customer);
@@ -160,19 +170,20 @@ export class Signing {
   }
 
   async #send(method, path, { customer, body, idempotencyKey } = {}) {
-    if (!path.startsWith('/v1/')) throw wrongInput('The path must start with /v1/');
-    const pdf = body instanceof Uint8Array;
+    if (!fits(method, /^[A-Z]{1,10}$/) || !fits(path, /^\/v1\/[\x21-\x7e]*$/)) throw wrongInput('The method must be like GET, and the path must start with /v1/ and have no spaces');
+    const file = body instanceof Uint8Array, png = file && body[0] === 0x89;
     const headers = { Authorization: 'Bearer ' + this.#key };
-    if (body) headers['Content-Type'] = pdf ? 'application/pdf' : 'application/json';
+    if (body) headers['Content-Type'] = png ? 'image/png' : file ? 'application/pdf' : 'application/json';
     if (customer != null) headers['X-Signing-Account'] = customerId(customer);
     if (idempotencyKey !== undefined) {
       if (!fits(idempotencyKey, /^[\x21-\x7e]{1,200}$/)) throw wrongInput('An idempotency key has 1 to 200 plain letters, numbers and signs, without spaces');
       headers['Idempotency-Key'] = idempotencyKey;
     }
+    const timeout = this.#timeout ?? (file || path.includes('/files/') ? 60 : 10);
     // Only these can safely happen twice. A cancelled request or a second link cannot be taken back.
     const safe = method === 'GET' || method === 'PUT' || idempotencyKey !== undefined;
     for (let tries = 1; ; tries++) {
-      const { status, answer, bytes } = await this.#ask(path, { method, headers, body: pdf ? body : body && JSON.stringify(body) });
+      const { status, answer, bytes } = await this.#ask(path, { method, headers, body: file ? body : body && JSON.stringify(body), signal: AbortSignal.timeout(timeout * 1000) });
       if (status === 204 || (status >= 200 && status < 300 && bytes.length)) return bytes;
       if (status >= 300 && status < 400)
         throw new SigningError('The signing service sent a redirect, which is not followed, because the key would travel along. Check the address.',
@@ -195,7 +206,7 @@ export class Signing {
 
   async #ask(path, options) {
     try {
-      const response = await fetch(this.#url + path, { ...options, redirect: 'manual', signal: AbortSignal.timeout(this.#timeout * 1000) });
+      const response = await fetch(this.#url + path, { ...options, redirect: 'manual' });
       return { status: response.status, answer: response.headers, bytes: Buffer.from(await response.arrayBuffer()) };
     } catch (error) {
       // It may have arrived all the same. Asking again is safe with the same idempotency key.
@@ -229,9 +240,9 @@ export function readWebhook(headers, rawBody, secrets, now = Date.now()) {
   if (Math.abs(now / 1000 - Number(time)) > 300) refuse('webhook_old', 'The webhook is too old, or the clock of this computer is wrong');
   const given = (header.get('webhook-signature') ?? '').split(' ').map(signature => Buffer.from(signature));
   for (const secret of [secrets].flat()) {
-    const key = Buffer.from(String(secret).replace(/^whsec_/, ''), 'base64');
     // Without this, a setting that is empty by mistake would be a secret that everybody knows.
-    if (key.length !== 32) throw wrongInput('A webhook secret is missing or damaged');
+    if (!fits(secret, /^whsec_[A-Za-z0-9+/]{43}=$/)) throw wrongInput('A webhook secret is missing or damaged');
+    const key = Buffer.from(secret.slice(6), 'base64');
     const right = Buffer.from('v1,' + createHmac('sha256', key).update(`${id}.${time}.`).update(rawBody).digest('base64'));
     if (given.some(signature => signature.length === right.length && timingSafeEqual(signature, right))) return JSON.parse(Buffer.from(rawBody).toString());
   }

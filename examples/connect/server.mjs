@@ -6,11 +6,15 @@
 // Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
-import { readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Signing, SigningError, readWebhook } from '../../connect/node/osedocsign.mjs';
+
+const TOO_LARGE = new Error('More than 1 MB arrived');
 
 /** Stands for your own database. What is missing here is asked for on the screen. */
 export const exampleRecord = () => ({ id: 'flat-4', address: '4 Main Street, Example Town', firstDay: '2027-02-01', rent: '950.00',
@@ -96,24 +100,53 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
     // guide: end
   }
 
-  /** Stands for your own work with a signed document. The same event can come twice, and then this writes the same file again. */
-  async function keepSigned(record, requestId, pdf) {
-    const file = join(signedFolder, requestId + '.pdf');
-    await writeFile(file, pdf);
-    console.log(`Signed: ${record}, ${pdf.length} bytes, ${file}`);
+  /** Strangers can call this address too, so it does not read everything. */
+  async function readBody(req) {
+    const parts = [];
+    let size = 0;
+    for await (const part of req.iterator({ destroyOnReturn: false })) {
+      size += part.length;
+      if (size > 1_000_000) throw TOO_LARGE;
+      parts.push(part);
+    }
+    return Buffer.concat(parts);
   }
 
-  /** Answer within a few seconds. After an error the service sends the event again later. */
+  /** Stands for a table in your database: one small file for each event, with the id of the event as its name. */
+  async function saveEvent(event, customerId) {
+    const name = join(signedFolder, event.id);
+    if (existsSync(name + '.done')) return; // the same event can come twice
+    await writeFile(name + '.new', JSON.stringify({ customerId, requestId: event.data.requestId, record: event.data.metadata.record }));
+    await rename(name + '.new', name + '.json');
+  }
+
   async function hearWebhook(req, customerId) {
     // guide: webhook
-    const parts = [];
-    for await (const part of req) parts.push(part);
-    const event = readWebhook(req.headers, Buffer.concat(parts), secrets.get(customerId) ?? []);
-    if (event.type !== 'request.completed') return;
-    const { sealed } = await signing.files(event.data.requestId, { id: customerId });
-    await keepSigned(event.data.metadata.record, event.data.requestId, sealed); // your own work
+    const event = readWebhook(req.headers, await readBody(req), secrets.get(customerId) ?? []);
+    if (event.type === 'request.completed') await saveEvent(event, customerId); // in your database, by event.id
     // guide: end
   }
+
+  /** Your own work, for every event that is saved and not done. What goes wrong is tried again the next time. */
+  async function fetchSigned() {
+    for (const file of (await readdir(signedFolder)).filter(file => /^evt_\w+\.json$/.test(file))) try {
+      const path = join(signedFolder, file), { customerId, requestId, record } = JSON.parse(await readFile(path, 'utf8'));
+      // guide: fetch
+      const { sealed } = await signing.files(requestId, { id: customerId });
+      // guide: end
+      await writeFile(join(signedFolder, requestId + '.pdf'), sealed);
+      await rename(path, path.replace('.json', '.done'));
+      console.log(`Signed: ${record}, ${sealed.length} bytes, ${requestId}.pdf in ${signedFolder}`);
+    } catch (error) { console.error(error.message); }
+  }
+  // In your software: a job queue, or a job that runs every minute.
+  if (publicUrl) void (async () => {
+    for (;;) {
+      await fetchSigned().catch(error => console.error(error.message));
+      await pause(5000, null, { ref: false });
+    }
+  })();
+
   const files = { '/': ['index.html', 'text/html'], '/page.css': ['page.css', 'text/css'], '/page.js': ['page.js', 'text/javascript'], '/osedocsign-frame.js': ['osedocsign-frame.js', 'text/javascript'] };
   return createServer(async (req, res) => {
     const answer = (status, body, type = 'application/json') => {
@@ -144,7 +177,8 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
       return answer(404, '{}');
     } catch (error) {
       console.error(error.message);
-      // Only an answer like 204 tells the service that an event was handled. After 500 it comes again.
+      if (error === TOO_LARGE) { res.setHeader('Connection', 'close'); return answer(413, '{}'); }
+      // Only an answer like 204 tells the service that an event was saved. After 500 it comes again.
       return answer(!(error instanceof SigningError) ? 500 : error.code.startsWith('webhook_') ? 400 : 502, '{}');
     }
   });

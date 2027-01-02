@@ -38,20 +38,24 @@ class Signing
     private const LONGEST_WAIT = 10;
 
     private string $url;
-    /** Customers whose account exists. */
-    private array $known = [];
+    /** PHP never shows what is in it, in no list of calls and no print. */
+    private \SensitiveParameterValue $key;
 
     /**
      * $webhook is optional. Every customer then gets a webhook at the address $webhook['url'], in which {customer} stands for
      * the customer's id, with a secret of its own. The service shows a secret only once, so your software keeps them:
      *   ['url' => 'https://app.example.com/signing-webhook/{customer}',
      *    'secrets' => fn (string $customerId) => [...],                // all that you saved for this customer, or an empty list
-     *    'save' => function (string $customerId, string $secret) {}]   // add it to that list, and keep the earlier ones
+     *    'save' => function (string $customerId, #[\SensitiveParameter] string $secret) {}]   // add it to that list, and keep the earlier ones
      * When your key belongs to one single account and you leave out the customer, leave {customer} out of the address too. The customer's id is then an empty text.
      * When a webhook cannot be registered, the link fails with that error, on purpose: otherwise nobody would notice that no
      * webhook ever comes. The error 403 `insufficient_scope` then means that the key has no `webhooks:manage`.
+     * Two processes that make a customer at the same moment can register two webhooks. Every event then comes twice, with the same id.
+     * Write #[\SensitiveParameter] before $secret, so that no list of calls in a log shows it.
+     *
+     * $timeout is the longest time for one call, in seconds. Normally 10, and 60 for an upload and for each finished file.
      */
-    public function __construct(string $url, #[\SensitiveParameter] private string $key, private ?array $webhook = null, private int $timeout = 10)
+    public function __construct(string $url, #[\SensitiveParameter] string $key, private ?array $webhook = null, private ?int $timeout = null)
     {
         // The key travels with every call, so nothing but https is good enough, except on your own computer.
         if (!self::fits($url, '(https://[^\s/@?#\\\\]+|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?)/?')) {
@@ -62,12 +66,7 @@ class Signing
             throw self::wrongInput('The API key is missing, or has a space or a line break in it');
         }
         $this->url = rtrim($url, '/');
-    }
-
-    /** What var_dump and print_r show. The key is not in it. */
-    public function __debugInfo(): array
-    {
-        return ['url' => $this->url];
+        $this->key = new \SensitiveParameterValue($key);
     }
 
     /**
@@ -76,26 +75,23 @@ class Signing
      */
     public function link(array $person, ?array $customer = null, array $more = []): array
     {
-        return $this->withAccount($customer, fn () => $this->call('POST', '/v1/office-sessions', $customer, ['person' => $person, ...$more]));
+        $link = $this->withAccount($customer, fn () => $this->call('POST', '/v1/office-sessions', $customer, [...$more, 'person' => $person]));
+        return isset($link['url']) ? $link : throw self::unexpected();
     }
 
-    /** Stores a PDF that your software made, as a string. Keep the 'id' of the answer. The same PDF with the same name is stored once. */
+    /** Stores a PDF that your software made, as a string. Keep the 'id' of the answer. The same PDF with the same name is stored once.
+     * It can take 60 seconds, or your $timeout. */
     public function uploadDocument(string $pdf, ?array $customer = null, string $filename = 'document.pdf'): array
     {
         $key = hash('sha256', $filename . "\0" . $pdf);
-        return $this->withAccount($customer, function () use ($customer, $pdf, $filename, $key) {
-            // The service can refuse a large file before it has read it, and then the answer can get lost. So the account comes first.
-            if ($customer !== null && !isset($this->known[self::customerId($customer)])) {
-                $this->addCustomer($customer);
-            }
-            return $this->call('POST', '/v1/documents?filename=' . rawurlencode($filename), $customer, $pdf, $key);
-        });
+        return $this->withAccount($customer, fn () => $this->call('POST', '/v1/documents?filename=' . rawurlencode($filename), $customer, $pdf, $key));
     }
 
     /**
      * Sends a document without the screens. $document has 'documentId' or 'template', 'title', 'senderName' and 'senderConfirmation',
      * and $signers are the people: ['key', 'name', 'email', 'order'], or ['role', 'name', 'email'] for a template.
-     * Give the same $idempotencyKey when you try again, for example the id of your record: then it is never sent twice.
+     * With the same $idempotencyKey, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
+     * cancelled it, give a new key.
      */
     public function createAndSend(array $document, array $signers, ?array $customer, string $idempotencyKey): array
     {
@@ -112,16 +108,17 @@ class Signing
         return $this->call('GET', self::requestPath($id), $customer);
     }
 
-    /** The finished files as strings: ['sealed', 'certificate', 'proof']. 'sealed' is the signed PDF. Error `not_ready` before everybody signed. */
+    /** The finished files as strings: ['sealed', 'certificate', 'proof']. 'sealed' is the signed PDF. Error `not_ready` before everybody signed.
+     * Each of them can take 60 seconds, or your $timeout. */
     public function files(string $id, ?array $customer = null): array
     {
         $files = [];
         foreach (['sealed', 'certificate', 'proof'] as $name) {
             $files[$name] = $this->send('GET', self::requestPath($id) . '/files/' . $name, $customer);
         }
-        $hashes = $this->request($id, $customer)['hashes'];
+        $hashes = $this->request($id, $customer)['hashes'] ?? [];
         foreach ($files as $name => $file) {
-            if (hash('sha256', $file) !== $hashes[$name]) {
+            if (hash('sha256', $file) !== ($hashes[$name] ?? null)) {
                 throw new SigningError('A file arrived damaged: ' . $name, 'file_damaged');
             }
         }
@@ -144,7 +141,6 @@ class Signing
         if ($this->webhook) {
             $this->registerWebhook($customer);
         }
-        $this->known[self::customerId($customer)] = true;
     }
 
     private function registerWebhook(?array $customer): void
@@ -175,13 +171,13 @@ class Signing
         return $customer === null ? '' : self::customerId($customer);
     }
 
-    /** Any other call of the HTTP API. $body is sent as JSON when it is an array, and as a PDF when it is a string. */
+    /** Any other call of the HTTP API. $body is sent as JSON when it is an array, and as it is when it is a string: a PDF, or a PNG for a logo. */
     public function call(string $method, string $path, ?array $customer = null, array|string|null $body = null, ?string $idempotencyKey = null): ?array
     {
         $answer = $this->send($method, $path, $customer, $body, $idempotencyKey);
         $read = json_decode($answer, true);
         if ($answer !== '' && !is_array($read)) {
-            throw new SigningError('The answer is not from a signing service. Check the address.', 'unexpected_answer');
+            throw self::unexpected();
         }
         return $read;
     }
@@ -197,11 +193,7 @@ class Signing
             }
         }
         try {
-            $answer = $ask();
-            if ($customer !== null) {
-                $this->known[self::customerId($customer)] = true;
-            }
-            return $answer;
+            return $ask();
         } catch (SigningError $error) {
             if ($customer === null || $error->errorCode !== 'account_unknown') {
                 throw $error;
@@ -213,12 +205,14 @@ class Signing
 
     private function send(string $method, string $path, ?array $customer = null, array|string|null $body = null, ?string $idempotencyKey = null): string
     {
-        if (!str_starts_with($path, '/v1/')) {
-            throw self::wrongInput('The path must start with /v1/');
+        if (!self::fits($method, '[A-Z]{1,10}') || !self::fits($path, '/v1/[\x21-\x7e]*')) {
+            throw self::wrongInput('The method must be like GET, and the path must start with /v1/ and have no spaces');
         }
-        $headers = ['Authorization: Bearer ' . $this->key];
+        $file = is_string($body);
+        $timeout = $this->timeout ?? ($file || str_contains($path, '/files/') ? 60 : 10);
+        $headers = ['Authorization: Bearer ' . $this->key->getValue()];
         if ($body !== null) {
-            $headers[] = 'Content-Type: application/' . (is_string($body) ? 'pdf' : 'json');
+            $headers[] = 'Content-Type: ' . (!$file ? 'application/json' : (str_starts_with($body, "\x89") ? 'image/png' : 'application/pdf'));
         }
         if (is_array($body)) {
             $body = json_encode($body) ?: throw self::wrongInput('This cannot be sent as JSON: ' . json_last_error_msg());
@@ -235,7 +229,7 @@ class Signing
         // Only these can safely happen twice. A cancelled request or a second link cannot be taken back.
         $safe = $method === 'GET' || $method === 'PUT' || $idempotencyKey !== null;
         for ($tries = 1; ; $tries++) {
-            [$status, $answer, $content] = $this->ask($method, $path, $headers, $body);
+            [$status, $answer, $content] = $this->ask($method, $path, $headers, $body, $timeout);
             if ($status === 204 || ($status >= 200 && $status < 300 && $content !== '')) {
                 return $content;
             }
@@ -262,7 +256,7 @@ class Signing
     }
 
     /** The status, the headers with small letters, and the content. */
-    private function ask(string $method, string $path, #[\SensitiveParameter] array $headers, ?string $body): array
+    private function ask(string $method, string $path, #[\SensitiveParameter] array $headers, ?string $body, int $timeout): array
     {
         $answer = [];
         $curl = curl_init($this->url . $path);
@@ -271,13 +265,16 @@ class Signing
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_TIMEOUT => $timeout,
             CURLOPT_HEADERFUNCTION => function ($_curl, string $line) use (&$answer): int {
                 [$name, $value] = explode(':', $line, 2) + [1 => ''];
                 $answer[strtolower($name)] = trim($value);
                 return strlen($line);
             },
         ]);
+        if (str_starts_with($this->url, 'http:')) {
+            curl_setopt($curl, CURLOPT_PROXY, ''); // A proxy of your network is used, but never for the service on your own computer.
+        }
         if ($body !== null) {
             curl_setopt($curl, CURLOPT_POSTFIELDS, $body);
         }
@@ -292,6 +289,11 @@ class Signing
     private static function fits(mixed $value, string $pattern): bool
     {
         return (is_string($value) || is_int($value)) && preg_match('~\A(?:' . $pattern . ')\z~', (string) $value) === 1;
+    }
+
+    private static function unexpected(): SigningError
+    {
+        return new SigningError('The answer is not from a signing service. Check the address.', 'unexpected_answer');
     }
 
     private static function wrongInput(string $message): SigningError
@@ -342,11 +344,11 @@ class Signing
         }
         $given = explode(' ', $header['webhook-signature'] ?? '');
         foreach ($secrets as $secret) {
-            $key = (string) base64_decode(preg_replace('~^whsec_~', '', (string) $secret), true);
             // Without this, a setting that is empty by mistake would be a secret that everybody knows.
-            if (strlen($key) !== 32) {
+            if (!self::fits($secret, 'whsec_[A-Za-z0-9+/]{43}=')) {
                 throw self::wrongInput('A webhook secret is missing or damaged');
             }
+            $key = base64_decode(substr($secret, 6));
             $right = 'v1,' . base64_encode(hash_hmac('sha256', "$id.$time.$rawBody", $key, true));
             foreach ($given as $signature) {
                 if (hash_equals($right, $signature)) {

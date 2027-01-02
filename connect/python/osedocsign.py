@@ -39,9 +39,9 @@ class SigningError(Exception):
 
 
 class Signing:
-    def __init__(self, url, key, webhook=None, timeout=10):
+    def __init__(self, url, key, webhook=None, timeout=None):
         """
-        `timeout` is the longest time for one call, in seconds.
+        `timeout` is the longest time for one call, in seconds. Normally 10, and 60 for an upload and for each finished file.
         `webhook` is optional. Every customer then gets a webhook at the address webhook["url"], in which {customer} stands
         for the customer's id, with a secret of its own. The service shows a secret only once, so your software keeps them:
             webhook = {"url": "https://app.example.com/signing-webhook/{customer}",
@@ -50,6 +50,7 @@ class Signing:
         When your key belongs to one single account and you leave out the customer, leave {customer} out of the address too. The customer's id is then an empty text.
         When a webhook cannot be registered, the link fails with that error, on purpose: otherwise nobody would notice that no
         webhook ever comes. The error 403 `insufficient_scope` then means that the key has no `webhooks:manage`.
+        Two processes that make a customer at the same moment can register two webhooks. Every event then comes twice, with the same id.
         """
         # The key travels with every call, so nothing but https is good enough, except on your own computer.
         if not _fits(url, r"(https://[^\s/@?#\\]+|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?)/?"):
@@ -58,33 +59,35 @@ class Signing:
         if not _fits(key, r"[\x21-\x7e]+"):
             raise _wrong_input("The API key is missing, or has a space or a line break in it")
         self._url, self._key, self._webhook, self._timeout = url.rstrip("/"), key, webhook, timeout
-        self._known = set()  # customers whose account exists
+        self._turns = {}
+        # A proxy of your network is used, but never for the service on your own computer.
+        direct = [urllib.request.ProxyHandler({})] if url.startswith("http:") else []
+        self._opener = urllib.request.build_opener(_NoRedirect, _HttpHandler, _HttpsHandler, *direct)
 
     def link(self, person, customer=None, more=None):
         """
         A link that opens the signing screens for this person, once and within a minute: {"url", "expiresAt"}.
         `more` can have "role", "metadata", "start" and "confirmEveryMinutes", as the guide explains.
         """
-        return self._with_account(customer, lambda: self.call("POST", "/v1/office-sessions", customer, {"person": person, **(more or {})}))
+        link = self._with_account(customer, lambda: self.call("POST", "/v1/office-sessions", customer, {**(more or {}), "person": person}))
+        if not isinstance(link, dict) or not link.get("url"):
+            raise _unexpected()
+        return link
 
     def upload_document(self, pdf, customer=None, filename="document.pdf"):
-        """Stores a PDF that your software made, as bytes. Keep the "id" of the answer. The same PDF with the same name is stored once."""
+        """Stores a PDF that your software made, as bytes. Keep the "id" of the answer. The same PDF with the same name is stored once.
+        It can take 60 seconds, or your `timeout`."""
         if not isinstance(pdf, bytes):
             raise _wrong_input("The PDF must be bytes")
         key = hashlib.sha256(filename.encode() + b"\0" + pdf).hexdigest()
-
-        def upload():
-            # The service can refuse a large file before it has read it, and then the answer can get lost. So the account comes first.
-            if customer is not None and _customer_id(customer) not in self._known:
-                self.add_customer(customer)
-            return self.call("POST", "/v1/documents?filename=" + quote(filename, safe=""), customer, pdf, key)
-        return self._with_account(customer, upload)
+        return self._with_account(customer, lambda: self.call("POST", "/v1/documents?filename=" + quote(filename, safe=""), customer, pdf, key))
 
     def create_and_send(self, document, signers, customer, idempotency_key):
         """
         Sends a document without the screens. `document` has "documentId" or "template", "title", "senderName" and "senderConfirmation",
         and `signers` are the people: {"key", "name", "email", "order"}, or {"role", "name", "email"} for a template.
-        Give the same `idempotency_key` when you try again, for example the id of your record: then it is never sent twice.
+        With the same `idempotency_key`, for example the id of your record, a request is made once, also when you try again. This works for 30 days. To send again on purpose, also after you
+        cancelled it, give a new key.
         """
         if not idempotency_key:
             raise _wrong_input("create_and_send needs an idempotency key")
@@ -97,11 +100,12 @@ class Signing:
         return self.call("GET", _request_path(id), customer)
 
     def files(self, id, customer=None):
-        """The finished files as bytes: {"sealed", "certificate", "proof"}. "sealed" is the signed PDF. Error `not_ready` before everybody signed."""
+        """The finished files as bytes: {"sealed", "certificate", "proof"}. "sealed" is the signed PDF. Error `not_ready` before everybody signed.
+        Each of them can take 60 seconds, or your `timeout`."""
         files = {name: self._send("GET", f"{_request_path(id)}/files/{name}", customer) for name in ("sealed", "certificate", "proof")}
-        hashes = self.request(id, customer)["hashes"]
+        hashes = self.request(id, customer).get("hashes") or {}
         for name, file in files.items():
-            if hashlib.sha256(file).hexdigest() != hashes[name]:
+            if hashlib.sha256(file).hexdigest() != hashes.get(name):
                 raise SigningError("A file arrived damaged: " + name, "file_damaged")
         return files
 
@@ -117,10 +121,14 @@ class Signing:
         self.call("PUT", "/v1/accounts/" + quote(_customer_id(customer), safe=""), body={"name": customer["name"]})
         if self._webhook:
             self._register_webhook(customer)
-        self._known.add(_customer_id(customer))
 
     def _register_webhook(self, customer):
         id = self._webhook_id(customer)
+        # One at a time for a customer: two first links at the same moment would otherwise register two.
+        with self._turns.setdefault(id, threading.Lock()):
+            self._register_now(id, customer)
+
+    def _register_now(self, id, customer):
         url = self._webhook["url"].replace("{customer}", quote(id, safe=""))
         old = [endpoint for endpoint in self.call("GET", "/v1/webhook-endpoints", customer) if endpoint["url"] == url]
         if old and self._webhook["secrets"](id):
@@ -140,12 +148,17 @@ class Signing:
         return "" if customer is None else _customer_id(customer)
 
     def call(self, method, path, customer=None, body=None, idempotency_key=None):
-        """Any other call of the HTTP API. `body` is sent as JSON, or as a PDF when it is bytes."""
-        answer = self._send(method, path, customer, body, idempotency_key)
+        """Any other call of the HTTP API. `body` is sent as JSON, or as it is when it is bytes: a PDF, or a PNG for a logo."""
+        content = self._send(method, path, customer, body, idempotency_key)
+        if not content:
+            return None
         try:
-            return json.loads(answer) if answer else None
+            answer = json.loads(content)
         except ValueError:
-            raise SigningError("The answer is not from a signing service. Check the address.", "unexpected_answer") from None
+            answer = None
+        if not isinstance(answer, (dict, list)):
+            raise _unexpected()
+        return answer
 
     def _with_account(self, customer, ask):
         # No secret yet: a new customer, or the webhook could not be registered the last time.
@@ -155,10 +168,7 @@ class Signing:
             else:
                 self.add_customer(customer)
         try:
-            answer = ask()
-            if customer is not None:
-                self._known.add(_customer_id(customer))
-            return answer
+            return ask()
         except SigningError as error:
             if customer is None or error.code != "account_unknown":
                 raise
@@ -166,12 +176,14 @@ class Signing:
         return ask()
 
     def _send(self, method, path, customer=None, body=None, idempotency_key=None):
-        if not path.startswith("/v1/"):
-            raise _wrong_input("The path must start with /v1/")
+        if not _fits(method, "[A-Z]{1,10}") or not _fits(path, r"/v1/[\x21-\x7e]*"):
+            raise _wrong_input("The method must be like GET, and the path must start with /v1/ and have no spaces")
+        file = isinstance(body, bytes)
+        timeout = self._timeout or (60 if file or "/files/" in path else 10)
         headers = {"Authorization": "Bearer " + self._key}
         if body is not None:
-            headers["Content-Type"] = "application/pdf" if isinstance(body, bytes) else "application/json"
-            body = body if isinstance(body, bytes) else json.dumps(body).encode()
+            headers["Content-Type"] = "application/json" if not file else "image/png" if body.startswith(b"\x89") else "application/pdf"
+            body = body if file else json.dumps(body).encode()
         if customer is not None:
             headers["X-Signing-Account"] = _customer_id(customer)
         if idempotency_key is not None:
@@ -183,7 +195,7 @@ class Signing:
         tries = 0
         while True:
             tries += 1
-            status, answer, content = self._ask(urllib.request.Request(self._url + path, body, headers, method=method))
+            status, answer, content = self._ask(urllib.request.Request(self._url + path, body, headers, method=method), timeout)
             if status == 204 or 200 <= status < 300 and content:
                 return content
             if 300 <= status < 400:
@@ -207,13 +219,13 @@ class Signing:
                 raise SigningError(" ".join(words) + (f" (request id {request_id})" if request_id else ""), code, status, issues, request_id, retry_after)
             time.sleep(wait)
 
-    def _ask(self, request):
+    def _ask(self, request, timeout):
         # Python's own limit is for each step only. With a thread, the whole call ends in time, also when the name or the headers come slowly.
         # Your software goes on then. The thread ends by itself a little later, with its connection.
         came = queue.SimpleQueue()
-        threading.Thread(target=lambda: came.put(self._read(request)), daemon=True).start()
+        threading.Thread(target=lambda: came.put(self._read(request, timeout)), daemon=True).start()
         try:
-            answer = came.get(timeout=self._timeout)
+            answer = came.get(timeout=timeout)
         except queue.Empty:
             answer = "TimeoutError"
         if isinstance(answer, str):
@@ -221,12 +233,12 @@ class Signing:
             raise SigningError(f"No complete answer from the signing service ({answer})", "no_answer")
         return answer
 
-    def _read(self, request):
+    def _read(self, request, timeout):
         """The status, the headers and the content, or the name of what went wrong."""
-        end = time.monotonic() + self._timeout
+        end = time.monotonic() + timeout
         try:
             try:
-                answer = _opener.open(request, timeout=self._timeout)
+                answer = self._opener.open(request, timeout=timeout)
             except urllib.error.HTTPError as error:
                 answer = error  # an answer too, with another status
             with answer:
@@ -244,14 +256,19 @@ class Signing:
 
 
 class _Patient:
-    """The service can refuse a large file before it has read it. Python stops with an error then, although the answer is there to read."""
+    def __init__(self, *args, **more):
+        super().__init__(*args, **more)
+        self._end = time.monotonic() + self.timeout
 
     def request(self, *args, **more):
+        self.connect()
+        # Nothing may be sent any more when your software was told that the time was up.
+        if time.monotonic() > self._end:
+            raise TimeoutError
         try:
             super().request(*args, **more)
         except OSError:
-            if self.sock is None:  # not even connected
-                raise
+            pass  # The service can refuse a large file before it has read all of it. Its answer is there to read.
 
 
 class _Http(_Patient, http.client.HTTPConnection):
@@ -277,11 +294,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(_NoRedirect, _HttpHandler, _HttpsHandler)
-
-
 def _fits(value, pattern):
     return isinstance(value, (str, int)) and re.fullmatch(pattern, str(value)) is not None
+
+
+def _unexpected():
+    return SigningError("The answer is not from a signing service. Check the address.", "unexpected_answer")
 
 
 def _wrong_input(message):
@@ -319,13 +337,10 @@ def read_webhook(headers, raw_body, secrets, now=None):
         raise SigningError("The webhook is too old, or the clock of this computer is wrong", "webhook_old")
     given = header.get("webhook-signature", "").split(" ")
     for secret in secrets:
-        try:
-            key = base64.b64decode(str(secret).removeprefix("whsec_"))
-        except ValueError:
-            key = b""
         # Without this, a setting that is empty by mistake would be a secret that everybody knows.
-        if len(key) != 32:
+        if not _fits(secret, "whsec_[A-Za-z0-9+/]{43}="):
             raise _wrong_input("A webhook secret is missing or damaged")
+        key = base64.b64decode(secret.removeprefix("whsec_"))
         right = b"v1," + base64.b64encode(hmac.digest(key, f"{id}.{sent}.".encode() + raw_body, "sha256"))
         if any(hmac.compare_digest(signature.encode(), right) for signature in given):
             return json.loads(raw_body)

@@ -2,7 +2,9 @@
 //
 //   SIGNING_KEY=esk_... HOOKS_TLS=folder node connect/tests/example.mjs node [docker image]
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmdirSync } from 'node:fs';
+import { connect } from 'node:net';
+import { setTimeout as pause } from 'node:timers/promises';
 import { PDFDocument } from 'pdf-lib';
 import { Signing } from '../node/osedocsign.mjs';
 import { receiveHooks, sign, startProgram, until } from './help.mjs';
@@ -14,16 +16,17 @@ const run = {
   python: ['python', 'examples/connect/server.py'],
 }[language];
 const { SIGNING_KEY: key, SIGNING_URL: url = 'http://localhost:3000' } = process.env, software = 'http://localhost:4000';
-// The folder for signed documents is missing at first, so the program's own work fails.
+// The folder for the events is missing at first, so the program cannot save one.
 const folder = 'dist/signed', signed = `${folder}/${Date.now()}`;
 mkdirSync(folder, { recursive: true });
 const program = startProgram(image, run, { SIGNING_URL: url, SIGNING_API_KEY: key, PUBLIC_URL: 'https://hooks.example.com', SIGNED_FOLDER: signed }, folder);
-let said = '', answers = [];
+let said = '', answers = [], delivered;
 for (const output of [program.stdout, program.stderr]) output.on('data', part => { said += part; });
 // The service sends to a public address. Here stands what would be your web server.
 receiveHooks(async (path, { host: _host, connection: _connection, ...headers }, body) => {
-  const { status } = await fetch(software + path, { method: 'POST', headers, body });
+  const answer = await fetch(software + path, { method: 'POST', headers, body }), { status } = answer;
   answers.push(status);
+  delivered = { path, headers, body, answer: await answer.text() };
   return status;
 });
 try {
@@ -73,12 +76,39 @@ try {
   await sign(request.id, 'terry@example.com');
   await until('the first attempt', () => answers.length);
   assert.deepEqual(answers, [500], said);
-  assert.ok(!said.includes('Signed: '));
-  mkdirSync(signed);
-  // The service sends the event again after half a minute, and this time it is handled.
-  await until('the event again', () => answers.length > 1 && said.includes('Signed: '));
-  assert.deepEqual([answers, said.match(/Signed: flat-4, \d{3,} bytes/g)?.length], [[500, 204], 1], said);
-  assert.match(readFileSync(`${signed}/${request.id}.pdf`, 'latin1'), /^%PDF/);
+  assert.ok(!delivered.answer.includes(folder), 'the answer shows what went wrong: ' + delivered.answer);
+  // The service sends the event again after half a minute. Now it can be saved, and the PDF cannot be written yet.
+  const pdfFile = `${signed}/${request.id}.pdf`;
+  mkdirSync(pdfFile, { recursive: true });
+  await until('the event again', () => answers.length > 1);
+  assert.deepEqual(answers, [500, 204], said);
+  await pause(11_000);
+  assert.ok(!said.includes('Signed: '), said);
+  rmdirSync(pdfFile);
+  await until('the signed PDF', () => said.includes('Signed: '));
+  assert.match(readFileSync(pdfFile, 'latin1'), /^%PDF/);
+  // The same event once more changes nothing.
+  const { path: hook, headers, body } = delivered;
+  assert.equal((await fetch(software + hook, { method: 'POST', headers, body })).status, 204);
+  await pause(11_000);
+  assert.equal(said.match(/Signed: flat-4, \d{3,} bytes/g)?.length, 1, said);
+  // A stranger sends too much, or says a wrong length.
+  assert.equal((await fetch(software + hook, { method: 'POST', body: new Uint8Array(3_000_000) })).status, 413);
+  const wrongLength = await new Promise((resolve, reject) => {
+    const socket = connect(4000, 'localhost', () => socket.write('POST /signing-webhook/customer-1 HTTP/1.1\r\nHost: localhost\r\nContent-Length: -1\r\n\r\n'));
+    let got = '';
+    socket.on('data', part => { got += part; }).on('error', () => {}).on('close', () => resolve(got.split('\r\n')[0]));
+    setTimeout(() => reject(new Error('still waiting for what never comes')), 5000).unref();
+  });
+  assert.ok(!/ 2\d\d /.test(wrongLength), wrongLength);
+  if (language === 'node') {
+    // An error of your own software can have any code.
+    const { exampleSoftware } = await import('../../examples/connect/server.mjs');
+    const other = exampleSoftware({ signingUrl: url, apiKey: key, signedInUser() { throw Object.assign(new Error('The database is down'), { code: 11000 }); } }).listen(0, 'localhost');
+    await until('the other program', () => other.address());
+    assert.equal((await fetch(`http://localhost:${other.address().port}/signing-link`, { method: 'POST' })).status, 500);
+    other.close();
+  }
   const forged = { 'webhook-id': 'dlv_1', 'webhook-timestamp': String(Math.floor(Date.now() / 1000)), 'webhook-signature': 'v1,' + 'A'.repeat(43) + '=' };
   for (const path of ['/signing-webhook/customer-1', '/signing-webhook/nobody'])
     assert.equal((await fetch(software + path, { method: 'POST', headers: forged, body: '{"type":"request.completed"}' })).status, 400, path);

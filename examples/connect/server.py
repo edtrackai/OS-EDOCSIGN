@@ -11,6 +11,8 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
+import time
 import traceback
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -108,22 +110,47 @@ def signature_of(signer):
     return {"mode": "fields", "fields": [{"signer": signer, "type": "signature", "page": 1, "x": 60, "y": 600, "width": 220, "height": 50}]}
 
 
-def keep_signed(record, request_id, pdf):
-    """Stands for your own work with a signed document. The same event can come twice, and then this writes the same file again."""
-    file = Path(os.environ.get("SIGNED_FOLDER") or tempfile.gettempdir()) / (request_id + ".pdf")
-    file.write_bytes(pdf)
-    print(f"Signed: {record}, {len(pdf)} bytes, {file}", flush=True)
+# Stands for a table in your database: one small file for each event, with the id of the event as its name.
+signed_folder = Path(os.environ.get("SIGNED_FOLDER") or tempfile.gettempdir())
+
+
+def save_event(event, customer_id):
+    if (signed_folder / (event["id"] + ".done")).exists():
+        return  # the same event can come twice
+    new = signed_folder / (event["id"] + ".new")
+    new.write_text(json.dumps({"customer_id": customer_id, "request_id": event["data"]["requestId"], "record": event["data"]["metadata"].get("record")}))
+    new.replace(new.with_suffix(".json"))
 
 
 def hear_webhook(headers, raw_body, customer_id):
-    """Answer within a few seconds. After an error the service sends the event again later."""
     # guide: webhook
     event = read_webhook(headers, raw_body, saved.get(customer_id, []))
-    if event["type"] != "request.completed":
-        return
-    sealed = signing.files(event["data"]["requestId"], {"id": customer_id})["sealed"]
-    keep_signed(event["data"]["metadata"].get("record"), event["data"]["requestId"], sealed)  # your own work
+    if event["type"] == "request.completed":
+        save_event(event, customer_id)  # in your database, by event["id"]
     # guide: end
+
+
+def fetch_signed():
+    """Your own work, for every event that is saved and not done. What goes wrong is tried again the next time."""
+    for path in signed_folder.glob("evt_*.json"):
+        try:
+            event = json.loads(path.read_text())
+            request_id, customer_id = event["request_id"], event["customer_id"]
+            # guide: fetch
+            sealed = signing.files(request_id, {"id": customer_id})["sealed"]
+            # guide: end
+            (signed_folder / (request_id + ".pdf")).write_bytes(sealed)
+            path.replace(path.with_suffix(".done"))
+            print(f"Signed: {event['record']}, {len(sealed)} bytes, {request_id}.pdf in {signed_folder}", flush=True)
+        except Exception as error:
+            print(error, file=sys.stderr, flush=True)
+
+
+def fetch_again_and_again():
+    """In your software: a job queue, or a job that runs every minute."""
+    while True:
+        fetch_signed()
+        time.sleep(5)
 
 
 def simple_pdf(lines):
@@ -146,6 +173,8 @@ LINKS = {"/signing-link": screens_link, "/signing-open": keep_open, "/records/fl
 
 
 class Software(BaseHTTPRequestHandler):
+    timeout = 30  # for somebody who connects and then says nothing
+
     def do_GET(self):
         if self.path == "/?key=" + start_key:
             self.send_response(303)
@@ -160,7 +189,13 @@ class Software(BaseHTTPRequestHandler):
         self.answer(200, (Path(__file__).parent / name).read_bytes(), kind)
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        # Strangers can call this address too, so it does not read everything.
+        length = self.headers.get("Content-Length") or "0"
+        if not re.fullmatch("[0-9]+", length) or "Transfer-Encoding" in self.headers:
+            return self.answer(400)
+        if len(length) > 7 or int(length) > 1_000_000:
+            return self.answer(413)
+        body = self.rfile.read(int(length))
         try:
             if self.path.startswith("/signing-webhook/"):
                 hear_webhook(self.headers, body, unquote(self.path.removeprefix("/signing-webhook/")))
@@ -181,7 +216,7 @@ class Software(BaseHTTPRequestHandler):
             print(error, file=sys.stderr, flush=True)
             self.answer(400 if error.code.startswith("webhook_") else 502)
         except Exception:
-            # Only an answer like 204 tells the service that an event was handled. After 500 it comes again.
+            # Only an answer like 204 tells the service that an event was saved. After 500 it comes again.
             traceback.print_exc()
             self.answer(500)
 
@@ -201,4 +236,6 @@ class Software(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("Open http://localhost:4000/?key=" + start_key, flush=True)
+    if public_url:
+        threading.Thread(target=fetch_again_and_again, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", 4000), Software).serve_forever()
