@@ -105,6 +105,7 @@ Back on the server, put that line in the place of `PUBLIC_KEY`. This key can the
 
 ```sh
 echo 'PUBLIC_KEY' | sudo tee /etc/ssh/signing-fetch.keys
+sudo chmod 644 /etc/ssh/signing-fetch.keys
 sudo tee /etc/ssh/sshd_config.d/signing-fetch.conf >/dev/null <<'END'
 Match User signing-fetch
   AuthorizedKeysFile /etc/ssh/signing-fetch.keys
@@ -160,9 +161,9 @@ For these look at `sudo osedocsign status` once a week.
 Version X.Y.Z in /opt/osedocsign
 Running: app backup caddy db
 Reached: https://signing.example.com answers on this server
-Certificate until: 2027-04-02
+Certificate until: 2027-04-02 (renewed by itself)
 Failed jobs: none
-Database: 12 MB, version 21
+Database: 12 MB, version 11
 0 emails, 0 webhook messages and 0 documents to finish are waiting.
 Free space: 31204 MB for backups
 Last good backup: daily-20270102t020114z.backup, 1 MB, 2027-01-02 02:01

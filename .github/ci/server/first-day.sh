@@ -11,7 +11,7 @@ override "$space/for-machine"
 sudo mkdir -p "$folder"
 sudo cp "$space/for-machine/compose.override.yaml" "$folder/"
 answers_for "$space/answers" 'PRODUCT=My product'
-sudo bash "$repository/server/osedocsign.sh" install --answers "$space/answers" --local >"$space/installed" || { grep -v '^Key: ' "$space/installed"; wrong 'the installation failed'; }
+sudo bash "$repository/server/osedocsign.sh" install --answers "$space/answers" --local | cat >"$space/installed" || { grep -v '^Key: ' "$space/installed"; wrong 'the installation failed'; }
 
 step 'How a good installation looks'
 sudo osedocsign backup
@@ -51,7 +51,7 @@ if sudo osedocsign check-mail nobody; then wrong 'this is no address'; fi
 
 step 'How you hear that the service is down'
 block "$guide" 'How you hear that the service is down' readyz | sed "s#^curl #curl --cacert $space/authority.crt #" >"$space/ask"
-sudo cat "$folder/local-authority.crt" >"$space/authority.crt"
+sudo cat "$folder/local-authority.crt" | cat >"$space/authority.crt"
 bash -e "$space/ask"
 sudo docker stop osedocsign-db-1 >/dev/null
 if bash -e "$space/ask"; then wrong 'it does not notice that the database is off'; fi
@@ -88,7 +88,7 @@ for try in "put change" "put change $today" "rm $today" "rename $today other" "c
   if may "$try"; then wrong "it can: $try"; fi
 done
 # Only this folder is there.
-[ "$(may 'ls -1 /' | grep -v '^sftp>')" = "/$today" ] || { may 'ls -1 /'; wrong 'it sees more than this folder'; }
+[ "$(may 'ls -1 /' | grep -v '^sftp>' | sed 's#^/##')" = "$today" ] || { may 'ls -1 /'; wrong 'it sees more than this folder'; }
 said=$(ssh -i ~/.ssh/signing-fetch "$there" id </dev/null 2>&1 || true)
 if grep -q uid= <<<"$said"; then wrong 'it can run commands'; fi
 said=$(timeout 10 ssh -i ~/.ssh/signing-fetch -W 127.0.0.1:8025 "$there" <<<$'GET / HTTP/1.0\r\n\r' 2>&1 || true)
