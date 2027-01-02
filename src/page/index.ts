@@ -7,10 +7,11 @@ import { PAGE_ROUTES } from '../contract/index.js';
 const client = fileURLToPath(new URL('./client/', import.meta.url));
 const pdf = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
 
-export function createPageRouter(): Router {
+export function createPageRouter({ officeFrameOrigins = [] }: { officeFrameOrigins?: readonly string[] } = {}): Router {
   const router = Router();
+  const policy = (ancestors: string) => "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self' data:; img-src 'self' data:; frame-ancestors " + ancestors + "; base-uri 'none'; form-action 'none'; object-src 'none'";
   const headers = {
-    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self' data:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
+    'Content-Security-Policy': policy("'none'"),
     'X-Frame-Options': 'DENY',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',
@@ -21,6 +22,16 @@ export function createPageRouter(): Router {
       res.set(headers).sendFile(join(client, 'index.html'), { cacheControl: false });
     });
   }
+  // Only this page may be shown inside other software, and only inside the addresses the operator listed.
+  router.get(PAGE_ROUTES.office, (_req, res) => {
+    res.set(headers);
+    if (officeFrameOrigins.length) {
+      res.set('Content-Security-Policy', policy(officeFrameOrigins.join(' ')));
+      // The older header cannot name an address and would block every frame.
+      res.removeHeader('X-Frame-Options');
+    }
+    res.sendFile(join(client, 'office.html'), { cacheControl: false });
+  });
   // Workers need their own CSP. HTTP supplies the versioned library and modules.
   router.get(new RegExp(`^${PAGE_ROUTES.assets}/[a-f0-9]{24}/pdf-worker-entry\\.js$`), (_req,res) => {
     res.set(headers).type('application/javascript').send("import './pdf-worker.js';");

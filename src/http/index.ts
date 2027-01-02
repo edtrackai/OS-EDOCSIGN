@@ -11,6 +11,7 @@ import { download, defaultDownloadTimeouts, type DownloadTimeouts } from './down
 interface Dependencies {
   signing: c.SigningService;
   keys: c.ApiKeyService;
+  office: c.OfficeSessionService;
   webhooks: c.WebhookService;
   store: c.Store;
   clock: c.Clock;
@@ -250,7 +251,7 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS }: Dependencies): express.Express {
+export function createHttpApp({ signing, keys, office, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS }: Dependencies): express.Express {
   const app = express();
   const readLinkBody = linkBodyReader(linkBodyLimits);
   const active=new Map<Promise<unknown>,Record<string,unknown>>();
@@ -300,11 +301,11 @@ export function createHttpApp({ signing, keys, webhooks, store, clock, logger, p
   }
 
   async function createIdempotent(caller: c.Caller, key: string, fingerprint: string, status: number,
-    input: c.CreateSignatureRequestInput, network: c.RequestOrigin) {
+    create: (account: c.AccountTx) => Promise<unknown>) {
     return store.forAccount(caller.accountId, async account => {
       const previous = await begin(account, key, fingerprint);
       if (previous) return previous;
-      const body = await signing.createRequest(caller, input, network, account);
+      const body = await create(account);
       const response = { status, body };
       await account.finishIdempotent(key, response);
       return response;
@@ -323,6 +324,19 @@ export function createHttpApp({ signing, keys, webhooks, store, clock, logger, p
       await tx(account => account.abandonIdempotent(key,owner));
       throw error;
     }
+  }
+
+  async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string) {
+    if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
+    const filename = cleanFilename(parse(filenameSchema, req.query).filename);
+    await withUploadSlot(req, res, caller.accountId, async () => {
+      const bytes = await readPdf(req, res);
+      if (!bytes.length) throw new c.EsignError('document_unreadable');
+      const key = readKey();
+      const fingerprint = sha(canonical([route.method, route.path, { filename, hash: sha(bytes) }]));
+      const answer = await uploadIdempotent(caller, key, fingerprint, route.status, { filename, bytes });
+      if (!res.destroyed) send(res, answer.status, answer.body);
+    });
   }
 
   for (const [name, route] of Object.entries(c.API_ROUTES) as [c.ApiRouteName, typeof c.API_ROUTES[c.ApiRouteName]][]) {
@@ -347,20 +361,10 @@ export function createHttpApp({ signing, keys, webhooks, store, clock, logger, p
       if (name !== 'uploadDocument' && name !== 'listRequests') parse(empty, req.query);
       const endpointId = String(req.params.endpointId);
       if (name === 'uploadDocument') {
-        if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
-        const filename = cleanFilename(parse(filenameSchema, req.query).filename);
-        await withUploadSlot(req, res, caller.accountId, async () => {
-          const bytes = await readPdf(req, res);
-          if (!bytes.length) throw new c.EsignError('document_unreadable');
-          const key = idempotencyKey(req);
-          const fingerprint = sha(canonical([route.method, route.path, { filename, hash: sha(bytes) }]));
-          const answer = await uploadIdempotent(caller, key, fingerprint, route.status,
-            { filename, bytes });
-          if (!res.destroyed) send(res, answer.status, answer.body);
-        });
+        await receiveUpload(req, res, caller, route, () => idempotencyKey(req));
         return;
       }
-      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) await readBody(req, res);
         else if (hasBody(req)) throw new c.EsignError('invalid_request');
       } else rejectBody(req);
@@ -382,6 +386,8 @@ export function createHttpApp({ signing, keys, webhooks, store, clock, logger, p
           case 'resendRequest': return signing.resendRequest(caller, requestId, network);
           case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
           case 'listEvidence': return signing.listEvidence(caller, requestId);
+          case 'createOfficeSession': return office.create(caller, parse(c.CreateOfficeSessionSchema, body));
+          case 'endOfficeSessions': return { ended: await office.endForPerson(caller, parse(c.EndOfficeSessionsSchema, body).personId) };
           case 'createWebhookEndpoint': return webhooks.createEndpoint(caller, parse(c.CreateWebhookEndpointSchema, body));
           case 'listWebhookEndpoints': return webhooks.listEndpoints(caller);
           case 'deleteWebhookEndpoint': return webhooks.deleteEndpoint(caller, endpointId);
@@ -392,9 +398,80 @@ export function createHttpApp({ signing, keys, webhooks, store, clock, logger, p
         const input = parse(c.CreateSignatureRequestSchema, body);
         const key = idempotencyKey(req);
         const fingerprint = sha(canonical([route.method, route.path, body]));
-        const answer = await createIdempotent(caller, key, fingerprint, route.status, input, network);
+        const answer = await createIdempotent(caller, key, fingerprint, route.status,
+          account => signing.createRequest(caller, input, network, account));
         send(res, answer.status, answer.body);
       } else send(res, route.status, await work());
+    }));
+  }
+
+  // The office screens. Only a session token works here, and it works nowhere else.
+  for (const [name, route] of Object.entries(c.OFFICE_ROUTES) as [c.OfficeRouteName, typeof c.OFFICE_ROUTES[c.OfficeRouteName]][]) {
+    app[route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](String(route.path), tracked(async (req, res) => {
+      const network = origin(req);
+      const ip = rateAddress(network.ip);
+      // A whole company can share one address, so this only bounds the work of looking sessions up.
+      await limit('office-ip:' + ip, 1200);
+      if (name === 'startOffice') {
+        parse(empty, req.query);
+        if (!req.is('application/json')) throw new c.EsignError('invalid_request');
+        await readLinkBody(req, res, ip);
+        const { code } = parse(c.StartOfficeSessionSchema, req.body);
+        try { send(res, route.status, await office.start(code)); }
+        catch (error) {
+          if (error instanceof c.EsignError && error.code === 'office_session_ended') await limit('failed-ip:' + ip, 30);
+          throw error;
+        }
+        return;
+      }
+      const token = bearer(req);
+      if (/^ost_[A-Za-z0-9_-]{43}$/.test(token)) await limit('office:' + sha(token), 240);
+      const caller = await office.authenticate(token);
+      if (!caller) {
+        await limit('failed-ip:' + ip, 30);
+        throw new c.EsignError('office_session_ended');
+      }
+      validatePath(req);
+      const requestId = String(req.params.requestId);
+      // Two people in one company may pick the same key and must never get each other's answer.
+      const ownKey = () => 'office:' + sha(caller.person.id) + ':' + idempotencyKey(req);
+      if (name === 'uploadOfficeDocument') {
+        await receiveUpload(req, res, caller, route, ownKey);
+        return;
+      }
+      if (name !== 'listOfficeRequests') parse(empty, req.query);
+      if (name === 'createOfficeDraft' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
+        if (!req.is('application/json')) throw new c.EsignError('invalid_request');
+        await readBody(req, res);
+      } else rejectBody(req);
+      if (name === 'readOfficeFile') {
+        const { file } = parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file });
+        await download(res, { kind: 'api', accountId: caller.accountId, filename: downloadNames[file] },
+          downloadTimeouts, () => signing.readFile(caller, requestId, file), trackTask);
+        return;
+      }
+      if (name === 'createOfficeDraft') {
+        const input = parse(c.OfficeDraftSchema, req.body);
+        const answer = await createIdempotent(caller, ownKey(), sha(canonical([route.method, route.path, req.body])), route.status,
+          account => signing.createOfficeDraft(caller, input, caller.metadata, network, account));
+        send(res, answer.status, answer.body);
+        return;
+      }
+      const work = async (): Promise<unknown> => {
+        switch (name) {
+          case 'openOffice': return office.view(caller);
+          case 'endOffice': return office.end(caller);
+          case 'listOfficeRequests': return signing.listOfficeRequests(caller, parse(c.ListRequestsQuerySchema, req.query));
+          case 'getOfficeRequest': return signing.getOfficeRequest(caller, requestId);
+          case 'openOfficePlacement': return signing.openOfficePlacement(caller, requestId);
+          case 'saveOfficePlacement': return signing.saveOfficePlacement(caller, requestId, parse(c.SavePlacementSchema, req.body), network);
+          case 'sendOfficeRequest': return signing.sendOfficeRequest(caller, requestId, parse(c.OfficeSendSchema, req.body), network);
+          case 'resendOfficeRequest': return signing.resendRequest(caller, requestId, network);
+          case 'voidOfficeRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, req.body).reason, network);
+          case 'listOfficeEvidence': return signing.listEvidence(caller, requestId);
+        }
+      };
+      send(res, route.status, await work());
     }));
   }
 

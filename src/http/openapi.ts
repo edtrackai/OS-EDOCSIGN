@@ -14,6 +14,8 @@ const schemas = {
   resendRequest: c.SignatureRequestSchema,
   voidRequest: c.SignatureRequestSchema,
   listEvidence: z.array(c.EvidenceEventSchema),
+  createOfficeSession: c.OfficeSessionLinkSchema,
+  endOfficeSessions: c.EndedOfficeSessionsSchema,
   createWebhookEndpoint: c.WebhookEndpointSchema.extend({ secret: z.string() }),
   listWebhookEndpoints: z.array(c.WebhookEndpointSchema),
   rotateWebhookSecret: z.object({ secret: z.string() }),
@@ -29,6 +31,8 @@ const inputs = {
   createRequest: c.CreateSignatureRequestSchema,
   replacePlacement: c.ReplacePlacementSchema,
   voidRequest: c.VoidRequestSchema,
+  createOfficeSession: c.CreateOfficeSessionSchema,
+  endOfficeSessions: c.EndOfficeSessionsSchema,
   createWebhookEndpoint: c.CreateWebhookEndpointSchema,
   submitSignature: c.SubmitSignatureSchema,
   decline: c.DeclineSchema,
@@ -120,6 +124,8 @@ export function openapi() {
           downloadLimits.api.perAccount + ' per account, ' + downloadLimits.link.perPool + ' concurrent link transfers per process, ' +
           downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
           defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
+      ...(name==='createOfficeSession'?{description:'Opens the office screens, where one of your own signed-in users can upload a PDF, place the boxes, send it and follow it. Call this from your server each time the screens are opened, and load the returned url in a frame straight away: its code works once and for '+c.LIMITS.officeCodeSeconds+' seconds. person.id must be your permanent id for that user. Role manager shows every document in the account and needs a key that also has the sessions:create_manager scope. The session ends after '+c.LIMITS.officeIdleMinutes+' minutes without use, after '+c.LIMITS.officeMaxHours+' hours, or when the key is revoked.'}:{}),
+      ...(name==='endOfficeSessions'?{description:'Ends every open office session and unused link of one person, for example when they leave or sign out of your software.'}:{}),
       ...(name==='signingOutcome'?{description:'The newest signing link retrieves only its recorded outcome, including after signing or request termination. completionFailed is true only when the request is completing with problem completion_failed, or when the operator ended it after failed completion. It is false for every other outcome, including a successful retry and ordinary cancellation. Replaced links and deleted requests are invalid.'}:{}),
       ...(name==='listEvidence'?{description:'Evidence records service events, submitted statements and file hashes. document_delivered records release of the complete verified document for download immediately before yielding the last piece. It does not establish receipt or reading.'}:{}),
       security: [{ ['scope' in route ? 'apiKey' : 'linkToken']: [] }],

@@ -842,7 +842,9 @@ function writer(pdf, font) {
 }
 
 async function seal(pdf, geometries) {
-  const statement = input.evidence.find(event => event.type === 'created')?.statement;
+  // An office draft is confirmed when it is sent, after it was created.
+  const statement = input.evidence.find(event => event.type === 'sent' && event.statement)?.statement
+    ?? input.evidence.find(event => event.type === 'created')?.statement;
   if (!statement || statement.agreedBy !== input.confirmedBy) refuse('internal_error');
   const font = await fontFor(pdf), images = new Map();
   const signers = new Map(input.signers.map(signer => [signer.signerId, signer]));
@@ -902,6 +904,7 @@ async function seal(pdf, geometries) {
     write(`${description} — ${event.occurredAt} (UTC)`);
     write(`Event ID: ${event.id}`);
     if (event.signerId) write(`Signer named in request: ${certificateName(signers.get(event.signerId)?.name ?? event.signerId)} (${event.signerId})`);
+    if (event.person) write(`Person named by the connected software: ${certificateName(event.person.name)} (${event.person.email})`);
     if (event.apiKeyId) write(`API key used: ${event.apiKeyId}`);
     if (!event.signerId && !event.apiKeyId && !event.statement) write('Actor identifier: Unavailable');
     write(`Presented document SHA-256: ${event.documentSha256}`);

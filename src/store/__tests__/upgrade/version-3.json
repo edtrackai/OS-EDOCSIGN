@@ -1,0 +1,135 @@
+{
+ "note": "A database written by the first published version (schema 3). The keys were made for this test only.",
+ "keys": {
+  "LINK_KEY": "HyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fg=",
+  "WEBHOOK_ENCRYPTION_KEY": "PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBc=",
+  "PROOF_SIGNING_KEY": "XWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY="
+ },
+ "accountId": "acc_9ef617aa6bdf0fddc4558c5951",
+ "apiKey": "esk_C1rNmo1QQh4p7aQJv2WU37l0sLMpENmLKEuQzkmM2-c",
+ "completed": {
+  "id": "req_29ad7ae15262903c3cf86b6f92",
+  "title": "Finished before the upgrade",
+  "hashes": {
+   "proof": "db0abb461b729e6ef561df0889c5d8a231866e084b013685a17cad64b6ea9cca",
+   "sealed": "d95ea5f8fa643361d35b7ba296f9957efc7aa4ea1bff771e5c9c66f25322df74",
+   "original": "6dab8ab8cb580adcb4350357ee57c8f9f3b808f68a81b368ba73b8ac45b745a9",
+   "presented": "622f0881d09be4a3c32b0d88e81435c6c1d7ca07fc2efa62f2295955638dbf30",
+   "certificate": "4ce55dfab097e785c7602af46cba422df431c507fd7b3dd14b58e6001027ea5b"
+  },
+  "sentAt": "2027-01-02T03:09:39.931Z",
+  "status": "completed",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_f29a963825284c464d75016237",
+    "key": "s0",
+    "name": "Ada",
+    "email": "ada@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T03:09:40.651Z",
+    "viewedAt": "2027-01-02T03:09:40.627Z",
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T03:09:39.913Z",
+  "expiresAt": "2027-01-16T03:09:39.931Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_e22f4973dd89b7c86adba2dbbb",
+  "senderName": "Old sender",
+  "completedAt": "2027-01-02T03:09:42.289Z"
+ },
+ "open": {
+  "id": "req_7f1758b486d056926a65ad5f1c",
+  "title": "Open during the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "6dab8ab8cb580adcb4350357ee57c8f9f3b808f68a81b368ba73b8ac45b745a9",
+   "presented": "622f0881d09be4a3c32b0d88e81435c6c1d7ca07fc2efa62f2295955638dbf30",
+   "certificate": null
+  },
+  "sentAt": "2027-01-02T03:09:42.638Z",
+  "status": "in_progress",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_d71fe10d82c7ad97bfec137822",
+    "key": "s0",
+    "name": "Ben",
+    "email": "ben@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T03:09:43.682Z",
+    "viewedAt": "2027-01-02T03:09:43.660Z",
+    "declinedAt": null
+   },
+   {
+    "id": "sgn_fc70152df722edcdb923aab941",
+    "key": "s1",
+    "name": "Cora",
+    "email": "cora@example.com",
+    "order": 2,
+    "status": "invited",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T03:09:42.623Z",
+  "expiresAt": "2027-01-16T03:09:42.638Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_e22f4973dd89b7c86adba2dbbb",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "draft": {
+  "id": "req_cc41b1c1419269de7e88e8f82f",
+  "documentId": "doc_e22f4973dd89b7c86adba2dbbb",
+  "title": "Draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "s0",
+    "name": "Dan",
+    "email": "dan@example.com",
+    "order": 1,
+    "id": "sgn_9efd8b33acca0f374737b6491a",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T03:09:44.670Z",
+  "createdAt": "2027-01-02T03:09:44.670Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "6dab8ab8cb580adcb4350357ee57c8f9f3b808f68a81b368ba73b8ac45b745a9",
+   "presented": "622f0881d09be4a3c32b0d88e81435c6c1d7ca07fc2efa62f2295955638dbf30",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  }
+ }
+}

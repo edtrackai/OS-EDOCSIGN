@@ -74,6 +74,9 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     await call('decline',{requestId:decline.id},{reason:'Test decline'},declineToken);
     const draft=await call('createRequest',{},input);
     await call('voidRequest',{requestId:draft.id},{reason:'Test cancellation'});
+    const opened=await call('createOfficeSession',{},{person:{id:'user-1',name:'Office user',email:'office@example.com'}});
+    expect(new URL(opened.url).pathname).toBe('/office');
+    expect(await call('endOfficeSessions',{},{personId:'user-1'})).toEqual({ended:1});
     const endpoint=await call('createWebhookEndpoint',{}, {url:'https://example.com/hook',events:['request.completed']});
     await call('listWebhookEndpoints');
     await call('rotateWebhookSecret',{endpointId:endpoint.id});

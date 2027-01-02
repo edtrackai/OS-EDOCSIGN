@@ -3,12 +3,14 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import pg from 'pg';
 import { contacted, evidenceTime } from '../lifecycle/evidence-state.js';
 import { DocumentSchema, EsignError, JOB_ATTEMPT_LIMITS, LIMITS, VoidRequestSchema } from '../contract/index.js';
-import type { AccountTx, BlobStore, Store, SystemStore, StoredRequest, StoredDocument, Document, IdempotencyRecord, IdGenerator } from '../contract/index.js';
+import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store, SystemStore, StoredRequest, StoredDocument, Document, IdempotencyRecord, IdGenerator } from '../contract/index.js';
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 3;
-const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances'];
+export const SCHEMA_VERSION = 4;
+/** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
+const FIRST_KEPT_VERSION = 3;
+const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions'];
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Run as a separate administrative role with BYPASSRLS, against a dedicated database. */
@@ -37,12 +39,13 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE TABLE IF NOT EXISTS esign.idempotency (LIKE esign.accounts INCLUDING ALL, started timestamptz NOT NULL DEFAULT now());
       CREATE TABLE IF NOT EXISTS esign.blobs (account_id text, id text, bytes bytea NOT NULL, PRIMARY KEY(account_id,id));
       CREATE TABLE IF NOT EXISTS esign.email_allowances (account_id text, day date, recipient text, hits integer NOT NULL, PRIMARY KEY(account_id,day,recipient));
+      CREATE TABLE IF NOT EXISTS esign.office_sessions (LIKE esign.accounts INCLUDING ALL);
       CREATE TABLE IF NOT EXISTS esign.deletions (account_id text NOT NULL, kind text NOT NULL, id text NOT NULL, deleted_at timestamptz NOT NULL, reason text NOT NULL, PRIMARY KEY(account_id,kind,id));
       CREATE TABLE IF NOT EXISTS esign.rate_limits (id text PRIMARY KEY, started timestamptz NOT NULL, hits integer NOT NULL);
     `);
     const version = (await admin.query('SELECT version FROM esign.schema_version')).rows[0]?.version;
-    if (version !== undefined && version !== 1 && version !== 2 && version !== SCHEMA_VERSION) throw new Error('Unsupported database schema version: ' + version);
-    if(version!==SCHEMA_VERSION){
+    if (version !== undefined && !(Number.isInteger(version) && version >= 1 && version <= SCHEMA_VERSION)) throw new Error('Unsupported database schema version: ' + version);
+    if(version===undefined||version<FIRST_KEPT_VERSION){
       if(version!==undefined&&(await admin.query('SELECT 1 FROM esign.requests LIMIT 1')).rowCount)throw new Error('Unreleased request records require a fresh database');
       await admin.query('ALTER TABLE esign.blobs ALTER COLUMN bytes SET STORAGE EXTERNAL');
     }
@@ -57,6 +60,10 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE INDEX IF NOT EXISTS evidence_request_idx ON esign.evidence (account_id,request_id,seq);
       CREATE INDEX IF NOT EXISTS requests_list_idx ON esign.requests (account_id,(data->'request'->>'createdAt') DESC,id DESC);
       CREATE INDEX IF NOT EXISTS requests_status_list_idx ON esign.requests (account_id,(data->'request'->>'status'),(data->'request'->>'createdAt') DESC,id DESC);
+      CREATE INDEX IF NOT EXISTS requests_owner_list_idx ON esign.requests (account_id,(data->'owner'->>'id'),(data->'request'->>'createdAt') DESC,id DESC) WHERE data->'owner'->>'id' IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS office_sessions_code_idx ON esign.office_sessions ((data->>'codeHash'));
+      CREATE UNIQUE INDEX IF NOT EXISTS office_sessions_token_idx ON esign.office_sessions ((data->>'tokenHash')) WHERE data->>'tokenHash' IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS office_sessions_person_idx ON esign.office_sessions (account_id,(data->'person'->>'id'));
       INSERT INTO esign.schema_version(singleton,version) VALUES(true,${SCHEMA_VERSION}) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version;
     `);
     for (const table of tables) {
@@ -73,7 +80,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ALTER TABLE esign.deletions ENABLE ROW LEVEL SECURITY;
       ALTER TABLE esign.deletions FORCE ROW LEVEL SECURITY;
       REVOKE ALL ON esign.deletions FROM PUBLIC, ${role};
-      GRANT UPDATE ON esign.keys, esign.requests, esign.endpoints, esign.idempotency, esign.email_allowances TO ${role};
+      GRANT UPDATE ON esign.keys, esign.requests, esign.endpoints, esign.idempotency, esign.email_allowances, esign.office_sessions TO ${role};
       GRANT DELETE ON esign.endpoints, esign.idempotency TO ${role};
       GRANT USAGE ON SEQUENCE esign.evidence_seq_seq TO ${role};
     `);
@@ -94,6 +101,9 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
     const defs = [
       ['insert_account', 'a text, d jsonb', 'void', 'INSERT INTO esign.accounts VALUES (a,a,d)'],
       ['find_key', 'h text', 'jsonb', "SELECT data FROM esign.keys WHERE data->>'keyHash'=h LIMIT 1"],
+      // Only what is needed to refuse a session whose key stopped working. The key's own hash stays out.
+      ...(['code','token'] as const).map(kind=>['find_office_'+kind, 'h text', 'jsonb', `SELECT jsonb_build_object('session',s.data,'keyRevokedAt',k.data->'revokedAt','keyExpiresAt',k.data->'expiresAt')
+        FROM esign.office_sessions s JOIN esign.keys k ON k.account_id=s.account_id AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
       // Seek past each account in the index, then lock only its first few claimable jobs.
@@ -178,7 +188,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       `],
       ['live_links', 'n text', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE (data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt'>n) OR (data->'request'->>'status'='draft' AND data->>'placementTokenExpiresAt'>n) OR (data->'request'->>'status'='completed' AND EXISTS (SELECT 1 FROM jsonb_array_elements(data->'signerSecrets') s WHERE s->>'filesTokenExpiresAt'>n)) OR EXISTS (SELECT 1 FROM jsonb_array_elements(data->'signerSecrets') s WHERE s->>'outcomeTokenHash' IS NOT NULL)"],
       ['retry_failed_jobs', '', 'integer', 'WITH changed AS (UPDATE esign.jobs SET failed=false, due=clock_timestamp(), lease=NULL, tries=0, error=NULL WHERE failed RETURNING 1) SELECT count(*)::integer FROM changed'],
-      ['clean_up', 'n timestamptz', 'void', "DELETE FROM esign.rate_limits WHERE started < n - interval '1 day'; DELETE FROM esign.idempotency WHERE started < n - interval '30 days'; DELETE FROM esign.email_allowances WHERE day < (n AT TIME ZONE 'UTC')::date - 1"],
+      ['clean_up', 'n timestamptz', 'void', "DELETE FROM esign.rate_limits WHERE started < n - interval '1 day'; DELETE FROM esign.idempotency WHERE started < n - interval '30 days'; DELETE FROM esign.email_allowances WHERE day < (n AT TIME ZONE 'UTC')::date - 1; DELETE FROM esign.office_sessions WHERE (data->>'createdAt')::timestamptz < n - interval '1 day'"],
       ['rate', 'k text, l integer, w integer, n timestamptz', 'boolean', 'INSERT INTO esign.rate_limits VALUES(k,n,1) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN 1 ELSE rate_limits.hits+1 END, started=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN n ELSE rate_limits.started END RETURNING hits<=l'],
     ];
     for (const [name, args, returns, body] of defs) {
@@ -274,6 +284,30 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     check(data);
     if (!(await q(`UPDATE esign.${table} SET data=$2 WHERE id=$1`, [id,data])).rowCount) throw new Error('Record not found');
   };
+  const listStoredRequests = async (query:ListRequestsQuery,ownerId:string|null) => {
+    let instant:string|null=null,id:string|null=null;
+    const key=async()=> (await q('SELECT cursor_key FROM esign.schema_version')).rows[0]!.cursor_key as string;
+    const tag=(secret:string,payload:string)=>createHmac('sha256',secret).update(JSON.stringify([account,query.status??null,payload,...(ownerId===null?[]:[ownerId])])).digest('base64url');
+    if(query.cursor){
+      const [payload,signature,...rest]=query.cursor.split('.');
+      if(!payload||!signature||rest.length||!/^[-_A-Za-z0-9]+$/.test(payload)||!/^[-_A-Za-z0-9]{43}$/.test(signature))throw new EsignError('invalid_request');
+      const expected=tag(await key(),payload);
+      if(!timingSafeEqual(Buffer.from(signature),Buffer.from(expected)))throw new EsignError('invalid_request');
+      const decoded=JSON.parse(Buffer.from(payload,'base64url').toString('utf8')) as [string,string];
+      [instant,id]=decoded;
+    }
+    const rows = (await q(`SELECT data FROM esign.requests WHERE ($1::text IS NULL OR data->'request'->>'status'=$1)
+      AND ($2::text IS NULL OR (data->'request'->>'createdAt',id) < ($2,$3))${ownerId===null?'':" AND data->'owner'->>'id'=$5"}
+      ORDER BY data->'request'->>'createdAt' DESC,id DESC LIMIT $4`, [query.status??null,instant,id,query.limit+1,...(ownerId===null?[]:[ownerId])])).rows;
+    const data = rows.slice(0,query.limit).map(row => row.data as StoredRequest);
+    let nextCursor:string|null=null;
+    if(rows.length>query.limit){
+      const last=data.at(-1)!.request;
+      const payload=Buffer.from(JSON.stringify([last.createdAt,last.id]),'utf8').toString('base64url');
+      nextCursor=payload+'.'+tag(await key(),payload);
+    }
+    return {data,nextCursor};
+  };
   return {
     async getAccount(){
       const record=await get('accounts',account);
@@ -342,28 +376,23 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       if(result.rows[0]?.revision!==null)r.placementRevision=Number(result.rows[0]!.revision);
     },
     async listRequests(query) {
-      let instant:string|null=null,id:string|null=null;
-      const key=async()=> (await q('SELECT cursor_key FROM esign.schema_version')).rows[0]!.cursor_key as string;
-      const tag=(secret:string,payload:string)=>createHmac('sha256',secret).update(JSON.stringify([account,query.status??null,payload])).digest('base64url');
-      if(query.cursor){
-        const [payload,signature,...rest]=query.cursor.split('.');
-        if(!payload||!signature||rest.length||!/^[-_A-Za-z0-9]+$/.test(payload)||!/^[-_A-Za-z0-9]{43}$/.test(signature))throw new EsignError('invalid_request');
-        const expected=tag(await key(),payload);
-        if(!timingSafeEqual(Buffer.from(signature),Buffer.from(expected)))throw new EsignError('invalid_request');
-        const decoded=JSON.parse(Buffer.from(payload,'base64url').toString('utf8')) as [string,string];
-        [instant,id]=decoded;
-      }
-      const rows = (await q(`SELECT data FROM esign.requests WHERE ($1::text IS NULL OR data->'request'->>'status'=$1)
-        AND ($2::text IS NULL OR (data->'request'->>'createdAt',id) < ($2,$3))
-        ORDER BY data->'request'->>'createdAt' DESC,id DESC LIMIT $4`, [query.status??null,instant,id,query.limit+1])).rows;
-      const data = rows.slice(0,query.limit).map(row => (row.data as StoredRequest).request);
-      let nextCursor:string|null=null;
-      if(rows.length>query.limit){
-        const last=data.at(-1)!;
-        const payload=Buffer.from(JSON.stringify([last.createdAt,last.id]),'utf8').toString('base64url');
-        nextCursor=payload+'.'+tag(await key(),payload);
-      }
-      return {data,nextCursor};
+      const page=await listStoredRequests(query,null);
+      return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
+    },
+    listStoredRequests,
+    async insertOfficeSession(s){await insert('office_sessions',s.id,s);},
+    async startOfficeSession(id,tokenHash,now){
+      return !!(await q(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('tokenHash',$2::text,'startedAt',$3::text,'lastUsedAt',$3::text)
+        WHERE id=$1 AND data->>'tokenHash' IS NULL AND data->>'endedAt' IS NULL`,[id,tokenHash,now])).rowCount;
+    },
+    async touchOfficeSession(id,now){
+      await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{lastUsedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL AND data->>'lastUsedAt'<$2",[id,now]);
+    },
+    async endOfficeSession(id,now){
+      await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL",[id,now]);
+    },
+    async endOfficeSessionsOf(personId,now){
+      return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL",[personId,now])).rowCount??0;
     },
     async lastEvidenceAt(id){
       return (await q("SELECT data->>'occurredAt' AS at FROM esign.evidence WHERE request_id=$1 ORDER BY seq DESC LIMIT 1",[id])).rows[0]?.at??null;
@@ -437,6 +466,8 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
   const system: LeaseSystem = {
     async insertAccount(a) { await call('insert_account',[a.id,a]); },
     async findApiKeyByHash(hash) { return (await call('find_key',[hash])).rows[0]?.find_key ?? null; },
+    async findOfficeSessionByCode(hash) { return ((await call('find_office_code',[hash])).rows[0]?.find_office_code ?? null) as FoundOfficeSession|null; },
+    async findOfficeSessionByToken(hash) { return ((await call('find_office_token',[hash])).rows[0]?.find_office_token ?? null) as FoundOfficeSession|null; },
     async findAccountForRequest(id) { return (await call('find_account',[id])).rows[0]?.find_account ?? null; },
     async listExpired(now,limit) { return (await call('expired',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
     async claimJobs(limit,leaseSeconds,kinds) { return (await call('claim_jobs',[limit,leaseSeconds,kinds ?? null])).rows as Awaited<ReturnType<SystemStore['claimJobs']>>; },

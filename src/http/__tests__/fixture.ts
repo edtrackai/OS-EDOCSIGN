@@ -7,6 +7,7 @@ import { LIMITS } from '../../contract/index.js';
 import type { FileDownload, AccountTx, ApiScope, Caller, CreateSignatureRequestInput, IdempotencyRecord, RequestOrigin, SigningService, Store, StoredRequest, WebhookService, UploadAnswer } from '../../contract/index.js';
 import { createProofSigner } from '../../keys/proof.js';
 import { createApiKeyService } from '../../keys/index.js';
+import { createOfficeSessionService } from '../../office/index.js';
 import type { DownloadTimeouts } from '../downloads.js';
 import { createHttpApp, type LinkBodyLimits } from '../index.js';
 
@@ -171,7 +172,8 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     if(answer)await store.forAccount(caller.accountId,tx=>tx.finishIdempotent(answer.key,{status:answer.status,body:result},answer.owner));
     return result;
   }};
-  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, store,
+  const office = createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost' });
+  const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, store,
     webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits });
   const service = serverOptions && await serve(app, 0, { ping: async () => {}, close: async () => {serverOptions.storeClosed?.();} },
     { start() {}, async stop() {} }, logger, 1000, serverOptions.inactivityMs);

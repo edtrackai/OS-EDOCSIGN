@@ -15,9 +15,10 @@ const tenantTables={
   idempotency:{columns:'(account_id,id,data)',values:"($1,$2,'{}')",update:true,remove:true},
   blobs:{values:"($1,$2,decode('01','hex'))"},
   email_allowances:{values:"($1,current_date,$2,1)",update:true},
+  office_sessions:{values:"($1,$2,'{}')",update:true},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
-const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances']);
+const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions']);
 test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator privilege case',async()=>{
   const f=await catalogueFixture();
   try{

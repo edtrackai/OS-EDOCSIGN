@@ -24,3 +24,9 @@ export function isCompletionFailed(request:Pick<SignatureRequest,'status'|'probl
   return request.status==='voided'&&ending?.type==='voided'&&ending.apiKeyId===null&&
     (ending.reason?.startsWith('Sealing failed: ')??false);
 }
+
+/** What the sender confirmed about the document: at sending when it was asked there, otherwise when the request was made. */
+export function senderStatement(events: readonly Pick<EvidenceEvent, 'type' | 'statement'>[]): EvidenceEvent['statement'] {
+  return events.find(event => event.type === 'sent' && event.statement !== null)?.statement ??
+    events.find(event => event.type === 'created')?.statement ?? null;
+}

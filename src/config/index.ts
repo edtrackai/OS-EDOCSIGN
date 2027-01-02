@@ -143,7 +143,15 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const accountEmailsPerDay=Number(emails);
   const listenHost=env.LISTEN_HOST??'127.0.0.1';
   if(!isIP(listenHost))throw new Error('LISTEN_HOST must be an IP address (127.0.0.1 by default)');
+  const officeFrameOrigins=(env.OFFICE_FRAME_ORIGINS??'').split(',').map(value=>value.trim()).filter(Boolean);
+  for(const value of officeFrameOrigins){
+    const url=URL.canParse(value)?new URL(value):null;
+    // The address goes into a security header, so only plain host names are accepted. No wildcards.
+    if(!url||url.origin!==value||!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/.test(value)||(url.protocol!=='https:'&&!isLoopback(url.hostname)))
+      throw new Error('OFFICE_FRAME_ORIGINS must list exact https addresses separated by commas, for example https://app.example.com (http is allowed on localhost)');
+  }
   return {
+    officeFrameOrigins:[...new Set(officeFrameOrigins)],
     listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
     trustProxy, port: number('PORT', 3000),

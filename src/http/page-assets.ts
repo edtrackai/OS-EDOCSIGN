@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { RequestHandler } from 'express';
-import { LINK_ROUTES, PAGE_ROUTES } from '../contract/index.js';
+import { LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, SENDER_CONFIRMATION } from '../contract/index.js';
 
 const root = fileURLToPath(new URL('../page/client/', import.meta.url));
 const pdf = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -21,6 +21,7 @@ function buildAssets() {
     if (/\.(?:m?js|css)$/.test(name)) add(name, readFileSync(join(root, name)));
   }
   add('routes.js', Buffer.from('export const routes = ' + JSON.stringify(LINK_ROUTES) + ';'));
+  add('office-routes.js', Buffer.from('export const routes = ' + JSON.stringify(OFFICE_ROUTES) + ';\nexport const confirmation = ' + JSON.stringify(SENDER_CONFIRMATION) + ';'));
   for (const name of ['pdf', 'pdf.worker']) {
     const bytes = readFileSync(join(pdf, 'legacy/build', name + '.min.mjs'));
     add('pdf/' + name + '.mjs', bytes);

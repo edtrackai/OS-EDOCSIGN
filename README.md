@@ -225,6 +225,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `SMTP_PORT` | 587; 1025 in the local .env example |
 | `SMTP_USER`, `SMTP_PASSWORD` | Both empty or both supplied |
 | `TRUST_PROXY` | Explicitly false or number of trusted proxy hops for HTTPS; false by default for localhost |
+| `OFFICE_FRAME_ORIGINS` | Empty; exact https addresses of the software that may show the office screens, separated by commas |
 | `LISTEN_HOST` | 127.0.0.1; containers may require 0.0.0.0 |
 | `PROOF_SIGNING_KEY` | Required independent random 32-byte Ed25519 seed in base64 |
 | `PROOF_RETIRED_PUBLIC_KEYS` | Comma-separated raw public keys in base64url; keep keys for existing proofs |
@@ -267,6 +268,8 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/signature-requests/{requestId}/void` | requests:write |
 | `GET /v1/signature-requests/{requestId}/evidence` | requests:read |
 | `GET /v1/signature-requests/{requestId}/files/{file}` | requests:read |
+| `POST /v1/office-sessions` | sessions:create |
+| `POST /v1/office-sessions/end` | sessions:create |
 | `POST /v1/webhook-endpoints` | webhooks:manage |
 | `GET /v1/webhook-endpoints` | webhooks:manage |
 | `DELETE /v1/webhook-endpoints/{endpointId}` | webhooks:manage |

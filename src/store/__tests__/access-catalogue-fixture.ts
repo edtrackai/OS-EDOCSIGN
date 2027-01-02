@@ -29,6 +29,8 @@ export async function catalogueFixture(){
       await admin.query('INSERT INTO esign.idempotency(account_id,id,data,started) VALUES($1,$2,$3,$4),($1,$5,$3,now())',[a,'old',{fingerprint:a,response:null},past,'live']);
       await admin.query('INSERT INTO esign.blobs VALUES($1,$2,$3)',[a,a+'-blob',Buffer.from(a)]);
       await admin.query('INSERT INTO esign.email_allowances VALUES($1,$2,$3,1),($1,current_date,$3,1)',[a,'2020-01-01',a]);
+      for(const [id,createdAt] of [[a+'-session',new Date().toISOString()],[a+'-old-session',past]])
+        await admin.query('INSERT INTO esign.office_sessions VALUES($1,$2,$3)',[a,id,{...data,id,apiKeyId:a+'-key',createdAt,codeHash:id===a+'-session'?a+'-code':id,tokenHash:id===a+'-session'?a+'-token':null}]);
       await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,now(),$4)',[a,'document',a+'-deletion','fixture']);
     }
     await admin.query("INSERT INTO esign.rate_limits VALUES('old',now()-interval '2 days',1),('live',now(),1)");

@@ -5,6 +5,8 @@ import { accounts,asAccount,catalogueFixture,requestId,jobId,failedId } from './
 const cases={
   insert_account:'operator account provisioning',
   find_key:'pre-account authentication by key hash',
+  find_office_code:'pre-account office link by code hash',
+  find_office_token:'pre-account office session by token hash',
   find_account:'pre-account link routing by exact request ID',
   expired:'cross-account expiry worker',
   claim_jobs:'cross-account job worker',
@@ -30,6 +32,12 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     for(const account of accounts){
       expect((await result('SELECT esign.find_key($1) AS value',[account+'-hash']))[0].value.accountId).toBe(account);
       expect((await result('SELECT esign.find_account($1) AS value',[requestId(account)]))[0].value).toBe(account);
+    }
+    for(const account of accounts)for(const kind of ['code','token']){
+      const found=(await result(`SELECT esign.find_office_${kind}($1) AS value`,[account+'-'+kind]))[0].value;
+      expect(found.session.accountId).toBe(account);
+      expect(Object.keys(found).sort()).toEqual(['keyExpiresAt','keyRevokedAt','session']);
+      expect((await result(`SELECT esign.find_office_${kind==='code'?'token':'code'}($1) AS value`,[account+'-'+kind]))[0].value).toBeNull();
     }
     expect((await result("SELECT esign.find_key('absent') AS value"))[0].value).toBeNull();
     expect((await result("SELECT esign.find_account('absent') AS value"))[0].value).toBeNull();
@@ -71,6 +79,7 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     expect((await admin.query('SELECT count(*)::int AS total FROM esign.jobs WHERE failed')).rows[0].total).toBe(0);
     await result('SELECT esign.clean_up(now())');
     expect((await admin.query('SELECT id FROM esign.rate_limits ORDER BY id')).rows).toEqual([{id:'live'}]);
+    expect((await admin.query('SELECT id FROM esign.office_sessions ORDER BY id')).rows).toEqual(accounts.map(a=>({id:a+'-session'})));
     expect((await admin.query('SELECT id FROM esign.idempotency ORDER BY account_id')).rows).toEqual([{id:'live'},{id:'live'}]);
     expect((await admin.query('SELECT count(*)::int AS total FROM esign.email_allowances')).rows[0].total).toBe(2);
     expect((await result("SELECT esign.rate('first',1,60,now()) AS allowed"))[0].allowed).toBe(true);

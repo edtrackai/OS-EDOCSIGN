@@ -21,6 +21,8 @@ const cases={
   voidRequest:{path:a=>requestPath(a.voidDraft.id)+'/void',body:()=>({reason:'Fixture cancellation'})},
   listEvidence:{path:a=>requestPath(a.finished.id)+'/evidence'},
   readFile:{path:a=>requestPath(a.finished.id)+'/files/sealed',file:true},
+  createOfficeSession:{path:()=>'/v1/office-sessions',body:a=>({person:{id:'user-1',name:'Office user',email:a.accountId.slice(0,10)+'@example.com'}})},
+  endOfficeSessions:{path:()=>'/v1/office-sessions/end',body:()=>({personId:'user-1'})},
   createWebhookEndpoint:{path:()=>'/v1/webhook-endpoints',body:a=>({url:'https://example.com/scoped-'+a.accountId,events:['request.completed']})},
   listWebhookEndpoints:{path:()=>'/v1/webhook-endpoints'},
   rotateWebhookSecret:{path:a=>endpointPath(a.endpoint.id)+'/rotate-secret',body:()=>({revokePrevious:true})},

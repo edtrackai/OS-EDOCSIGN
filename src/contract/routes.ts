@@ -32,6 +32,10 @@ export const API_ROUTES = {
   /** `file` is `original`, `presented`, `sealed`, `certificate` or `proof`. */
   readFile: { method: 'GET', path: '/v1/signature-requests/:requestId/files/:file', scope: 'requests:read', status: 200 },
 
+  /** Opens the office screens for one of the caller's users. Call it from a server, never from a browser. */
+  createOfficeSession: { method: 'POST', path: '/v1/office-sessions', scope: 'sessions:create', status: 201 },
+  endOfficeSessions: { method: 'POST', path: '/v1/office-sessions/end', scope: 'sessions:create', status: 200 },
+
   createWebhookEndpoint: { method: 'POST', path: '/v1/webhook-endpoints', scope: 'webhooks:manage', status: 201 },
   listWebhookEndpoints: { method: 'GET', path: '/v1/webhook-endpoints', scope: 'webhooks:manage', status: 200 },
   deleteWebhookEndpoint: { method: 'DELETE', path: '/v1/webhook-endpoints/:endpointId', scope: 'webhooks:manage', status: 204 },
@@ -62,7 +66,31 @@ export const LINK_ROUTES = {
 } as const;
 export type LinkRouteName = keyof typeof LINK_ROUTES;
 
+/**
+ * Called by our own office screens with `Authorization: Bearer <office session token>`.
+ * They are part of the page, not of the public API, and can change with it.
+ */
+export const OFFICE_ROUTES = {
+  /** The body is the one-time code. Every other route needs the token this returns. */
+  startOffice: { method: 'POST', path: '/office/session', status: 201 },
+  openOffice: { method: 'GET', path: '/office/session', status: 200 },
+  endOffice: { method: 'DELETE', path: '/office/session', status: 204 },
+  uploadOfficeDocument: { method: 'POST', path: '/office/documents', status: 201 },
+  createOfficeDraft: { method: 'POST', path: '/office/requests', status: 201 },
+  listOfficeRequests: { method: 'GET', path: '/office/requests', status: 200 },
+  getOfficeRequest: { method: 'GET', path: '/office/requests/:requestId', status: 200 },
+  openOfficePlacement: { method: 'GET', path: '/office/requests/:requestId/placement', status: 200 },
+  saveOfficePlacement: { method: 'PUT', path: '/office/requests/:requestId/placement', status: 200 },
+  sendOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/send', status: 200 },
+  resendOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/resend', status: 200 },
+  voidOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/void', status: 200 },
+  listOfficeEvidence: { method: 'GET', path: '/office/requests/:requestId/evidence', status: 200 },
+  readOfficeFile: { method: 'GET', path: '/office/requests/:requestId/files/:file', status: 200 },
+} as const;
+export type OfficeRouteName = keyof typeof OFFICE_ROUTES;
+
 export const PAGE_ROUTES = {
+  office: '/office',
   sign: '/sign/:requestId',
   place: '/place/:requestId',
   files: '/files/:requestId',
@@ -89,6 +117,13 @@ export const IDEMPOTENCY_HEADER = 'idempotency-key';
 export function pageUrl(baseUrl: string, page: 'sign' | 'place' | 'files', requestId: string, token: string): string {
   const url = new URL(PAGE_ROUTES[page].replace(':requestId', encodeURIComponent(requestId)), baseUrl);
   url.hash = new URLSearchParams({ t: token }).toString();
+  return url.toString();
+}
+
+/** The link to the office screens. The code goes after `#`, like the token above. */
+export function officeUrl(baseUrl: string, code: string): string {
+  const url = new URL(PAGE_ROUTES.office, baseUrl);
+  url.hash = new URLSearchParams({ c: code }).toString();
   return url.toString();
 }
 

@@ -1,16 +1,16 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { contacted, evidenceTime, isCompletionFailed, type ContactRecord } from './evidence-state.js';
+import { contacted, evidenceTime, isCompletionFailed, senderStatement, type ContactRecord } from './evidence-state.js';
 import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
   EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, signerConsentStatement, nameDifferenceStatement, SavePlacementSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
-  VoidRequestSchema, ListRequestsQuerySchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
+  VoidRequestSchema, ListRequestsQuerySchema, OfficeDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
-  StoredRequest, StoredDocument, Document, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
+  StoredRequest, StoredDocument, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
+  PlacementInput, Placement, OfficePlacementView, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -47,8 +47,12 @@ export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNot
 export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,linkKey,baseUrl,accountStorageBytes=5120*1024*1024,accountEmailsPerDay=1000,proofSigner}: Dependencies): AtomicSigningService {
   const now = () => clock.now().toISOString();
   const after = (ms: number) => new Date(clock.now().getTime()+ms).toISOString();
-  const request = (tx: AccountTx,id: string) => tx.getRequest(id).then(r=>required(r));
-  const lock = (tx: AccountTx,id: string) => tx.lockRequest(id).then(r=>required(r));
+  // Every caller goes through these three. For an office sender, somebody else's record does not exist.
+  const allowed = (c: Caller,ownerId: string|undefined) => c.person===undefined||c.person.role==='manager'||(ownerId!==undefined&&ownerId===c.person.id);
+  const own = <T>(c: Caller,record: T|null,ownerId: (record:T)=>string|undefined) => record!==null&&allowed(c,ownerId(record))?record:null;
+  const request = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.getRequest(id),r=>r.owner?.id));
+  const lock = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.lockRequest(id),r=>r.owner?.id));
+  const ownDocument = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.getDocument(id),d=>d.ownerId));
   const document = (tx: AccountTx,id: string) => tx.getDocument(id).then(d=>required(d));
   const documentKey = async (tx: AccountTx,r: StoredRequest,presented=true) => {
     const d=await document(tx,r.request.documentId);
@@ -84,7 +88,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const worker = async (j: {requestId:string;kind:string}, work:()=>Promise<void>) => {
     try { await work(); } catch (error) { logFailure(j.requestId,j.kind,error); throw error; }
   };
-  const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...o});
+  const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,email:c.person.email};
+  const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...o});
+  const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
+  const officeRequest = (r: StoredRequest): OfficeRequest => ({...r.request,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
   const secret = (r: StoredRequest,s: Signer) => r.signerSecrets.find(x=>x.signerId===s.id)! as ContactRecord;
   const outcomeId=(r:StoredRequest,s:Signer)=>r.request.id+'.'+s.id+'.'+r.request.status+
     (r.request.status==='completed'&&secret(r,s).filesTokenHash?'.'+secret(r,s).filesTokenHash!.slice(0,16):'');
@@ -139,19 +146,23 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const reserveEmails=async(tx:AccountTx,signers:Signer[])=>{
     await (tx as import('../store/index.js').EmailAccountTx).reserveEmails(signers.map(s=>s.email),now(),accountEmailsPerDay);
   };
-  const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,capacityChecked=false) => {
+  const senderConfirmation = (agreedBy: string) => ({version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy});
+  const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,options:{capacityChecked?:boolean;confirmedBy?:string}={}) => {
     state(r.request.status==='draft');
+    // An office draft is confirmed when its sender presses Send, so nothing else may send it without that.
+    if(options.confirmedBy===undefined&&!senderStatement(await tx.listEvidence(r.request.id)))
+      throw new EsignError('invalid_state',{issues:[{path:'confirmation',message:'This draft was made in the office screens and has to be sent from there, because its sender has not confirmed the document yet.'}]});
     const p=r.request.placement;
     if(p.mode==='fields'){
       const issues=r.request.signers.flatMap((s,index)=>p.fields.some(f=>f.signerId===s.id&&f.type==='signature')?[]:[{path:'signers.'+index,message:'Each signer needs at least one signature field before sending: '+s.name}]);
       if(issues.length)throw new EsignError('invalid_request',{issues});
     }
-    if(!capacityChecked)await assertCapacity(tx,await documentKey(tx,r),r.request.signers.length);
+    if(!options.capacityChecked)await assertCapacity(tx,await documentKey(tx,r),r.request.signers.length);
     await reserveEmails(tx,r.request.signers);
     const duration = Date.parse(r.request.expiresAt!) - Date.parse(r.request.createdAt);
     r.request.status='in_progress';
     const sentWallAt=now();
-    r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt});
+    r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt,...(options.confirmedBy===undefined?{}:{statement:senderConfirmation(options.confirmedBy)})});
     r.request.expiresAt=new Date(Date.parse(sentWallAt)+duration).toISOString();
     clearLinks(r);
     await event(tx,r,'request.sent',r.request.sentAt);
@@ -238,11 +249,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       }
     },true),()=>link(id,t,'sign',async()=>{}));
   };
-  const changePlacement = async (tx:AccountTx,r:StoredRequest,p:PlacementInput,apiKeyId:string|null) => {
+  const changePlacement = async (tx:AccountTx,r:StoredRequest,p:PlacementInput,by:Partial<EvidenceEvent>) => {
     state(r.request.status==='draft');
     r.request.placement=placement(r,await document(tx,r.request.documentId),p);
     r.placementRevision=(r.placementRevision??0)+1;
-    await evidence(tx,r,'placement_changed',{apiKeyId,reason:apiKeyId?'API key':'Placement link'});
+    await evidence(tx,r,'placement_changed',by);
     await tx.updateRequest(r);
     return r.request;
   };
@@ -250,6 +261,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     r.placementTokenExpiresAt=new Date(Math.min(clock.now().getTime()+LIMITS.placementIdleMinutes*60000,Date.parse(r.placementTokenCreatedAt!)+LIMITS.placementMaxHours*3600000)).toISOString();
     await tx.updateRequest(r);
     return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages:(await document(tx,r.request.documentId)).pages,expiresAt:r.placementTokenExpiresAt};
+  };
+  const officePlacement=async(tx:AccountTx,r:StoredRequest):Promise<OfficePlacementView>=>{
+    state(r.request.status==='draft');
+    return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages:(await document(tx,r.request.documentId)).pages};
   };
   const proofDownload=(r:StoredRequest):FileDownload=>{
     const bytes=Buffer.from(required(r.proof,'not_ready'));
@@ -279,6 +294,21 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const characters=Array.from(text);
     return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
   };
+  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement']) => {
+    const d=await ownDocument(tx,c,input.documentId);
+    // Both creation paths take the account reservation before locking the document.
+    await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
+    const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
+    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
+      senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,
+      expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),
+      hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
+      placementRevision:0,placementTokenHash:null,placementTokenExpiresAt:null,placementTokenCreatedAt:null,sealedBlobKey:null,certificateBlobKey:null,proof:null};
+    r.request.placement=placement(r,d,input.placement);
+    await tx.insertRequest(r);
+    await evidence(tx,r,'created',{...actor(c,o),statement});
+    return r;
+  };
   return {
     async uploadDocument(c,{filename,bytes},answer?:import('../store/index.js').UploadAnswer) {
       if(bytes.length>LIMITS.documentBytes) throw new EsignError('document_too_large');
@@ -288,37 +318,62 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(presented.length>LIMITS.presentedBytes) throw new EsignError('document_too_large');
       const d={id,filename,byteSize:bytes.length,createdAt:now(),...metadata};
       const presentedBlobKey=id+'.presented';
-      const record={...d,accountId:c.accountId,blobKey:id,presentedBlobKey};
+      const record:StoredDocument={...d,accountId:c.accountId,blobKey:id,presentedBlobKey,...(c.person?{ownerId:c.person.id}:{})};
       const files=[{key:id,bytes},{key:presentedBlobKey,bytes:presented}];
       return (await blobs.putDocumentUpload(record,files,accountStorageBytes,answer))??d;
     },
-    getDocument: (c,id)=>store.forAccount(c.accountId,async tx=>DocumentSchema.parse(await document(tx,id))),
+    getDocument: (c,id)=>store.forAccount(c.accountId,async tx=>DocumentSchema.parse(await ownDocument(tx,c,id))),
     async createRequest(c,input,o,existingTx) {
+      // The office screens have their own way in, which asks for the confirmation at the end.
+      if(c.person)throw new EsignError('insufficient_scope');
       input=parse(CreateSignatureRequestSchema,input);
       const create = async (tx:AccountTx)=>{
-        const d=await document(tx,input.documentId);
-        // Both creation paths take the account reservation before locking the document.
-        await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
-        const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
-        const r:StoredRequest={accountId:c.accountId,request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
-          senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,
-          expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),
-          hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
-          placementRevision:0,placementTokenHash:null,placementTokenExpiresAt:null,placementTokenCreatedAt:null,sealedBlobKey:null,certificateBlobKey:null,proof:null};
-        r.request.placement=placement(r,d,input.placement);
-        await tx.insertRequest(r);
-        await evidence(tx,r,'created',{...actor(c,o),statement:{version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy:input.senderConfirmation.confirmedBy}});
-        return input.send?send(tx,r,c,o,true):r.request;
+        const r=await insertDraft(tx,c,o,input,senderConfirmation(input.senderConfirmation.confirmedBy));
+        return input.send?send(tx,r,c,o,{capacityChecked:true,confirmedBy:undefined}):r.request;
       };
       return existingTx ? create(existingTx) : store.forAccount(c.accountId,create);
     },
-    getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>(await request(tx,id)).request),
-    listRequests: (c,q)=>store.forAccount(c.accountId,tx=>tx.listRequests(parse(ListRequestsQuerySchema,q))),
-    replacePlacement: (c,id,p)=>store.forAccount(c.accountId,async tx=>changePlacement(tx,await lock(tx,id),p,c.apiKeyId)),
-    sendRequest: (c,id,o)=>store.forAccount(c.accountId,async tx=>send(tx,await lock(tx,id),c,o)),
+    getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>(await request(tx,c,id)).request),
+    listRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
+      const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),c.person?.role==='sender'?c.person.id:null);
+      return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
+    }),
+    createOfficeDraft(c,input,metadata,o,existingTx){
+      office(c);
+      const draft=parse(OfficeDraftSchema,input);
+      const create=async(tx:AccountTx)=>officeRequest(await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
+      return existingTx?create(existingTx):store.forAccount(c.accountId,create);
+    },
+    getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officeRequest(await request(tx,c,id));}),
+    listOfficeRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
+      const person=office(c);
+      const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),person.role==='manager'?null:person.id);
+      return {data:page.data.map(officeRequest),nextCursor:page.nextCursor};
+    }),
+    openOfficePlacement: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officePlacement(tx,await request(tx,c,id));}),
+    saveOfficePlacement: (c,id,input,o)=>store.forAccount(c.accountId,async tx=>{
+      office(c);
+      const {revision,placement:boxes}=parse(SavePlacementSchema,input);
+      const r=await lock(tx,c,id);
+      state(r.request.status==='draft');
+      if(revision!==(r.placementRevision??0))throw new EsignError('placement_changed');
+      await changePlacement(tx,r,boxes,{...actor(c,o),reason:'Office screens'});
+      return officePlacement(tx,r);
+    }),
+    sendOfficeRequest: (c,id,input,o)=>store.forAccount(c.accountId,async tx=>{
+      const person=office(c);
+      const seen=parse(OfficeSendSchema,input);
+      const r=await lock(tx,c,id);
+      state(r.request.status==='draft');
+      if(seen.documentSha256!==r.request.hashes.presented||seen.placementRevision!==(r.placementRevision??0))throw new EsignError('placement_changed');
+      await send(tx,r,c,o,{confirmedBy:person.name});
+      return officeRequest(r);
+    }),
+    replacePlacement: (c,id,p)=>store.forAccount(c.accountId,async tx=>changePlacement(tx,await lock(tx,c,id),p,c.person?{...actor(c,{ip:null,userAgent:null}),reason:'Office screens'}:{apiKeyId:c.apiKeyId,reason:'API key'})),
+    sendRequest: (c,id,o)=>store.forAccount(c.accountId,async tx=>send(tx,await lock(tx,c,id),c,o)),
     resendRequest: async(c,id,o)=>{
       const result=await store.forAccount(c.accountId,async tx=>{
-        const r=await lock(tx,id);
+        const r=await lock(tx,c,id);
         if(await expireLocked(tx,r))return null;
         state(r.request.status==='in_progress');
         const last=(await tx.listEvidence(id)).filter(e=>e.type==='sent'||e.type==='resent').at(-1);
@@ -334,18 +389,18 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       return result;
     },
     voidRequest: (c,id,reason,o)=>store.forAccount(c.accountId,async tx=>{
-      const r=await lock(tx,id);
+      const r=await lock(tx,c,id);
       if(await expireLocked(tx,r))return r.request;
       state(r.request.status==='draft'||r.request.status==='in_progress');
       await terminate(tx,r,'voided',{...actor(c,o),reason:parse(VoidRequestSchema,{reason}).reason});
       return r.request;
     }),
-    listEvidence: (c,id)=>store.forAccount(c.accountId,async tx=>{await request(tx,id);const events=await tx.listEvidence(id);if(!events.length)throw new EsignError('not_found');return events;}),
+    listEvidence: (c,id)=>store.forAccount(c.accountId,async tx=>{await request(tx,c,id);const events=await tx.listEvidence(id);if(!events.length)throw new EsignError('not_found');return events;}),
     async readFile(c,id,file) {
-      const checkRequest=()=>store.forAccount(c.accountId,tx=>request(tx,id));
+      const checkRequest=()=>store.forAccount(c.accountId,tx=>request(tx,c,id));
       const r=await checkRequest();
       if(file==='original'||file==='presented'){
-        const key=await store.forAccount(c.accountId,async tx=>documentKey(tx,await lock(tx,id),file==='presented'));
+        const key=await store.forAccount(c.accountId,async tx=>documentKey(tx,await lock(tx,c,id),file==='presented'));
         return streamBlob(c.accountId,key,r.request.hashes[file],file==='presented'?LIMITS.presentedBytes:LIMITS.documentBytes,undefined,checkRequest);
       }
       if(r.request.status!=='completed')throw new EsignError('not_ready');
@@ -358,7 +413,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     },
     async readSignedFile(id,t,file){const {r}=await filesLink(id,t);return signedFile(r,parse(SignedFileSchema,file),()=>filesLink(id,t));},
     createPlacementSession: (c,id)=>store.forAccount(c.accountId,async tx=>{
-      const r=await lock(tx,id);
+      const r=await lock(tx,c,id);
       state(r.request.status==='draft');
       const t=randomBytes(32).toString('base64url');
       r.placementTokenHash=hash(t);
@@ -452,7 +507,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     savePlacement: (id,t,input)=>link(id,t,'place',async(tx,r)=>{
       const {revision,placement}=parse(SavePlacementSchema,input);
       if(revision!==(r.placementRevision??0))throw new EsignError('placement_changed');
-      await changePlacement(tx,r,placement,null);return refreshPlacement(tx,r);
+      await changePlacement(tx,r,placement,{reason:'Placement link'});return refreshPlacement(tx,r);
     },true),
     runInviteSigner: (j,signal)=>worker(j,async()=>{
       signal?.throwIfAborted();
@@ -599,7 +654,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const bytes=await readVerifiedBlob(r.accountId,key,r.request.hashes.presented,true);
       signal?.throwIfAborted();
       const files=await pdf.seal({requestId:r.request.id,title:r.request.title,senderName:r.request.senderName,
-        confirmedBy:required(events.find(e=>e.type==='created')?.statement).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
+        confirmedBy:required(senderStatement(events)).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
         placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:account.name}});
       signal?.throwIfAborted();
       if(hash(files.sealed)!==files.sealedSha256||hash(files.certificate)!==files.certificateSha256)throw new EsignError('internal_error');

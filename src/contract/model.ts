@@ -35,6 +35,12 @@ export const LIMITS = {
   textBoxMinPt: { width: 40, height: 10 },
   textBoxPt: { width: 300, height: 40 },
   webhookEndpoints: 20,
+  /** How long the one-time code in an office link can be used. */
+  officeCodeSeconds: 60,
+  /** An office session ends after this long without use, */
+  officeIdleMinutes: 30,
+  /** and always after this long. */
+  officeMaxHours: 8,
 } as const;
 
 // --- ids -------------------------------------------------------------------
@@ -50,6 +56,7 @@ export const ID_PREFIX = {
   webhookEndpoint: 'whe',
   event: 'evt',
   delivery: 'dlv',
+  officeSession: 'ofs',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 
@@ -75,6 +82,10 @@ export const ApiScopeSchema = z.enum([
   'requests:write',
   'requests:read',
   'webhooks:manage',
+  /** Open the office screens for one of the caller's own users, as a sender. */
+  'sessions:create',
+  /** Also open them as a manager, who sees every document in the account. Needs `sessions:create` too. */
+  'sessions:create_manager',
 ]);
 export type ApiScope = z.infer<typeof ApiScopeSchema>;
 
@@ -327,6 +338,76 @@ export const CreateSignatureRequestSchema = z
   });
 export type CreateSignatureRequestInput = z.infer<typeof CreateSignatureRequestSchema>;
 
+// --- office screens -----------------------------------------------------------
+
+/**
+ * A user of the connecting software, as that software describes them. `id` is that
+ * software's own permanent id for the person. People are only ever matched by it,
+ * within one account, and never by email address, which can change hands.
+ */
+export const OfficePersonSchema = z
+  .object({ id: lineSchema(200).min(1), name: lineSchema(200).min(1), email: z.email().max(254) })
+  .strict();
+export type OfficePerson = z.infer<typeof OfficePersonSchema>;
+
+/** A sender sees and changes only what they made. A manager sees everything in the account. */
+export const OfficeRoleSchema = z.enum(['sender', 'manager']);
+export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
+
+export const CreateOfficeSessionSchema = z
+  .object({
+    person: OfficePersonSchema,
+    role: OfficeRoleSchema.default('sender'),
+    /** Saved with every request made in this session, and sent back in webhooks. */
+    metadata: MetadataSchema.default({}),
+  })
+  .strict();
+export type CreateOfficeSessionInput = z.infer<typeof CreateOfficeSessionSchema>;
+
+/** Load `url` in the browser straight away. It works once, and only until `expiresAt`. */
+export const OfficeSessionLinkSchema = z.object({ url: z.url(), expiresAt: IsoInstantSchema });
+export type OfficeSessionLink = z.infer<typeof OfficeSessionLinkSchema>;
+
+export const EndOfficeSessionsSchema = z.object({ personId: lineSchema(200).min(1) }).strict();
+export const EndedOfficeSessionsSchema = z.object({ ended: z.number().int().min(0) });
+
+export const StartOfficeSessionSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
+export const OfficeViewSchema = z.object({
+  accountName: z.string(),
+  person: OfficePersonSchema,
+  role: OfficeRoleSchema,
+  /** When the session ends at the latest. It ends sooner when it is not used. */
+  expiresAt: IsoInstantSchema,
+});
+export type OfficeView = z.infer<typeof OfficeViewSchema>;
+
+/** Always makes a draft. The sender confirms the document when sending it. */
+export const OfficeDraftSchema = z
+  .object({
+    documentId: idSchema('document'),
+    title: lineSchema(200).min(1),
+    message: textSchema(2000).optional(),
+    senderName: lineSchema(200).min(1),
+    signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
+    expiresInDays: z.number().int().min(1).max(LIMITS.expiryDaysMax).default(LIMITS.expiryDaysDefault),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    for (const index of duplicateIndexes(value.signers.map((signer) => signer.key)))
+      ctx.addIssue({ code: 'custom', path: ['signers', index, 'key'], message: 'Each signer needs a different key' });
+  });
+export type OfficeDraftInput = z.infer<typeof OfficeDraftSchema>;
+
+/** What the sender saw when they pressed Send. Anything else is refused. */
+export const OfficeSendSchema = z
+  .object({
+    documentSha256: Sha256Schema,
+    placementRevision: z.number().int().min(0),
+    confirmation: z.object({ version: z.literal(SENDER_CONFIRMATION.version), accepted: z.literal(true) }).strict(),
+  })
+  .strict();
+export type OfficeSendInput = z.infer<typeof OfficeSendSchema>;
+
 export const ReplacePlacementSchema = z.object({ placement: PlacementInputSchema }).strict();
 export const VoidRequestSchema = z.object({ reason: textSchema(500).min(1) }).strict();
 
@@ -391,6 +472,16 @@ export const PlacementViewSchema = z.object({
   expiresAt: IsoInstantSchema,
 });
 export type PlacementView = z.infer<typeof PlacementViewSchema>;
+
+/** The same details for the office screens, where the session decides how long they stay open. */
+export type OfficePlacementView = Omit<PlacementView, 'expiresAt'>;
+
+/** A request as the office screens see it. */
+export type OfficeRequest = SignatureRequest & {
+  placementRevision: number;
+  /** Who made it in the office screens, or null when other software made it. */
+  ownerName: string | null;
+};
 
 // --- detached proof and signed files ---------------------------------------
 
@@ -472,11 +563,13 @@ export const EvidenceEventSchema = z.object({
   signerId: idSchema('signer').nullable(),
   /** The API key that acted, when a caller did it. */
   apiKeyId: idSchema('apiKey').nullable(),
+  /** The office user who acted, as stated by the software that holds the API key. Absent for everything else. */
+  person: OfficePersonSchema.optional(),
   /** IP address recorded for the request, not a verified identity. */
   ip: z.string().max(64).nullable(),
   /** User-agent text reported by the client. */
   userAgent: z.string().max(1024).nullable(),
-  /** The exact words recorded with acceptance and the supplied name, for `created` (sender) and `signed` (signer). */
+  /** The exact words recorded with acceptance and the supplied name, for `created` or `sent` (sender) and `signed` (signer). */
   statement: z.object({ version: z.string(), text: z.string(), agreedBy: z.string() }).nullable(),
   /** Present only for signed evidence. Drawn marks record the hash of the PNG rather than its bytes. */
   signature: z.object({method:SignatureMethodSchema,typedName:z.string().nullable(),imageSha256:Sha256Schema.nullable(),nameDifferenceStatement:z.string().nullable()}).nullable(),

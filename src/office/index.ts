@@ -1,0 +1,76 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
+import type { Clock, FoundOfficeSession, IdGenerator, OfficeSessionService, Store, StoredOfficeSession } from '../contract/index.js';
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const TOKEN = /^ost_[A-Za-z0-9_-]{43}$/;
+/** Using a session is written down at most this often. */
+const TOUCH_MS = 60_000;
+
+export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
+  store: Store; clock: Clock; ids: IdGenerator; baseUrl: string;
+}): OfficeSessionService {
+  const now = () => clock.now().toISOString();
+  const after = (instant: string, ms: number) => new Date(Date.parse(instant) + ms).toISOString();
+  const matches = (stored: string | null, expected: string) => {
+    if (stored === null || !/^[0-9a-f]{64}$/.test(stored)) return false;
+    return timingSafeEqual(Buffer.from(stored), Buffer.from(expected));
+  };
+  const keyWorks = (found: FoundOfficeSession) => found.keyRevokedAt === null &&
+    (found.keyExpiresAt === null || Date.parse(found.keyExpiresAt) > clock.now().getTime());
+  const lastMoment = (session: StoredOfficeSession, keyExpiresAt: string | null) => {
+    const end = after(session.startedAt!, LIMITS.officeMaxHours * 3_600_000);
+    return keyExpiresAt !== null && Date.parse(keyExpiresAt) < Date.parse(end) ? new Date(keyExpiresAt).toISOString() : end;
+  };
+  const describe = async (session: StoredOfficeSession, expiresAt: string) => ({
+    accountName: (await store.forAccount(session.accountId, tx => tx.getAccount())).name,
+    person: session.person, role: session.role, expiresAt,
+  });
+
+  return {
+    async create(caller, { person, role, metadata }) {
+      if (caller.person || !caller.scopes.includes('sessions:create') ||
+          (role === 'manager' && !caller.scopes.includes('sessions:create_manager'))) throw new EsignError('insufficient_scope');
+      const code = randomBytes(32).toString('base64url');
+      const createdAt = now();
+      const codeExpiresAt = after(createdAt, LIMITS.officeCodeSeconds * 1000);
+      await store.forAccount(caller.accountId, tx => tx.insertOfficeSession({
+        id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId, person, role, metadata,
+        codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
+      }));
+      return { url: officeUrl(baseUrl, code), expiresAt: codeExpiresAt };
+    },
+    endForPerson: (caller, personId) => store.forAccount(caller.accountId, tx => tx.endOfficeSessionsOf(personId, now())),
+    async start(code) {
+      const digest = hash(code);
+      const found = await store.system.findOfficeSessionByCode(digest);
+      const session = found?.session;
+      if (!found || !session || !matches(session.codeHash, digest) || session.tokenHash !== null || session.endedAt !== null ||
+          Date.parse(session.codeExpiresAt) <= clock.now().getTime() || !keyWorks(found)) throw new EsignError('office_session_ended');
+      const token = 'ost_' + randomBytes(32).toString('base64url');
+      const startedAt = now();
+      if (!await store.forAccount(session.accountId, tx => tx.startOfficeSession(session.id, hash(token), startedAt)))
+        throw new EsignError('office_session_ended');
+      return { token, view: await describe(session, lastMoment({ ...session, startedAt }, found.keyExpiresAt)) };
+    },
+    async authenticate(token) {
+      if (!TOKEN.test(token)) return null;
+      const digest = hash(token);
+      const found = await store.system.findOfficeSessionByToken(digest);
+      const session = found?.session;
+      if (!found || !session || !matches(session.tokenHash, digest) || session.endedAt !== null || !keyWorks(found)) return null;
+      const instant = clock.now().getTime();
+      const used = Date.parse(session.lastUsedAt!);
+      if (Date.parse(lastMoment(session, found.keyExpiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) return null;
+      if (instant - used >= TOUCH_MS) await store.forAccount(session.accountId, tx => tx.touchOfficeSession(session.id, now()));
+      return { accountId: session.accountId, apiKeyId: session.apiKeyId, scopes: [], sessionId: session.id,
+        person: { ...session.person, role: session.role }, metadata: session.metadata,
+        expiresAt: lastMoment(session, found.keyExpiresAt) };
+    },
+    async view(caller) {
+      const { role, ...person } = caller.person;
+      return { accountName: (await store.forAccount(caller.accountId, tx => tx.getAccount())).name, person, role, expiresAt: caller.expiresAt };
+    },
+    end: caller => store.forAccount(caller.accountId, tx => tx.endOfficeSession(caller.sessionId, now())),
+  };
+}

@@ -8,7 +8,7 @@ it.skipIf(!databaseUrl)('serialises migrations and rejects another schema versio
   const admin=new pg.Pool({connectionString:db.adminUrl});
   try{
     await Promise.all([migrate(admin,db.role),migrate(admin,db.role)]);
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     expect((await admin.query('SELECT version FROM esign.schema_version')).rows).toEqual([{version:SCHEMA_VERSION}]);
     await admin.query('UPDATE esign.schema_version SET version=999');
     await expect(createPostgresStore(db.serviceUrl)).rejects.toThrow('Database schema version mismatch');

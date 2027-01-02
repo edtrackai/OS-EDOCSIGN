@@ -11,6 +11,15 @@ import type {
   EvidenceEvent,
   IdKind,
   ListRequestsQuery,
+  CreateOfficeSessionInput,
+  OfficeDraftInput,
+  OfficePerson,
+  OfficePlacementView,
+  OfficeRequest,
+  OfficeRole,
+  OfficeSendInput,
+  OfficeSessionLink,
+  OfficeView,
   Page,
   PageInfo,
   Placement,
@@ -81,11 +90,16 @@ export interface Mailer {
 
 // --- who is calling ----------------------------------------------------------
 
-/** Built only by the API-key check. Every account-owned read or write takes `accountId` from here. */
+/** Built only by the API-key check or the office-session check. Every account-owned read or write takes `accountId` from here. */
 export interface Caller {
   accountId: string;
   apiKeyId: string;
   scopes: readonly ApiScope[];
+  /**
+   * The office user, when one is acting. A `sender` may only use records they made:
+   * everything else looks the same as a record that does not exist.
+   */
+  person?: OfficePerson & { role: OfficeRole };
 }
 
 /** Network facts recorded in the evidence trail, taken from the connection and never from the body. */
@@ -120,6 +134,8 @@ export interface StoredDocument extends Document {
   blobKey: string;
   /** Clean, immutable PDF used for every reading, placement and sealing operation. */
   presentedBlobKey: string;
+  /** The office user who uploaded it. Absent when other software did. */
+  ownerId?: string;
 }
 
 export interface StoredSignature {
@@ -153,6 +169,8 @@ export interface StoredSignerSecret {
 
 export interface StoredRequest {
   accountId: string;
+  /** The office user who made it. Absent when other software did. */
+  owner?: OfficePerson;
   request: SignatureRequest;
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
@@ -165,6 +183,32 @@ export interface StoredRequest {
   certificateBlobKey: string | null;
   /** Exact JSON text of the detached proof, hashed as UTF-8 bytes. Null until completion. */
   proof: string | null;
+}
+
+/** One opening of the office screens by one person. Neither the code nor the token is stored, only their SHA-256. */
+export interface StoredOfficeSession {
+  id: string;
+  accountId: string;
+  /** The key that vouched for the person. Revoking it ends the session. */
+  apiKeyId: string;
+  person: OfficePerson;
+  role: OfficeRole;
+  metadata: Record<string, string>;
+  codeHash: string;
+  codeExpiresAt: string;
+  createdAt: string;
+  /** Null until the code is used, which can happen once. */
+  tokenHash: string | null;
+  startedAt: string | null;
+  lastUsedAt: string | null;
+  endedAt: string | null;
+}
+
+/** A session together with the state of the key that made it. */
+export interface FoundOfficeSession {
+  session: StoredOfficeSession;
+  keyRevokedAt: string | null;
+  keyExpiresAt: string | null;
 }
 
 export interface StoredWebhookEndpoint extends WebhookEndpoint {
@@ -259,6 +303,16 @@ export interface AccountTx {
   updateRequest(record: StoredRequest): Promise<void>;
   /** Newest first. */
   listRequests(query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
+  /** The same list with the stored records. With `ownerId`, only what that office user made. */
+  listStoredRequests(query: ListRequestsQuery, ownerId: string | null): Promise<Page<StoredRequest>>;
+
+  insertOfficeSession(session: StoredOfficeSession): Promise<void>;
+  /** Uses up the code. False when it was already used or the session ended, so only one caller can win. */
+  startOfficeSession(sessionId: string, tokenHash: string, now: string): Promise<boolean>;
+  touchOfficeSession(sessionId: string, now: string): Promise<void>;
+  endOfficeSession(sessionId: string, now: string): Promise<void>;
+  /** Ends every open session and unused link of one person. Returns how many. */
+  endOfficeSessionsOf(personId: string, now: string): Promise<number>;
 
   /** There is no update or delete for evidence, on purpose. */
   appendEvidence(requestId: string, event: EvidenceEvent): Promise<void>;
@@ -294,6 +348,8 @@ export interface AccountTx {
 export interface SystemStore {
   insertAccount(account: StoredAccount): Promise<void>;
   findApiKeyByHash(keyHash: string): Promise<StoredApiKey | null>;
+  findOfficeSessionByCode(codeHash: string): Promise<FoundOfficeSession | null>;
+  findOfficeSessionByToken(tokenHash: string): Promise<FoundOfficeSession | null>;
   /** Which account a link belongs to. The token must still be checked inside `forAccount`. */
   findAccountForRequest(requestId: string): Promise<string | null>;
   /** `in_progress` requests past their expiry, oldest first. */
@@ -310,7 +366,7 @@ export interface SystemStore {
   failClaim(jobId: string, attempt: number, error: string, retryDelaySeconds: number | null): Promise<boolean>;
   /** Makes every permanently failed job due again, for an operator who has fixed the cause. Returns how many. */
   retryFailedJobs(): Promise<number>;
-  /** Deletes rate-limit windows older than a day and idempotency records older than 30 days. */
+  /** Deletes rate-limit windows and office sessions older than a day and idempotency records older than 30 days. */
   cleanUp(now: string): Promise<void>;
 
   /** Counts one hit in a fixed window and says whether it is still within the limit. */
@@ -416,6 +472,15 @@ export interface SigningService {
   readFile(caller: Caller, requestId: string, file: RequestFile): Promise<FileDownload>;
   createPlacementSession(caller: Caller, requestId: string): Promise<PlacementSession>;
 
+  /** Office screens. Each needs `caller.person`, and a sender can only reach their own records. */
+  createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx): Promise<OfficeRequest>;
+  getOfficeRequest(caller: Caller, requestId: string): Promise<OfficeRequest>;
+  listOfficeRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<OfficeRequest>>;
+  openOfficePlacement(caller: Caller, requestId: string): Promise<OfficePlacementView>;
+  saveOfficePlacement(caller: Caller, requestId: string, input: SavePlacementInput, origin: RequestOrigin): Promise<OfficePlacementView>;
+  /** Refused with `placement_changed` unless the document and boxes are still the ones the sender saw. */
+  sendOfficeRequest(caller: Caller, requestId: string, input: OfficeSendInput, origin: RequestOrigin): Promise<OfficeRequest>;
+
   /** Link holders. Every failure to match a link is the same `link_invalid` error. */
   signingOutcome(requestId: string, token: string): Promise<SigningOutcome>;
   openSigning(requestId: string, token: string, origin: RequestOrigin): Promise<SigningView>;
@@ -451,6 +516,28 @@ export interface ApiKeyService {
   revokeKey(accountId: string, apiKeyId: string): Promise<boolean>;
   /** Null for a key that is malformed, unknown, expired or revoked. */
   authenticate(plaintext: string): Promise<Caller | null>;
+}
+
+/** An office caller and the session they are using. */
+export interface OfficeCaller extends Caller {
+  person: OfficePerson & { role: OfficeRole };
+  sessionId: string;
+  /** When the session ends at the latest. */
+  expiresAt: string;
+  metadata: Record<string, string>;
+}
+
+/** Opens the office screens for people the connecting software has already signed in. */
+export interface OfficeSessionService {
+  /** A manager needs a key that also holds `sessions:create_manager`. */
+  create(caller: Caller, input: CreateOfficeSessionInput): Promise<OfficeSessionLink>;
+  endForPerson(caller: Caller, personId: string): Promise<number>;
+  /** Swaps the code from the link for a token. Throws `office_session_ended` for a code that is wrong, used or too old. */
+  start(code: string): Promise<{ token: string; view: OfficeView }>;
+  /** Null for a token that is wrong, idle for too long or ended, or whose key no longer works. */
+  authenticate(token: string): Promise<OfficeCaller | null>;
+  view(caller: OfficeCaller): Promise<OfficeView>;
+  end(caller: OfficeCaller): Promise<void>;
 }
 
 export interface WebhookService {
