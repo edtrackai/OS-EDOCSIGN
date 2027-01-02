@@ -205,6 +205,8 @@ check('on a phone somebody stops a table, sends the rest again and saves the row
 
 check('an open page that nobody uses stops asking, so that the session can end', async () => {
   await admin.query("UPDATE esign.batches SET data=data||'{\"state\":\"running\"}' WHERE data->>'state'='finished'");
+  // It waits for a later day. Without that the service would find nothing to send and end it, in the middle of this check.
+  await admin.query("INSERT INTO esign.jobs(account_id,id,data,due) SELECT account_id,'later_'||id,jsonb_build_object('kind','send_batch_row','accountId',account_id,'batchId',id,'row',1,'round',0),now()+interval '1 day' FROM esign.batches WHERE data->>'state'='running'");
   const page = await b.software({ clock: true }), office = await b.screens(page);
   let asked = 0;
   page.on('request', request => { if (/\/office\/batches\/bat_/.test(request.url())) asked++; });
