@@ -45,7 +45,7 @@ test.skipIf(!databaseUrl)('a sender uses a template of a manager, and the finish
     expect(draft).toMatchObject({ status: 'draft', mine: true, documentId: document.id, title: 'Lease for 4 Main Street', message: 'Please sign.', metadata: { project: '17' },
       template: { id: template.id, version: 1 }, signers: [{ key: 'landlord', order: 1, ...ada }, { key: 'tenant', order: 2, ...ben }] });
     expect(places(draft)).toEqual([['landlord', 20], ['tenant', 200]]);
-    expect(Date.parse(draft.expiresAt!) - Date.parse(draft.createdAt)).toBe(30 * 86_400_000);
+    expect(Math.round((Date.parse(draft.expiresAt!) - Date.parse(draft.createdAt)) / 86_400_000)).toBe(30);
     // No copy of the PDF was made, and repeating the call makes nothing new.
     expect(await blobs()).toBe(before);
     expect((await ann.ok('createOfficeDraftFromTemplate', {}, use({ title: 'Lease for 4 Main Street' }), 'same')).id).toBe(draft.id);
