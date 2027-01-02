@@ -88,6 +88,9 @@ export const LIMITS = {
   signInSetUpMinutes: 10,
   setupCodeHours: 24,
   setupCodeTries: 5,
+  /** A change of people needs a device that confirmed the person this recently. */
+  confirmedMinutes: 10,
+  devices: 10,
   members: 200,
 } as const;
 
@@ -787,6 +790,17 @@ export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 export const MemberInputSchema = z.object({ name: nameSchema, email: z.string().trim().toLowerCase().pipe(z.email().max(254)), role: OfficeRoleSchema }).strict();
 export type MemberInput = z.infer<typeof MemberInputSchema>;
 export const AskSignInCodeSchema = MemberInputSchema.pick({ email: true });
+const DeviceTextSchema = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/);
+/** What a device answers. Everything is checked by the service, and this is only the form. */
+const DeviceAnswerShape = { id: DeviceTextSchema(1400), clientData: DeviceTextSchema(2000), authenticatorData: DeviceTextSchema(4000) };
+export const MadeCredentialSchema = z.object({ ...DeviceAnswerShape, /** SPKI in base64. */ publicKey: z.string().min(1).max(2000).regex(/^[A-Za-z0-9+/]+={0,2}$/) }).strict();
+export type MadeCredential = z.infer<typeof MadeCredentialSchema>;
+export const UsedCredentialSchema = z.object({ ...DeviceAnswerShape, signature: DeviceTextSchema(1400), userHandle: DeviceTextSchema(100).nullable() }).strict();
+export type UsedCredential = z.infer<typeof UsedCredentialSchema>;
+const SetupCodeSchema = z.string().max(100);
+export const StartDeviceSchema = z.object({ setupCode: SetupCodeSchema.optional() }).strict();
+export const SaveDeviceSchema = z.object({ setupCode: SetupCodeSchema.optional(), credential: MadeCredentialSchema }).strict();
+export const UseDeviceSchema = z.object({ credential: UsedCredentialSchema }).strict();
 /** Whatever was typed. The service says only whether it works. */
 export const EnterSignInCodeSchema = z.object({ email: z.string().max(400), code: z.string().max(100) }).strict();
 

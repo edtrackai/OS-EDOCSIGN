@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type Router, type NextFunction } from 'express';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { canonical } from '../canonical.js';
@@ -47,7 +47,7 @@ const descriptionTag = JSON.stringify(sha(descriptionBytes));
  * Whoever sends a body makes everybody wait while it is read and checked, also without a login. So each route takes no more
  * than its largest lawful body, and the number of values is counted before anything is made from them.
  */
-const BODY_LIMITS = { code: 1024, ordinary: 256 * 1024, drawing: c.LIMITS.signatureImageChars + 100_000 } as const;
+const BODY_LIMITS = { code: 1024, device: 16 * 1024, ordinary: 256 * 1024, drawing: c.LIMITS.signatureImageChars + 100_000 } as const;
 export const BODY_VALUES = 5000;
 function fewValues(_req: unknown, _res: unknown, bytes: Buffer, encoding: string): void {
   if (encoding !== 'utf-8') throw new Error('JSON has to be UTF-8');
@@ -62,7 +62,7 @@ function fewValues(_req: unknown, _res: unknown, bytes: Buffer, encoding: string
 }
 type BodyKind = keyof typeof BODY_LIMITS;
 const bodyReader = (kind: BodyKind) => express.json({ limit: BODY_LIMITS[kind], inflate: false, verify: fewValues });
-const bodyReaders = { code: bodyReader('code'), ordinary: bodyReader('ordinary'), drawing: bodyReader('drawing') };
+const bodyReaders = { code: bodyReader('code'), device: bodyReader('device'), ordinary: bodyReader('ordinary'), drawing: bodyReader('drawing') };
 const filenameSchema = z.object({ filename: z.string().max(1024).default('document.pdf') }).strict();
 const empty = z.object({}).strict();
 
@@ -681,14 +681,20 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
     const secure = signIn.baseUrl.startsWith('https:'), cookie = signInCookie(secure);
     const setCookie = (res: Response, value: string, more = '') => res.set('Set-Cookie', `${cookie}=${value}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}${more}`);
     /** Only refused attempts count, so nobody can use them up for a colleague behind the same address. */
-    const refuse = async (ip: string, code: 'sign_in_refused' | 'office_session_ended') => { await limit('sign-in-failed:' + ip, 1200); return new c.EsignError(code); };
+    const refuse = async (ip: string, code: c.ErrorCode) => { await limit('sign-in-failed:' + ip, 1200); return new c.EsignError(code); };
+    const counted = <T>(ip: string, work: Promise<T>) => work.catch(async error => { throw error instanceof c.EsignError && error.status === 401 ? await refuse(ip, error.code) : error; });
+    // Ties the answer of a device to the browser that asked. Worth nothing by itself, and gone after five minutes.
+    const browserCookie = (secure ? '__Host-' : '') + 'osedocsign-device';
+    const setBrowser = (res: Response, value: string, seconds: number) => res.append('Set-Cookie', `${browserCookie}=${value}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}; Max-Age=${seconds}`);
     for (const [name, route] of Object.entries(c.SIGN_IN_ROUTES) as [c.SignInRouteName, typeof c.SIGN_IN_ROUTES[c.SignInRouteName]][]) app.post(route.path, tracked(async (req, res) => {
       parse(empty, req.query);
       requireOwnPage(req, signIn.baseUrl);
       const ip = rateAddress(origin(req).ip);
       // Counted the same way for every address, so it says nothing about one.
       if (name === 'askSignInCode') await limit('sign-in-ask:' + ip, 60);
-      await readLinkBody(req, res, ip, 'code');
+      await readLinkBody(req, res, ip, name === 'saveDevice' || name === 'enterWithDevice' || name === 'confirmWithDevice' ? 'device' : 'code');
+      /** The sign-in of this cookie. Each of them checks again whether it works. */
+      const signedIn = async () => { const token = cookieOf(req, cookie), found = token && await signIn.service.find(token); if (!found) throw await refuse(ip, 'office_session_ended'); await limit('sign-in-open:' + sha(token), 60); return found; };
       switch (name) {
         case 'askSignInCode': {
           const { email } = parse(c.AskSignInCodeSchema, req.body);
@@ -699,18 +705,54 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         }
         case 'enterSignInCode': {
           const { email, code } = parse(c.EnterSignInCodeSchema, req.body);
-          const entered = await signIn.service.enter(email, code).catch(async error => { throw error instanceof c.EsignError && error.code === 'sign_in_refused' ? await refuse(ip, error.code) : error; });
+          const entered = await counted(ip, signIn.service.enter(email, code));
           setCookie(res, entered.token);
           send(res, route.status, { stage: entered.stage });
           return;
         }
         case 'openSignIn': {
           parse(empty, req.body);
-          const token = cookieOf(req, cookie), found = token && await signIn.service.find(token);
-          if (!found) throw await refuse(ip, 'office_session_ended');
-          await limit('sign-in-open:' + sha(token), 60);
-          const opened = await office.openFor(found).catch(async error => { throw error instanceof c.EsignError && error.code === 'office_session_ended' ? await refuse(ip, error.code) : error; });
-          send(res, route.status, opened);
+          const found = await signedIn();
+          send(res, route.status, await signIn.service.needsDevice(found) ? { stage: 'set_up' } : await counted(ip, office.openFor(found)));
+          return;
+        }
+        case 'startDevice': {
+          const { setupCode } = parse(c.StartDeviceSchema, req.body);
+          send(res, route.status, await counted(ip, signIn.service.startDevice(await signedIn(), setupCode)));
+          return;
+        }
+        case 'saveDevice': {
+          const { setupCode, credential } = parse(c.SaveDeviceSchema, req.body);
+          const { token, told } = await counted(ip, signIn.service.saveDevice(await signedIn(), credential, setupCode, origin(req)));
+          void trackTask(told, { kind: 'sign_in_email' });
+          if (token) setCookie(res, token);
+          send(res, route.status, {});
+          return;
+        }
+        case 'startDeviceSignIn': {
+          parse(empty, req.body);
+          const browser = randomBytes(32).toString('base64url');
+          setBrowser(res, browser, 300);
+          send(res, route.status, signIn.service.startWithDevice(browser));
+          return;
+        }
+        case 'enterWithDevice': {
+          const { credential } = parse(c.UseDeviceSchema, req.body), browser = cookieOf(req, browserCookie);
+          if (!browser) throw await refuse(ip, 'device_refused');
+          setCookie(res, (await counted(ip, signIn.service.enterWithDevice(browser, credential))).token);
+          setBrowser(res, '', 0);
+          send(res, route.status, {});
+          return;
+        }
+        case 'startConfirmation': {
+          parse(empty, req.body);
+          send(res, route.status, await counted(ip, signIn.service.startConfirmation(await signedIn())));
+          return;
+        }
+        case 'confirmWithDevice': {
+          const { credential } = parse(c.UseDeviceSchema, req.body);
+          await counted(ip, signIn.service.confirm(await signedIn(), credential));
+          send(res, route.status, undefined);
           return;
         }
         case 'endSignIn': {

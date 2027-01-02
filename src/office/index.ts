@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonical } from '../canonical.js';
+import { signInEnds, signInWorks } from '../sign-in/standing.js';
 import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
 import type { Clock, FoundOfficeSession, IdGenerator, LookService, OfficeSessionService, SigningService, SignInMethod, Store, StoredMember, StoredOfficeSession, StoredSignIn } from '../contract/index.js';
 
@@ -23,22 +24,15 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
   const standing = (found: FoundOfficeSession): Standing | null => {
     const { session, key, member } = found;
     if (typeof session.signInId === 'string' && session.apiKeyId === undefined)
-      return signInWorks(found.signIn, member, session) ? { session, expiresAt: null, signIn: found.signIn } : null;
+      return allows(found.signIn, member, session) ? { session, expiresAt: null, signIn: found.signIn } : null;
     if (typeof session.apiKeyId !== 'string' || session.signInId !== undefined) return null;
     if (key === null || key.revokedAt !== null || (key.expiresAt !== null && !(Date.parse(key.expiresAt) > clock.now().getTime()))) return null;
     return { session, expiresAt: key.expiresAt, signIn: null };
   };
   type Standing = { session: StoredOfficeSession; expiresAt: string | null; signIn: { id: string; createdAt: string; lastUsedAt: string; method: SignInMethod } | null };
-  const signInEnds = (signIn: Pick<StoredSignIn, 'createdAt'>) => after(signIn.createdAt, LIMITS.officeMaxHours * 3_600_000);
-  /** Asked again at every use: the setting, the person, the role and the sign-in, with its own two limits of time. */
-  const signInWorks = <T extends Omit<StoredSignIn, 'tokenHash'>>(found: T | null, member: Pick<StoredMember, 'role' | 'removedAt'> | null, session: Pick<StoredOfficeSession, 'person' | 'role'>): found is T => {
-    const instant = clock.now().getTime();
-    return signIn && found !== null && found.stage === 'signed_in' && found.endedAt === null && found.memberId === session.person.id &&
-      member !== null && member.removedAt === null && member.role === session.role &&
-      // A mailbox alone never opens the screens of a manager, whatever happened to the role in the meantime.
-      (member.role !== 'manager' || found.method === 'passkey') &&
-      Date.parse(signInEnds(found)) > instant && Date.parse(found.lastUsedAt) + LIMITS.signInIdleMinutes * 60_000 > instant;
-  };
+  /** The setting, the sign-in with its person, and that the session is of this person in the role of today. */
+  const allows = <T extends Omit<StoredSignIn, 'tokenHash'>>(found: T | null, member: Pick<StoredMember, 'role' | 'removedAt'> | null, session: Pick<StoredOfficeSession, 'person' | 'role'>): found is T =>
+    signIn && signInWorks(found, member, clock.now().getTime()) && found.memberId === session.person.id && member!.role === session.role;
   const lastMoment = (session: StoredOfficeSession, keyExpiresAt: string | null) => {
     const ends = [after(session.startedAt!, LIMITS.officeMaxHours * 3_600_000)];
     if (keyExpiresAt !== null) ends.push(keyExpiresAt);
@@ -97,7 +91,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
       const token = 'ost_' + randomBytes(32).toString('base64url'), instant = now();
       const { session, signIn } = await store.forAccount(accountId, async tx => {
         const signIn = await tx.getSignIn(id), member = signIn && await tx.getMember(signIn.memberId);
-        if (!member || !signInWorks(signIn, member, { person: member, role: member.role })) throw new EsignError('office_session_ended');
+        if (!member || !allows(signIn, member, { person: member, role: member.role })) throw new EsignError('office_session_ended');
         // It ends with the sign-in and with the person, which every use of it checks, so nothing has to be locked here.
         const session: StoredOfficeSession = { id: ids.next('officeSession'), accountId, signInId: id, person: { id: member.id, name: member.name, email: member.email }, role: member.role, metadata: {},
           codeHash: hash(randomBytes(32).toString('base64url')), codeExpiresAt: instant, createdAt: instant, tokenHash: hash(token), startedAt: instant, lastUsedAt: instant, endedAt: null };

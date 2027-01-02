@@ -1,8 +1,10 @@
 import { request } from 'node:http';
 import { expect, test } from 'vitest';
 import pg from 'pg';
+import { SIGN_IN_ROUTES } from '../../contract/index.js';
 import { integration, until } from '../../__tests__/integration-fixture.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
+import { softDevice } from './device.js';
 import { server } from './fixture.js';
 
 const email = 'ada@example.com';
@@ -41,7 +43,7 @@ test.skipIf(!databaseUrl)('the cookie opens the screens from our own page only, 
     for (const headers of [{ cookie }, { authorization: 'Bearer ' + cookie.split('=')[1] }] as Record<string, string>[]) expect((await t.get('/office/session', headers)).json.error.code).toBe('office_session_ended');
     expect((await t.post('/office/session', { code: cookie.split('=')[1] }, { cookie })).status).toBe(400);
     // Another website, a neighbour under the same domain, a form, and a program that says nothing.
-    for (const path of ['/sign-in/open', '/sign-in/out', '/sign-in/enter', '/sign-in/code']) for (const headers of [{ 'sec-fetch-site': 'same-site', origin: 'http://app.localhost' }, { 'sec-fetch-site': 'cross-site' }, { 'content-type': 'application/x-www-form-urlencoded' }, { 'content-type': 'text/plain' }] as Record<string, string>[])
+    for (const { path } of Object.values(SIGN_IN_ROUTES)) for (const headers of [{ 'sec-fetch-site': 'same-site', origin: 'http://app.localhost' }, { 'sec-fetch-site': 'cross-site' }, { 'content-type': 'application/x-www-form-urlencoded' }, { 'content-type': 'text/plain' }] as Record<string, string>[])
       expect((await t.post(path, {}, { cookie, ...headers })).status, path + JSON.stringify(headers)).toBe(400);
     for (const headers of [{}, { origin: 'http://app.localhost' }] as Record<string, string>[]) expect((await send(t.port, 'POST', '/sign-in/open', { cookie, ...headers }, {})).status).toBe(400);
     expect((await send(t.port, 'POST', '/sign-in/open', { cookie, origin: t.f.config.baseUrl }, {})).status).toBe(201);
@@ -98,5 +100,35 @@ test.skipIf(!databaseUrl)('the page is never shown inside another one, and over 
     expect((await t.post('/sign-in/open', {}, { cookie })).status).toBe(201);
     // Without the name that only this host can set, it is not ours.
     expect((await t.post('/sign-in/open', {}, { cookie: cookie.replace('__Host-', '') })).status).toBe(401);
+  } finally { await t.f.close(); }
+}, 30_000);
+
+test.skipIf(!databaseUrl)('a device signs in only from the browser that got the question, and its cookie goes away with the answer', async () => {
+  const t = await setup();
+  try {
+    const { setupCode } = await t.service.members.add(t.accountId, { name: 'Mia', email: 'mia@example.com', role: 'manager' }, server), before = t.f.mail.length;
+    await t.post('/sign-in/code', { email: 'mia@example.com' });
+    const code = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/m.exec((await until(() => t.f.mail[before])).text)![0], device = softDevice(t.f.config.baseUrl);
+    const entered = await t.post('/sign-in/enter', { email: 'mia@example.com', code }), first = entered.headers['set-cookie'][0].split(';')[0];
+    expect(entered.json).toEqual({ stage: 'set_up' });
+    // No screens and no token, only what there is to do.
+    expect(await t.post('/sign-in/open', {}, { cookie: first })).toMatchObject({ status: 201, json: { stage: 'set_up' }, text: '{"stage":"set_up"}' });
+    const options = (await t.post('/sign-in/device/start', { setupCode }, { cookie: first })).json;
+    const saved = await t.post('/sign-in/device', { setupCode, credential: device.create(options) }, { cookie: first });
+    expect(saved.status).toBe(201);
+    expect((await t.post('/sign-in/open', {}, { cookie: first })).status).toBe(401);
+    expect((await t.post('/sign-in/open', {}, { cookie: saved.headers['set-cookie'][0].split(';')[0] })).json.view.role).toBe('manager');
+
+    const asked = await t.post('/sign-in/with-device/start'), other = await t.post('/sign-in/with-device/start');
+    expect(asked.headers['set-cookie']).toEqual([expect.stringMatching(/^osedocsign-device=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=300$/)]);
+    const browser = (answer: typeof asked) => answer.headers['set-cookie'][0].split(';')[0], credential = device.get(asked.json);
+    for (const cookie of ['', browser(other)]) expect((await t.post('/sign-in/with-device', { credential }, { cookie })).json.error.code).toBe('device_refused');
+    const inside = await t.post('/sign-in/with-device', { credential }, { cookie: browser(asked) });
+    expect([inside.status, inside.text, inside.headers['set-cookie']]).toEqual([200, '{}', [expect.stringMatching(/^osedocsign-sign-in=sit_/), 'osedocsign-device=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0']]);
+    expect((await t.post('/sign-in/with-device', { credential }, { cookie: browser(asked) })).status).toBe(401);
+    // And to confirm: with the sign-in, and for nothing else.
+    const cookie = inside.headers['set-cookie'][0].split(';')[0];
+    expect((await t.post('/sign-in/confirm', { credential: device.get((await t.post('/sign-in/confirm/start', {}, { cookie })).json) }, { cookie })).status).toBe(204);
+    for (const path of ['/sign-in/confirm/start', '/sign-in/device/start']) expect((await t.post(path)).json.error.code).toBe('office_session_ended');
   } finally { await t.f.close(); }
 }, 30_000);

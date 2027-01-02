@@ -11,7 +11,11 @@ test.skipIf(!databaseUrl)('a sender signs in with the keyboard on a phone, comes
   const page = await b.open({ width: 360 }), heading = page.getByRole('heading', { level: 1 });
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
   await b.shot(page, 'sign-in-360');
-  // Nothing typed, and something that is no address.
+  // A browser that cannot do it says so, instead of doing nothing.
+  await page.evaluate('delete window.PublicKeyCredential');
+  await page.getByRole('button', { name: 'Sign in with this device' }).click();
+  await page.getByText('This browser cannot sign in with a device.').waitFor();
+  // Nothing typed.
   await page.getByRole('button', { name: 'Send me a code' }).press('Enter');
   await page.getByText('Write your email address first').waitFor();
   await page.getByLabel('Your email address').fill('Ann@Example.com');

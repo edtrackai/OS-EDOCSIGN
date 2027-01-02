@@ -1,8 +1,8 @@
-import { routes } from './sign-in-routes.js';
 import { button, content, control, element, screen } from './dom.js';
 import { singleAction } from './logic.js';
 import { officeMessage } from './office-logic.js';
 import { openScreens } from './office.js';
+import { addDevice, call, useDevice } from './sign-in-device.js';
 
 // For people who sign in to the service itself. The cookie is out of reach for scripts. Only the typed address is kept,
 // in this tab, because phones reload the page while somebody looks for the code in their email. The code never is.
@@ -10,16 +10,6 @@ const ADDRESS = 'osedocsign-address';
 const remember = value => { try { if (value) sessionStorage.setItem(ADDRESS, value); else sessionStorage.removeItem(ADDRESS); } catch { /* Without storage it has to be typed again. */ } };
 const remembered = () => { try { return sessionStorage.getItem(ADDRESS) ?? ''; } catch { return ''; } };
 
-async function call(name, body = {}) {
-  let response;
-  try {
-    response = await fetch(routes[name].path, { method: routes[name].method, credentials: 'same-origin', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch { throw { code: 'connection' }; }
-  if (response.ok) return response.status === 204 ? null : response.json();
-  const problem = await response.json().catch(() => ({}));
-  throw { code: problem.error?.code ?? 'unknown', message: problem.error?.message, issues: problem.error?.issues };
-}
 const words = error => error?.code === 'rate_limited' ? 'Too many requests from your network. Please wait a minute.' : officeMessage(error);
 
 /** One form with one button. Enter sends it, and what goes wrong is said below it. */
@@ -35,7 +25,10 @@ function form(label, work) {
     once(async () => {
       feedback.textContent = 'One moment…';
       try { await work(); if (box.isConnected) feedback.textContent = ''; }
-      catch (error) { if (box.isConnected) { feedback.textContent = words(error); feedback.focus(); } }
+      catch (error) {
+        if (error?.code === 'office_session_ended') { askForCode('You were signed out. Sign in again to go on.'); return; }
+        if (box.isConnected) { feedback.textContent = words(error); feedback.focus(); }
+      }
     });
   });
   return { fields, actions };
@@ -60,6 +53,17 @@ function askForCode(message = '') {
   });
   const email = addressField(fields);
   button('I already have a code', actions, () => enterCode());
+  const managers = element('section', undefined, content);
+  element('h2', 'For managers', managers);
+  element('p', 'Use the finger, face or PIN that unlocks this device. Do this only on your own device.', managers);
+  const buttons = element('div', undefined, managers), feedback = element('p', '', managers); buttons.className = 'actions';
+  feedback.className = 'transcript'; feedback.setAttribute('role', 'alert'); feedback.tabIndex = -1;
+  const once = singleAction();
+  button('Sign in with this device', buttons, () => once(async () => {
+    feedback.textContent = 'One moment…';
+    try { await useDevice('startDeviceSignIn', 'enterWithDevice'); await open(); }
+    catch (error) { if (feedback.isConnected) { feedback.textContent = words(error); feedback.focus(); } }
+  }));
 }
 function enterCode(message = '') {
   screen('Enter your code', message);
@@ -74,11 +78,24 @@ function enterCode(message = '') {
   code.autocomplete = 'one-time-code'; code.autocapitalize = 'characters'; code.spellcheck = false; code.maxLength = 100;
   button('Send me a new code', actions, () => askForCode());
 }
-function setUp() { screen('Set up this device', 'Managers sign in with a device that is set up for them.'); }
+function setUp() {
+  screen('Set up this device', 'Managers sign in with their own device instead of a code. You do this once, within 10 minutes.');
+  const { fields, actions } = form('Set up this device', async () => {
+    if (!code.value.trim()) { code.focus(); throw { code: 'code', message: 'Write the setup code first.' }; }
+    await addDevice(code.value.slice(0, 100));
+    await open();
+  });
+  element('p', 'Enter the setup code. You get it from the person who added you, not by email. We never ask for it by phone or email.', fields);
+  const code = control(fields, 'Setup code');
+  code.autocomplete = 'off'; code.autocapitalize = 'characters'; code.spellcheck = false; code.maxLength = 100;
+  element('p', 'Use the finger, face or PIN that unlocks this device. Do this only on your own device.', fields);
+  button('Cancel', actions, signOut);
+}
 
 async function open(first = false) {
   try {
     const session = await call('openSignIn');
+    if (session.stage === 'set_up') { setUp(); return; }
     // Always the list of documents. There is no address to go back to, so nobody can choose one for somebody else.
     await openScreens(session, askForCode, signOut);
   } catch (error) {

@@ -1,5 +1,6 @@
 import { request } from 'node:http';
 import { expect, test } from 'vitest';
+import { SIGN_IN_ROUTES } from '../../contract/index.js';
 import { integration } from '../../__tests__/integration-fixture.js';
 import { readConfig } from '../../config/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
@@ -24,14 +25,14 @@ test.skipIf(!databaseUrl)('without SIGN_IN there is no address for it: everythin
     // Nor the files of that page. The others are there, also those with a name that begins in the same way.
     const version = /\/assets\/([a-f0-9]{24})\//.exec((await fetch(base + '/assets/office.js', { redirect: 'manual' })).headers.get('location')!)![1];
     for (const folder of ['', version + '/']) {
-      for (const name of ['sign-in.js', 'sign-in-routes.js', 'sign-in.html']) expect(await ask(base, 'GET', `/assets/${folder}${name}`), name).toEqual(await ask(base, 'GET', `/assets/${folder}nothing.js`));
+      for (const name of ['sign-in.js', 'sign-in-routes.js', 'sign-in-device.js', 'sign-in.html']) expect(await ask(base, 'GET', `/assets/${folder}${name}`), name).toEqual(await ask(base, 'GET', `/assets/${folder}nothing.js`));
       for (const name of ['sign-inputs.js', 'sign.js', 'office.js']) expect((await fetch(`${base}/assets/${folder}${name}`)).status, name).toBe(200);
     }
     for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
       const body = ['POST', 'PUT'].includes(method) ? '{"email":"ada@example.com","code":"K7QPM-3MXDR"}' : undefined;
       const unknown = await ask(base, method, '/no-such-address', body);
       expect((unknown as unknown[])[0]).toBe(404);
-      for (const path of ['/', '/sign-in', '/sign-in/', '/sign-in/code', '/sign-in/enter', '/sign-in/open', '/sign-in/out', '/sign-in/passkey', '/sign-in/device', '/office/people', '/office/members'])
+      for (const path of ['/', '/sign-in', '/sign-in/', ...Object.values(SIGN_IN_ROUTES).map(route => route.path), '/sign-in/passkey', '/office/people', '/office/members'])
         expect(await ask(base, method, path, body), method + ' ' + path).toEqual(unknown);
     }
   } finally { await f.close(); }

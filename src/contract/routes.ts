@@ -105,10 +105,19 @@ export const SIGN_IN_ROUTES = {
   askSignInCode: { method: 'POST', path: '/sign-in/code', status: 202 },
   /** Uses up the code and sets the cookie. `stage` is `set_up` for a manager, who has to set up a device first. */
   enterSignInCode: { method: 'POST', path: '/sign-in/enter', status: 200 },
-  /** The only two that read the cookie. This one gives the token that the screens keep in memory, */
+  /** Reads the cookie, like everything below. Gives the token that the screens keep in memory, or says that a device has to be set up first. */
   openSignIn: { method: 'POST', path: '/sign-in/open', status: 201 },
-  /** and this one ends the sign-in on the server. */
+  /** Ends the sign-in on the server. */
   endSignIn: { method: 'POST', path: '/sign-in/out', status: 204 },
+  /** A new device: the first one with a setup code, a further one after a confirmation. */
+  startDevice: { method: 'POST', path: '/sign-in/device/start', status: 200 },
+  saveDevice: { method: 'POST', path: '/sign-in/device', status: 201 },
+  /** Signing in with a device. Needs no address and no cookie from before. */
+  startDeviceSignIn: { method: 'POST', path: '/sign-in/with-device/start', status: 200 },
+  enterWithDevice: { method: 'POST', path: '/sign-in/with-device', status: 200 },
+  /** The same device again, for changes of people. */
+  startConfirmation: { method: 'POST', path: '/sign-in/confirm/start', status: 200 },
+  confirmWithDevice: { method: 'POST', path: '/sign-in/confirm', status: 204 },
 } as const;
 export type SignInRouteName = keyof typeof SIGN_IN_ROUTES;
 

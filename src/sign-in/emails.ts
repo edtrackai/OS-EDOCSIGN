@@ -11,6 +11,11 @@ export function codeEmail({ messageId, member, company, baseUrl, code }: About &
   return { messageId, to: { name: member.name, email: member.email }, subject: 'Sign in to ' + company, text: `${before}\n\n${code}\n\n${after}\n`,
     html: block(escape(before).replaceAll('\n', '<br>')) + `<p style="font-size:24px;font-weight:bold;letter-spacing:2px">${escape(code)}</p>` + block(escape(after).replaceAll('\n', '<br>')) };
 }
+/** To the person and to every manager, because a device that somebody else set up is the one way into the account that nobody would see. */
+export function deviceEmail({ messageId, member, company, baseUrl, about }: About & { about: string }): EmailMessage {
+  const text = `A device was set up to sign in as ${about}, manager of ${company}, at ${baseUrl}.\nIf this was not ${about}, remove this person now under People, or ask whoever runs the server.`;
+  return { messageId, to: { name: member.name, email: member.email }, subject: 'A device was set up for ' + company, text: text + '\n', html: block(escape(text).replaceAll('\n', '<br>')) };
+}
 /** For a manager who signs in with a device. */
 export function noticeEmail({ messageId, member, company, baseUrl }: About): EmailMessage {
   const text = `Somebody asked to sign in to ${company} at ${baseUrl}.\nManagers sign in there with the button "Sign in with this device". If it was not you, do nothing.`;

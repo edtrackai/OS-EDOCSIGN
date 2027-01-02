@@ -18,6 +18,7 @@ import type {
   EvidenceEvent,
   IdKind,
   ListRequestsQuery,
+  MadeCredential,
   MemberInput,
   Look,
   SaveLookInput,
@@ -63,6 +64,7 @@ import type {
   Values,
   WebhookEndpoint,
   WebhookEvent,
+  UsedCredential,
 } from './model.js';
 
 // --- basics ----------------------------------------------------------------
@@ -563,6 +565,8 @@ export interface MemberTx {
 
   insertSignIn(signIn: StoredSignIn): Promise<void>;
   getSignIn(signInId: string): Promise<StoredSignIn | null>;
+  /** When the device confirmed the person again. */
+  confirmSignIn(signInId: string, now: string): Promise<void>;
   touchSignIn(signInId: string, now: string): Promise<void>;
   endSignIn(signInId: string, now: string): Promise<boolean>;
   endSignIns(memberId: string, now: string): Promise<number>;
@@ -570,6 +574,7 @@ export interface MemberTx {
   insertPasskey(passkey: StoredPasskey): Promise<void>;
   /** The ones that work, of one person or of the whole account. */
   listPasskeys(memberId?: string): Promise<StoredPasskey[]>;
+  getPasskey(passkeyId: string): Promise<StoredPasskey | null>;
   removePasskeys(memberId: string, now: string): Promise<number>;
 }
 
@@ -890,6 +895,9 @@ export interface MemberService {
   newDevice(accountId: string, memberId: string, by: MemberActor): Promise<{ setupCode: string }>;
 }
 
+/** All texts in base64url, as browsers need them. */
+export interface DeviceOptions { challenge: string; rp: { id: string; name: string }; user: { id: string; name: string; displayName: string }; existing: string[] }
+
 export interface SignInService {
   /** Sends a code to everybody with this address, or nothing. The result is the end of that work and not for the person who asks: the answer never depends on it. */
   ask(email: string): Promise<void>;
@@ -897,6 +905,17 @@ export interface SignInService {
   enter(email: string, code: string): Promise<Whereabouts & { token: string; stage: StoredSignIn['stage'] }>;
   /** The sign-in that this cookie belongs to. Whether it still works is checked where it is used. */
   find(token: string): Promise<Whereabouts | null>;
+  /** Whether it is a manager who still has to set up the first device, and has time for it. */
+  needsDevice(signIn: Whereabouts): Promise<boolean>;
+  /** What the browser needs to make a key. With a setup code for the first device, without one for a further one. */
+  startDevice(signIn: Whereabouts, setupCode?: string): Promise<DeviceOptions>;
+  /** Saves the device. The first one signs in with it and gives a new token, and its setup code is used up. A further one leaves the sign-in as it is. `told` ends when the managers have their email. */
+  saveDevice(signIn: Whereabouts, credential: MadeCredential, setupCode: string | undefined, origin: RequestOrigin): Promise<{ token: string | null; told: Promise<void> }>;
+  /** `browser` is a secret of this browser. The answer is taken from no other one. */
+  startWithDevice(browser: string): { challenge: string; rpId: string };
+  enterWithDevice(browser: string, credential: UsedCredential): Promise<{ token: string }>;
+  startConfirmation(signIn: Whereabouts): Promise<{ challenge: string; rpId: string; credentials: string[] }>;
+  confirm(signIn: Whereabouts, credential: UsedCredential): Promise<void>;
   /** Ends it, with every page that was opened from it. */
   leave(token: string): Promise<void>;
 }

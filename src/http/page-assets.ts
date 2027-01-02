@@ -42,7 +42,7 @@ export function pageAssets(signIn = false): RequestHandler {
   return (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method) || !req.path.startsWith(prefix)) return next();
     const name = req.path.slice(prefix.length);
-    if (!signIn && /^(?:[a-f0-9]{24}\/)?sign-in(?:-routes)?\.js$/.test(name)) return next();
+    if (!signIn && /^(?:[a-f0-9]{24}\/)?sign-in(?:-[a-z]+)?\.js$/.test(name)) return next();
     if (assets.has(name)) {
       res.redirect(302, prefix + version + '/' + name);
       return;

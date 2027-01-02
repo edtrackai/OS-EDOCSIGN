@@ -75,6 +75,7 @@ export function memberTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryR
 
     insertSignIn: signIn => insert('sign_ins', signIn),
     async getSignIn(id) { return (await list<StoredSignIn>('SELECT data FROM esign.sign_ins WHERE id=$1', [id]))[0] ?? null; },
+    async confirmSignIn(id, now) { await q("UPDATE esign.sign_ins SET data=data||jsonb_build_object('confirmedAt',$2::text) WHERE id=$1 AND data->>'endedAt' IS NULL", [id, now]); },
     async touchSignIn(id, now) {
       await q("UPDATE esign.sign_ins SET data=jsonb_set(data,'{lastUsedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL AND data->>'lastUsedAt'<$2", [id, now]);
     },
@@ -83,6 +84,7 @@ export function memberTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryR
 
     insertPasskey: passkey => insert('passkeys', passkey),
     listPasskeys: memberId => list<StoredPasskey>("SELECT data FROM esign.passkeys WHERE data->>'removedAt' IS NULL AND ($1::text IS NULL OR data->>'memberId'=$1) ORDER BY data->>'createdAt',id", [memberId ?? null]),
+    async getPasskey(id) { return (await list<StoredPasskey>('SELECT data FROM esign.passkeys WHERE id=$1', [id]))[0] ?? null; },
     removePasskeys: (memberId, now) => end('passkeys', memberId, now, 'removedAt'),
   };
 }
