@@ -339,6 +339,33 @@ test('one that is on its way when reminders are stopped is recorded, and no othe
   } finally { await f.db.close(); }
 });
 
+test('each part of a waiting reminder has to fit, also when all the others do', async () => {
+  const f = await setup();
+  try {
+    await f.ask([1]);
+    f.advance(3 * DAY);
+    const job = await f.held();
+    for (const wrong of [{ number: 2 }, { linkGeneration: 2 }, { dueAt: at(2) }]) await f.service.runRemindSigner({ ...job, ...wrong });
+    expect(f.reminders()).toEqual([]);
+    await f.service.runRemindSigner(job);
+    expect(f.reminders()).toHaveLength(1);
+  } finally { await f.db.close(); }
+});
+
+test('links that the operator replaced are reminded of only after their own email', async () => {
+  const f = await setup();
+  try {
+    const { id } = await f.ask([1]);
+    f.linkKey.fill(7);
+    await f.db.store.reissueLinks(f.linkKey, at(0), realIds);
+    expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: null });
+    f.advance(4 * DAY);
+    expect(await f.turn()).toBe(0);
+    await f.invite();
+    expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: at(7) });
+  } finally { await f.db.close(); }
+});
+
 test('while one waits in the queue, looking again adds no second one', async () => {
   const f = await setup();
   try {
