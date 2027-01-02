@@ -81,7 +81,9 @@ server person list | grep 'dee@example.com'
 step 'Switched off, and on again'
 sed -i 's/^SIGN_IN=email$/SIGN_IN=/' "$folder/settings/service.env"
 server apply
-is '404 null' person page
+# Like an address that never existed.
+is "$(person page /no-such-page)" person page
+is '404 DENY' person page
 server person list | grep 'SIGN_IN is not set'
 sed -i 's/^SIGN_IN=$/SIGN_IN=email/' "$folder/settings/service.env"
 server apply

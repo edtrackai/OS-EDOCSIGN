@@ -27,6 +27,6 @@ if (command === 'enter') {
   const response = await post('/sign-in/code', { email });
   console.log(`${response.status} ${(await response.json()).error?.code ?? 'asked'}`);
 } else if (command === 'page') {
-  const response = await fetch(base + '/');
+  const response = await fetch(base + (email ?? '/'));
   console.log(`${response.status} ${response.headers.get('x-frame-options')}`);
 } else throw new Error('Unknown command');
