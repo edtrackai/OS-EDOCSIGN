@@ -34,40 +34,59 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   if(begin)element('p','The boxes you already placed are here. Add a signature box for everybody who has none, then save.',content);
   if(restored){revision=Number.isInteger(draft.revision)?draft.revision:-1;element('p','Your draft boxes were restored from this tab.',content);}
   let selected=null,ready=false,busy=false,finished=false,lastUse=Date.now();
-  const doc=viewer(content,pdf,pages,()=>fields,(_,missing,rendered)=>{ready=rendered;refresh();},true);
-  const panel=element('section',undefined,content);
+  element('p','Press the line on the page where the box should stand, or choose Add box to this page. Drag a box to move it, and its corner to change its size.',content);
+  const layout=element('div',undefined,content);layout.className='placing';
+  const doc=viewer(layout,pdf,pages,()=>fields,(_,missing,rendered)=>{ready=rendered;refresh();},true);
+  // What is needed for every box stays in sight: beside the document, or below it on a narrow screen.
+  const panel=element('section',undefined,layout),editing=element('section',undefined,layout);panel.className='placing-tools';
   const filling=signers.some(p=>p.blank);
   element('h2',filling?'Boxes':'Signature boxes',panel);
-  element('p','Drag a box or its corner, or edit its point values below. Scroll outside boxes.',panel);
-  element('p','Names that the PDF font cannot print will be shown as character codes. Check the presented copy before sending.',panel);
-  const signer=control(panel,filling?'Who signs, or what is filled in':'Signer','select');
+  const choosing=element('div',undefined,panel);choosing.className='grid';
+  const main=element('div',undefined,panel);main.className='actions';
+  const added=element('p','',panel);added.className='note';added.setAttribute('role','status');
+  element('h2','Change a box',editing);
+  element('p','Names that the PDF font cannot print will be shown as character codes. Check the presented copy before sending.',editing);
+  const signer=control(choosing,filling?'Who signs, or what is filled in':'Signer','select');
   function signerOptions(){signer.replaceChildren();for(const p of signers){const option=element('option',p.name,signer);option.value=p.key;}chosen();}
-  const type=control(panel,'Box type','select');
+  const type=control(choosing,'Box type','select');
   for(const [value,label] of boxTypes){const option=element('option',label,type);option.value=value;}
   const blankOf=key=>signers.find(p=>p.key===key)?.blank;
   // A blank has only one kind of box.
   function chosen(){type.parentElement.hidden=Boolean(blankOf(signer.value));}
   signer.addEventListener('change',chosen);
   signerOptions();
-  const add=button('Add box to this page',panel,event=>{
+  /** The part of the page that nothing covers. The bar below the document is in front of it on a narrow screen. */
+  function inSight(box){
+    const bar=()=>{const tools=panel.getBoundingClientRect();return tools.left<doc.frame.getBoundingClientRect().right?tools.top:Infinity;};
+    const seen=doc.visible(bar());
+    if(seen.width>=box.width&&seen.height>=box.height)return seen;
+    doc.frame.scrollIntoView({block:'nearest'});
+    const now=doc.visible(bar());
+    return now.width>=box.width&&now.height>=box.height?now:doc.visible();
+  }
+  /** With `at`, the box stands on the line that was pressed there, and a tick around it. */
+  function addBox(event,at){
     if(busy||conflict||!ready||fields.length>=200)return;
     confirmCoordinates();
     const page=doc.current;
     const size=blankOf(signer.value),kind=type.value.startsWith('ask:')?type.value.slice(4):null;
-    const box=freeBox({signer:signer.value,...(size?{type:'blank',width:200,height:Math.ceil(size*1.6)}:{type:!kind?type.value:kind==='checkbox'?kind:'answer',...startSize(type.value)}),page,x:12,y:12},pages[page-1],fields,doc.visible());
+    const wanted={signer:signer.value,...(size?{type:'blank',width:200,height:Math.ceil(size*1.6)}:{type:!kind?type.value:kind==='checkbox'?kind:'answer',...startSize(type.value)}),page,x:0,y:0};
+    const box=at?fitBox({...wanted,x:Math.round(at.x-wanted.width/2),y:Math.round(at.y-wanted.height/(wanted.type==='checkbox'?2:1))},pages[page-1]):freeBox(wanted,pages[page-1],fields,inSight(wanted));
     if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
     if(kind&&!size){let n=Object.keys(asks).length;do{n++;}while(asks['ask'+n]);box.ask='ask'+n;asks[box.ask]=newAsk(kind);}
     serviceIssues=[];feedback.textContent='';fields.push(box);selected=box;refresh(true);
-    if(box.ask)question.label.focus();else if(event?.detail===0)coordinates.x.focus();
-  });
-  const list=control(panel,'Choose a box to edit','select');
+    added.textContent='Added: '+description(box,fields.length-1)+'.';
+    if(box.ask)question.label.focus();else if(!at&&event?.detail===0)coordinates.x.focus();
+  }
+  const add=button('Add box to this page',main,event=>addBox(event));
+  const list=control(editing,'Choose a box to edit','select');
   list.addEventListener('change',async()=>{
     const next=fields[Number(list.value)]??null;
     confirmCoordinates();
     selected=next;refresh(true);
     if(selected)await doc.show(selected.page);
   });
-  const editor=element('div',undefined,panel),selection=element('p','',editor);
+  const editor=element('div',undefined,editing),selection=element('p','',editor);
   // What a box asks. All boxes of the same answer share it.
   const asking=element('div',undefined,editor),question={};
   question.label=control(asking,'What do you ask? The signer sees this, for example: Which pets do you have?');question.label.maxLength=200;
@@ -126,18 +145,18 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const tools=element('div',undefined,editor);tools.className='actions';
   const again=button('Same answer in another place',tools,()=>{
     if(busy||conflict||!ready||!selected||fields.length>=200)return;
-    const page=doc.current,box=freeBox({...selected,page,x:12,y:12},pages[page-1],fields,doc.visible());
+    const page=doc.current,box=freeBox({...selected,page},pages[page-1],fields,inSight(selected));
     if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
     serviceIssues=[];fields.push(box);selected=box;refresh(true);
   });
   const everywhere=button('Copy to every page',tools,()=>{
     if(busy||conflict||!selected)return;
-    const {added,skipped}=onEveryPage(selected,pages,fields,200);
-    serviceIssues=[];fields.push(...added);refresh(true);
-    feedback.textContent=(added.length?'Copied to '+added.length+(added.length===1?' page.':' pages.'):'Nothing was copied.')+(skipped.length?' Not on page '+skipped.join(', ')+', because another box stands there or it does not fit.':'');
+    const {added:copies,skipped}=onEveryPage(selected,pages,fields,200);
+    serviceIssues=[];fields.push(...copies);refresh(true);
+    feedback.textContent=(copies.length?'Copied to '+copies.length+(copies.length===1?' page.':' pages.'):'Nothing was copied.')+(skipped.length?' Not on page '+skipped.join(', ')+', because another box stands there or it does not fit.':'');
   });
   button('Delete box',tools,()=>{if(!busy&&selected){
-    const {ask}=selected;serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;
+    const {ask}=selected;serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;added.textContent='';
     if(ask&&!fields.some(box=>box.ask===ask))delete asks[ask];
     refresh(true);list.focus();
   }});
@@ -150,7 +169,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const draftList=element('ul',undefined,comparison);element('h3','Your unsaved boxes',comparison);comparison.append(draftList);
   const choices=element('div',undefined,comparison);choices.className='actions';
   function showComparison(latest){
-    conflict=latest;comparison.hidden=false;panel.inert=true;refresh(true);
+    conflict=latest;comparison.hidden=false;panel.inert=editing.inert=true;refresh(true);
     savedList.replaceChildren();draftList.replaceChildren();
     function describeList(parent,{fields:boxes,asks},people){
       if(!boxes.length)element('li','No placed boxes.',parent);
@@ -159,7 +178,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     describeList(savedList,savedBoxes(latest),latest.signers);describeList(draftList,{fields,asks},signers);compareHeading.focus();
   }
   function chooseVersion(takeSaved){
-    if(!conflict)return;const latest=conflict;conflict=null;comparison.hidden=true;panel.inert=false;
+    if(!conflict)return;const latest=conflict;conflict=null;comparison.hidden=true;panel.inert=editing.inert=false;
     revision=latest.revision;signers=latest.signers;fingerprint=JSON.stringify([pages,signers.map(p=>p.key)]);signerOptions();expiry(latest.expiresAt);
     if(takeSaved){({fields,asks}=savedBoxes(latest));selected=null;}
     refresh(true);save.focus();if(!takeSaved)void saveBoxes();
@@ -178,7 +197,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     // The cursor moves at once and not after the page has loaded: by then somebody may be typing in another field.
     if(unasked){selected=unasked;refresh(true);question.label.focus();feedback.textContent='Say what you ask in box '+(fields.indexOf(unasked)+1)+', so the signer knows what to fill in.';await doc.show(unasked.page);return;}
     const closed=closeBoxes(fields,asks);
-    serviceIssues=[];busy=true;refresh();feedback.textContent='Saving…';
+    serviceIssues=[];busy=true;refresh();added.textContent='';feedback.textContent='Saving…';
     try{
       const result=await call('savePlacement',{revision,placement:closed.placement});
       expiry(result.expiresAt);
@@ -204,7 +223,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
       feedback.focus();
     }finally{busy=false;if(!finished&&active())refresh();}
   });
-  const save=button('Save boxes',panel,saveBoxes,true);
+  const save=button('Save boxes',main,saveBoxes,true);
   // Commit on click, before a blur can shift the button by changing the feedback.
   save.addEventListener('pointerdown',event=>{if(event.button===0&&pendingCoordinates.size)event.preventDefault();});
   function description(box,index){return 'Box '+(index+1)+', '+(signers.find(p=>p.key===box.signer)?.name??box.signer)+' – '+boxName(box,asks)+' – page '+box.page;}
@@ -251,9 +270,11 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   function gone(){if(!finished)confirmCoordinates();cleanup();}
   function cleanup(){clearInterval(timer);window.removeEventListener('pagehide',gone);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
   window.addEventListener('pagehide',gone);
-  let drag=null;
+  let drag=null,pressed=null;
   const surface=doc.page;
   surface.addEventListener('pointerdown',event=>{
+    // Where it was pressed, and not where the click ends: a field that loses the cursor can move the page in between.
+    pressed=event.button===0&&event.isPrimary&&!event.target.closest('[data-box]')?{x:event.clientX,y:event.clientY,page:doc.current,at:point(event.clientX,event.clientY,surface.getBoundingClientRect(),pages[doc.current-1])}:null;
     if(drag||busy||conflict||!ready||event.button!==0)return;
     const target=event.target.closest('[data-box]'),found=target&&fields[Number(target.dataset.box)];
     if(!found)return;
@@ -266,6 +287,11 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     if(!drag||drag.pointer!==event.pointerId||selected!==drag.target||busy||conflict||!ready)return;
     const page=pages[selected.page-1],p=point(event.clientX,event.clientY,surface.getBoundingClientRect(),page);
     Object.assign(selected,dragBox(drag.box,page,{x:p.x-drag.start.x,y:p.y-drag.start.y},drag.mode));refresh(true);
+  });
+  // A click also comes after a box was moved. Only one that began and ended on an empty place makes a new box.
+  surface.addEventListener('click',event=>{
+    const start=pressed;pressed=null;
+    if(start&&start.page===doc.current&&Math.hypot(event.clientX-start.x,event.clientY-start.y)<8)addBox(event,start.at);
   });
   for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,()=>{drag=null;});
   refresh();await doc.show(1);if(restored&&revision!==view.revision){showComparison(view);refresh();}

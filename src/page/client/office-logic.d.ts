@@ -3,6 +3,7 @@ export const statusNames: Record<RequestStatus, string>;
 type Progress = { status: RequestStatus; sentAt: string | null };
 export function statusOf(request: Progress): string;
 export function describeSigner(signer: Pick<Signer, 'id' | 'status' | 'viewedAt' | 'signedAt' | 'declinedAt'>, request: Progress, history?: Pick<EvidenceEvent, 'type' | 'signerId'>[]): string;
+export function signersLine(signers: Pick<Signer, 'name' | 'email'>[]): string;
 export function localTime(instant: string): string;
 export function describeEvent(event: Pick<EvidenceEvent, 'type' | 'occurredAt' | 'signerId' | 'reason' | 'person'>, signers: Pick<Signer, 'id' | 'name'>[]): string;
 export type Turns = 'together' | 'ordered' | 'kept';

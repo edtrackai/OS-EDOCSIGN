@@ -19,6 +19,9 @@ export function describeSigner(signer, request, history = []) {
   const at = signer.signedAt ?? signer.declinedAt ?? (signer.status === 'viewed' ? signer.viewedAt : null);
   return personStatus[signer.status] + (at ? ' ' + localTime(at) : '');
 }
+/** Who signs, for a list with many documents. */
+export const signersLine = signers => signers.length === 1 ? signers[0].name + ' (' + signers[0].email + ')'
+  : signers.slice(0, 3).map(signer => signer.name).join(', ') + (signers.length > 3 ? ' and ' + (signers.length - 3) + ' more' : '');
 export function localTime(instant) {
   return new Date(instant).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
