@@ -8,7 +8,7 @@
 - The certificate is easier to read. The first page says what it is, who sent it, that everybody has signed and when the last signature was recorded. Then there is one block for each signer, with the signature as it was typed or drawn and what this person filled in, and then what the service recorded, step by step. Hashes, IDs, exact times, statements and everything else for checking come last.
 - Every page has its number and the ID of the request.
 - Names, email addresses and all other texts from people stand in quotation marks. Quotation marks inside them are printed as plain ones, and their further lines are moved in, so that no text can pass for a sentence of the service.
-- When the same thing was recorded more than five times for the same person, for example by reminders over months, the certificate prints the first and the last time and how many there were in between. Of a browser description it prints at most 400 letters. The evidence still has all of it. Before, a request with tens of thousands of events could never be finished.
+- When the same thing was recorded more than five times for the same person, for example by reminders over months, the certificate prints the first and the last time how many there were in between, and from how many different IP addresses. Of a browser description it prints at most 400 letters. The evidence still has all of it. Before, a request with tens of thousands of events could never be finished.
 - Everything else that the certificate stated before is still there, and the finished PDF is the same as before.
 
 ## 0.8.0

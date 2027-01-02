@@ -26,6 +26,9 @@ const left = 56, right = pageWidth - 56, top = pageHeight - 56, bottom = 66, han
 const marks = /[\u201c-\u201f\u02ba\u02dd\u02ee\u2033\u2036\u275d\u275e\u2e42\u301d-\u301f\uff02]|[\u2018-\u201b\u02b9\u02bb-\u02bd\u2032\u2035]{2}/g;
 const quoted = text => `“${text.replace(marks, '"')}”`;
 
+/** Any space between words is printed as one, so that nobody can move words to another place on the page. */
+const oneSpace = text => text.replace(/[\s\p{White_Space}]+/gu, ' ').trim();
+
 /** Writes lines from the top to the bottom, in the order in which they are read and copied. */
 function layout(pdf, font, printable) {
   const pages = [], widths = new Map();
@@ -93,7 +96,7 @@ function layout(pdf, font, printable) {
   }
   function write(style, value, { exact = false, hang = 0 } = {}) {
     const { size, height, colour, before, keep, rule } = styles[style];
-    const text = printable(exact ? value : value.replace(/[\s\p{White_Space}]+/gu, ' ').trim());
+    const text = printable(exact ? value : oneSpace(value));
     for (const [index, line] of breakLines(text, size, exact, hang).entries())
       add({ before: index ? 0 : before, height, keep, rule: rule && !index, draw: y => page.drawText(line, { x: left + (index ? hang : 0), y: y + (height - size) / 2 + size * 0.15, size, color: colour }) });
   }
@@ -154,9 +157,15 @@ function shorten(evidence) {
   for (const group of groups.values()) {
     if (group.length <= repeated) { shown.push(...group); continue; }
     const between = group.slice(1, -1);
-    shown.push(group[0], { ...between[0], more: between.length, until: between.at(-1).event.occurredAt }, group.at(-1));
+    shown.push(group[0], { ...between[0], more: between.length, until: between.at(-1).event.occurredAt, all: group.length, from: origin(group) }, group.at(-1));
   }
   return shown.sort((a, b) => a.index - b.index);
+}
+/** Nobody should miss that shortened events came from different places, so this is about the first and the last one too. */
+function origin(group) {
+  const recorded = group.flatMap(({ event }) => event.ip ?? []), different = new Set(recorded), missing = group.length - recorded.length;
+  if (!recorded.length) return 'without a recorded IP address';
+  return `from ${different.size === 1 ? `the IP address ${recorded[0]}` : `${different.size} different IP addresses`}${missing ? `, ${missing} of them without a recorded one` : ''}`;
 }
 /** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
 const agentLetters = 400;
@@ -168,7 +177,7 @@ const capital = text => text[0].toUpperCase() + text.slice(1);
 /** People first: what this is, who signed and what happened. Everything that is only needed for checking comes last. */
 export function writeCertificate(pdf, font, { input, statement, sealedSha256, drawings, printable, printedName }) {
   const { write, quote, picture, together, newPage, finish } = layout(pdf, font, printable);
-  const name = value => quoted(printedName(String(value).replace(/[\s\p{White_Space}]+/gu, ' ').trim()));
+  const name = value => quoted(printedName(oneSpace(value)));
   const numbers = new Map(input.signers.map(({ signerId }, index) => [signerId, index + 1]));
   const fact = (label, value) => { write('label', label); write('value', value); };
   const text = (label, value, style = 'value') => { write('label', label); quote(style, value); };
@@ -224,13 +233,13 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('section', 'What the service recorded');
-  for (const { index, event, more, until } of events) together(() => {
+  for (const { index, event, more, until, all, from } of events) together(() => {
     write('label', more ? `${readable(event.occurredAt)} to ${readable(until)}` : `${index + 1}.  ${readable(event.occurredAt)}`);
     write('value', capital(describe(event.type)) + (more ? `, ${more} more times` : ''));
     if (event.signerId) quote('who', numbers.has(event.signerId) ? `Signer ${numbers.get(event.signerId)}: ${name(input.signers[numbers.get(event.signerId) - 1].name)}` : `Signer: ${name(event.signerId)}`);
     if (event.person) quote('who', `Person named by the connected software: ${name(event.person.name)} (${event.person.email === undefined ? name(event.person.id) : quoted(event.person.email)})`);
     if (event.apiKeyId) write('who', 'An API key was used');
-    if (more) write('who', 'The evidence kept by the service has each of them.');
+    if (more) { write('who', `All ${all} times ${from}`); write('who', 'The evidence kept by the service has each of them.'); }
   });
 
   newPage();
@@ -280,7 +289,7 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('block', 'Events');
-  for (const { index, event, more, until } of events) together(() => {
+  for (const { index, event, more, until, all, from } of events) together(() => {
     const { signature, template, files } = event;
     write('record', more ? `${more} more events: ${describe(event.type)}` : `Event ${index + 1}: ${describe(event.type)}`);
     if (more) { detail('First of them', `${event.occurredAt} UTC`); detail('Last of them', `${until} UTC`); }
@@ -290,11 +299,11 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
     if (event.apiKeyId) detail('API key used', event.apiKeyId);
     if (!event.signerId && !event.apiKeyId && !event.statement) detail('Actor identifier', 'Unavailable');
     detail('Presented document SHA-256', event.documentSha256);
-    if (more) { write('small', 'The evidence kept by the service has each of them, with its ID, IP address and browser.'); return; }
+    if (more) { detail(`All ${all} events together`, from); write('small', 'The evidence kept by the service has each of them, with its ID, IP address and browser.'); return; }
     detail('IP address recorded', event.ip ?? 'Unavailable');
     for (const line of event.reason?.split('\n') ?? []) detail('Reason', quoted(line));
     if (event.userAgent) {
-      const letters = [...event.userAgent];
+      const letters = [...oneSpace(event.userAgent)];
       detail('User-agent reported by the client' + (letters.length > agentLetters ? `, the first ${agentLetters} of ${letters.length} letters` : ''), quoted(letters.slice(0, agentLetters).join('')));
     }
     if (template) detail('Made from template', `${template.id}, version ${template.version}`);

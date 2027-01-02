@@ -219,7 +219,7 @@ it('keeps the picture of a signature small and easy to see, whatever was sent', 
 it('shortens what was recorded again and again, and never what somebody accepted or signed', async () => {
   const input = await cases.same_time!(), event = input.evidence[0]!, first = input.signers[0]!.signerId, hour = (n: number) => new Date(Date.UTC(2026, 1, 1, n)).toISOString();
   const agent = '\u0080'.repeat(1000);
-  const more: EvidenceEvent[] = Array.from({ length: 30_000 }, (_, n) => ({ ...event, id: 'more_' + n, occurredAt: hour(n), type: 'placement_changed', apiKeyId: null, statement: null, reason: 'Placement link' }));
+  const more: EvidenceEvent[] = Array.from({ length: 30_000 }, (_, n) => ({ ...event, id: 'more_' + n, occurredAt: hour(n), type: 'placement_changed', apiKeyId: null, ip: null, statement: null, reason: 'Placement link' }));
   // Five of the same are all printed, from six on the ones in between are counted. Another person is not the same.
   for (const [signerId, count] of [[first, 6], [input.signers[1]!.signerId, 5]] as const)
     for (let n = 0; n < count; n++) more.push({ ...event, id: `resent_${signerId}_${n}`, occurredAt: hour(40_000 + n), type: 'resent', signerId, statement: null, userAgent: agent, ip: '203.0.113.' + n });
@@ -231,7 +231,7 @@ it('shortens what was recorded again and again, and never what somebody accepted
   expect(seconds).toBeLessThan(15);
   expect(certificate.length).toBeLessThan(100_000);
   const { lines } = await read(certificate), text = joined(lines), has = (fact: string) => expect(text, fact).toContain(bare(fact));
-  has(`${spoken(hour(1))} to ${spoken(hour(29_998))} Placement changed, 29998 more times The evidence kept by the service has each of them.`);
+  has(`${spoken(hour(1))} to ${spoken(hour(29_998))} Placement changed, 29998 more times All 30000 times without a recorded IP address The evidence kept by the service has each of them.`);
   has(`29998 more events: placement changed First of them: ${hour(1)} UTC Last of them: ${hour(29_998)} UTC Actor identifier: Unavailable`);
   for (const id of ['more_0', 'more_29999', `resent_${first}_0`, `resent_${first}_5`, ...[0, 1, 2, 3, 4].map(n => `resent_${input.signers[1]!.signerId}_${n}`), ...statements.map(({ id }) => id)]) has('Event ID: ' + id + 'Time:');
   for (const id of ['more_1', 'more_29998', `resent_${first}_1`, `resent_${first}_4`]) expect(text).not.toContain(bare(`Event ID: ${id}Time:`));
@@ -239,6 +239,18 @@ it('shortens what was recorded again and again, and never what somebody accepted
   for (let n = 0; n < 6; n++) has(`Name recorded with acceptance: “Person ${n}” Version: v${n} “Accepted words ${n}”`);
   has('User-agent reported by the client, the first 400 of 1000 letters: “' + '[U+80]'.repeat(400) + '”');
 }, 60_000);
+
+it('says from how many IP addresses shortened events came, counting the first and the last one too', async () => {
+  // Different places, always the same one, and some that were not recorded.
+  for (const [ips, expected] of [[['1', '2', '2', '2', '2', '3'], 'from 3 different IP addresses'], [['1', '1', '1', '1', '1', '1'], 'from the IP address 192.0.2.1'], [['1', '2', null, null, '2', '2', '2'], 'from 2 different IP addresses, 2 of them without a recorded one'],
+    [['1', '1', '1', '1', '1', null], 'from the IP address 192.0.2.1, 1 of them without a recorded one']] as const) {
+    const input = await cases.typed!(), event = input.evidence[0]!, { signerId } = input.signers[0]!;
+    input.evidence.push(...ips.map((ip, n): EvidenceEvent => ({ ...event, id: 'again_' + n, type: 'resent', signerId, apiKeyId: null, statement: null, ip: ip && '192.0.2.' + ip })));
+    const text = joined((await read((await engine.seal(input)).certificate)).lines);
+    expect(text).toContain(bare(`Replacement links issued, ${ips.length - 2} more times Signer 1: “Maya Example” All ${ips.length} times ${expected} The evidence`));
+    expect(text).toContain(bare(`All ${ips.length} events together: ${expected} The evidence`));
+  }
+}, 30_000);
 
 it('finishes with the most events that are printed in full, for 20 people with the longest browser texts', async () => {
   const input = await finished(Array.from({ length: LIMITS.signers }, (_, n) => ({ name: '王'.repeat(20) + n, typed: 'Signer ' + n }))), event = input.evidence[0]!;
