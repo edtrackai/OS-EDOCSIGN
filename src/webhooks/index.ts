@@ -26,13 +26,27 @@ export function retryDelaySeconds(attempt: number): number | null {
   return delay === undefined ? null : delay + randomInt(-Math.floor(delay / 10), Math.floor(delay / 10) + 1);
 }
 
+const associatedData = (accountId: string, endpointId: string) => Buffer.from(JSON.stringify([accountId, endpointId]));
+
+/** Fails when the value was encrypted under another key. */
+export function readWebhookSecret(key: Uint8Array, endpoint: Pick<StoredWebhookEndpoint, 'id' | 'accountId'>, value: string): Buffer {
+  try {
+    const bytes = Buffer.from(value, 'base64');
+    if (bytes.length !== 60 || bytes.toString('base64') !== value) throw new Error();
+    const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
+    cipher.setAAD(associatedData(endpoint.accountId, endpoint.id));
+    cipher.setAuthTag(bytes.subarray(12, 28));
+    return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]);
+  } catch {
+    throw new EsignError('internal_error');
+  }
+}
+
 export function createWebhookService({
   store, clock, ids, logger, encryptionKey, resolver = defaultResolver, transport = defaultTransport,
 }: Options): CancellableWebhookService {
   if (encryptionKey.byteLength !== 32) throw new Error('Webhook encryption key must be 32 bytes');
   const key = Buffer.from(encryptionKey);
-
-  const associatedData = (accountId: string, endpointId: string) => Buffer.from(JSON.stringify([accountId, endpointId]));
 
   function encrypt(accountId: string, endpointId: string, secret: Buffer): string {
     const nonce = randomBytes(12);
@@ -42,18 +56,7 @@ export function createWebhookService({
     return Buffer.concat([nonce, cipher.getAuthTag(), ciphertext]).toString('base64');
   }
 
-  function decrypt(endpoint: StoredWebhookEndpoint, value: string): Buffer {
-    try {
-      const bytes = Buffer.from(value, 'base64');
-      if (bytes.length !== 60 || bytes.toString('base64') !== value) throw new Error();
-      const cipher = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12));
-      cipher.setAAD(associatedData(endpoint.accountId, endpoint.id));
-      cipher.setAuthTag(bytes.subarray(12, 28));
-      return Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]);
-    } catch {
-      throw new EsignError('internal_error');
-    }
-  }
+  const decrypt = (endpoint: StoredWebhookEndpoint, value: string) => readWebhookSecret(key, endpoint, value);
 
   return {
     async createEndpoint(caller, input) {

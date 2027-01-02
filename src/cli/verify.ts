@@ -1,6 +1,6 @@
 import {createHash,createPublicKey,verify} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {ProofKeysSchema,ProofPayloadSchema,ProofSchema} from '../contract/index.js';
+import {ProofKeysSchema,ProofPayloadSchema,ProofSchema,type Proof,type ProofKey} from '../contract/index.js';
 
 const hash=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const rawPrefix=Buffer.from('302a300506032b6570032100','hex');
@@ -10,20 +10,27 @@ export type VerificationResult =
   | {status:'invalid'}
   | {status:'compromised';compromisedAt:string};
 
+/** The key from the list that signed this proof, or null when none of them did. */
+export function proofKey(proof:Proof,keys:readonly ProofKey[]):ProofKey|null{
+  const matches=keys.filter(key=>key.keyId===proof.keyId);
+  if(matches.length!==1)return null;
+  const entry=matches[0]!;
+  const raw=Buffer.from(entry.publicKey,'base64url');
+  if(hash(raw).slice(0,16)!==proof.keyId)return null;
+  const publicKey=createPublicKey({key:Buffer.concat([rawPrefix,raw]),format:'der',type:'spki'});
+  const bytes=Buffer.from(proof.payload,'base64url');
+  return bytes.toString('base64url')===proof.payload&&verify(null,bytes,publicKey,Buffer.from(proof.signature,'base64url'))?entry:null;
+}
+
 export async function verifyFiles(sealedPath:string,certificatePath:string,proofPath:string,keysPath:string):Promise<VerificationResult>{
   const invalid:VerificationResult={status:'invalid'};
   const [sealed,certificate,proofBytes,keysBytes]=await Promise.all([sealedPath,certificatePath,proofPath,keysPath].map(path=>readFile(path)));
   try{
     const proof=ProofSchema.parse(JSON.parse(proofBytes!.toString('utf8')));
     const {keys}=ProofKeysSchema.parse(JSON.parse(keysBytes!.toString('utf8')));
-    const matches=keys.filter(key=>key.keyId===proof.keyId);
-    if(matches.length!==1)return invalid;
-    const entry=matches[0]!;
-    const raw=Buffer.from(entry.publicKey,'base64url');
-    if(hash(raw).slice(0,16)!==proof.keyId)return invalid;
-    const publicKey=createPublicKey({key:Buffer.concat([rawPrefix,raw]),format:'der',type:'spki'});
+    const entry=proofKey(proof,keys);
+    if(!entry)return invalid;
     const bytes=Buffer.from(proof.payload,'base64url');
-    if(bytes.toString('base64url')!==proof.payload||!verify(null,bytes,publicKey,Buffer.from(proof.signature,'base64url')))return invalid;
     const payload=ProofPayloadSchema.parse(JSON.parse(bytes.toString('utf8')));
     if(hash(sealed!)!==payload.sealedSha256||hash(certificate!)!==payload.certificateSha256)return invalid;
     return entry.status==='compromised'?{status:'compromised',compromisedAt:entry.compromisedAt}:{status:'verified'};

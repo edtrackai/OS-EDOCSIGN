@@ -1,0 +1,44 @@
+import { createServer } from 'node:net';
+import { expect, it } from 'vitest';
+import { checkMail, mailProblem } from '../mail.js';
+
+/** A mail server without encryption, which is only accepted on this computer. */
+async function server(password: string) {
+  const seen: string[] = [];
+  const socket = createServer(connection => {
+    connection.write('220 test\r\n');
+    let message = false;
+    connection.on('data', data => {
+      for (const line of data.toString().split('\r\n').filter(Boolean)) {
+        seen.push(line);
+        if (message) { if (line === '.') { message = false; connection.write('250 accepted\r\n'); } continue; }
+        if (/^EHLO/.test(line)) connection.write('250-test\r\n250 AUTH PLAIN\r\n');
+        else if (/^AUTH/.test(line)) connection.write(Buffer.from(line.split(' ')[2]!, 'base64').toString() === `\0user\0${password}` ? '235 ok\r\n' : '535 no\r\n');
+        else if (/^DATA/.test(line)) { message = true; connection.write('354 go\r\n'); }
+        else if (/^QUIT/.test(line)) connection.end('221 bye\r\n');
+        else connection.write('250 ok\r\n');
+      }
+    });
+    connection.on('error', () => {});
+  });
+  await new Promise<void>(resolve => socket.listen(0, '127.0.0.1', resolve));
+  return { seen, smtp: { host: '127.0.0.1', port: (socket.address() as { port: number }).port, from: 'signing@example.com', user: 'user', pass: password }, close: () => socket.close() };
+}
+
+it('signs in with any password, sends the test message, and explains what is wrong without the password', async () => {
+  const password = `a$b#c'd"e\\f g`;
+  const mail = await server(password);
+  try {
+    await checkMail(mail.smtp);
+    expect(mail.seen.some(line => line.startsWith('MAIL'))).toBe(false);
+    await checkMail(mail.smtp, 'operator@example.com');
+    expect(mail.seen).toContain('RCPT TO:<operator@example.com>');
+    const wrong = await checkMail({ ...mail.smtp, pass: password + 'x' }).catch(error => error as Error);
+    expect((wrong as Error).message).toBe('The mail server refused the user name or the password');
+    await expect(checkMail(mail.smtp, 'nobody')).rejects.toThrow('not an email address');
+  } finally { mail.close(); }
+  const gone = await checkMail(mail.smtp).catch(error => error as Error);
+  expect((gone as Error).message).toContain('cannot be reached');
+  expect((gone as Error).message).not.toContain(password);
+  expect(mailProblem(Object.assign(new Error('secret text'), { code: 'ESOMETHING' }), mail.smtp)).not.toContain('secret');
+});

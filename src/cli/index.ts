@@ -5,12 +5,13 @@ import { z } from 'zod';
 import { databaseConnection } from '../config/index.js';
 import { ApiScopeSchema, EsignError, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
 
-export const usage = 'Usage: osedocsign [serve | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
+export const usage = 'Usage: osedocsign [serve [--outgoing-work=send|hold] | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
 export class CommandError extends Error {}
 
 export function validateCommand(args: string[]) {
   const [command = 'serve', ...values] = args;
   const counts: Record<string, number> = { serve: 0, migrate: 0, 'retry-failed': 0, '--help': 0, '-h': 0, 'create-account': 1, 'create-key': 3, 'revoke-key': 2 };
+  if (command === 'serve' && values.length === 1 && /^--outgoing-work=(?:send|hold)$/.test(values[0]!)) return command;
   if (!Object.hasOwn(counts, command) || (values.length !== counts[command] && !(command === 'create-key' && values.length === 4))) throw new CommandError(usage);
   const label = z.string().trim().min(1).max(200);
   if (command === 'create-account' && !label.safeParse(values[0]).success) throw new CommandError('Account name must contain 1 to 200 characters');
@@ -71,6 +72,8 @@ export async function endFailedCommand(args:string[],store:Pick<import('../store
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const main=async()=>{
     const args=process.argv.slice(2);
+    const {isServerCommand,runServerCommand}=await import('./server/index.js');
+    if(isServerCommand(args[0])){await runServerCommand(args);return;}
     if(args[0]==='verify'){
       if(args.length!==5)throw new CommandError('Usage: node dist/cli/index.js verify SEALED_PDF CERTIFICATE_PDF PROOF_JSON CURRENT_KEYS_JSON');
       const {verifyFiles,verificationMessage}=await import('./verify.js');

@@ -1,0 +1,151 @@
+import pg from 'pg';
+import { databaseConnection, serviceDatabaseRole } from '../../config/index.js';
+import { migrate, SCHEMA_VERSION } from '../../store/index.js';
+import { CommandError } from '../index.js';
+
+/** An address from the settings, for another database on the same server. */
+function address(setting: 'DATABASE_URL' | 'ADMIN_DATABASE_URL', database?: string): URL {
+  let url: URL;
+  try { url = new URL(databaseConnection(setting, process.env, () => {})); }
+  catch (error) { throw new CommandError((error as Error).message); }
+  if (database) url.pathname = '/' + database;
+  return url;
+}
+export const serviceAddress = (database?: string) => address('DATABASE_URL', database).toString();
+
+/** The live database is the one in the settings. A restore builds `_incoming` beside it, and keeps the old one as `_before_` and a time. */
+const live = () => address('ADMIN_DATABASE_URL').pathname.slice(1);
+const incoming = () => live() + '_incoming';
+const isAside = (name: string) => name.startsWith(live() + '_before_') && /^_before_[0-9]{8}t[0-9]{6}z$/.test(name.slice(live().length));
+
+export function checkName(name: string): string {
+  if (name !== live() && name !== incoming() && !isAside(name)) throw new CommandError('There is no such database');
+  return name;
+}
+
+async function using<T>(connectionString: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
+  // A connection that ends later must not end the process: the next query reports it.
+  client.on('error', () => {});
+  await client.connect();
+  try { return await work(client); } finally { await client.end().catch(() => {}); }
+}
+
+/** The migration role sees every account, because it may bypass row security. */
+export const withAdmin = <T>(work: (client: pg.Client) => Promise<T>, database?: string) => using(address('ADMIN_DATABASE_URL', database).toString(), work);
+
+function withSuperuser<T>(work: (client: pg.Client) => Promise<T>) {
+  const password = process.env.POSTGRES_PASSWORD;
+  if (!password) throw new CommandError('POSTGRES_PASSWORD is required');
+  const url = address('ADMIN_DATABASE_URL', 'postgres');
+  url.username = process.env.POSTGRES_USER || 'postgres';
+  url.password = encodeURIComponent(password);
+  return using(url.toString(), work);
+}
+
+const exists = async (client: pg.Client, name: string) => Boolean((await client.query('SELECT 1 FROM pg_database WHERE datname=$1', [name])).rowCount);
+
+/** Makes the two roles and the database, as often as it is called. With `empty`, an unfinished restored database is thrown away first. */
+export async function prepareDatabase(name = live(), empty = false) {
+  if (empty && name !== incoming()) throw new CommandError('Only an unfinished restore can be thrown away');
+  const service = address('DATABASE_URL'), owner = address('ADMIN_DATABASE_URL');
+  await withSuperuser(async client => {
+    // PostgreSQL writes a statement that failed into its log, and these hold passwords.
+    await client.query("SET log_min_error_statement='panic'; SET log_statement='none'; SET log_min_duration_statement=-1");
+    for (const [url, rights] of [[service, 'NOBYPASSRLS'], [owner, 'BYPASSRLS']] as const) {
+      const role = decodeURIComponent(url.username), password = decodeURIComponent(url.password);
+      const command = (await client.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role])).rowCount ? 'ALTER' : 'CREATE';
+      await client.query(`${command} ROLE ${client.escapeIdentifier(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE ${rights} PASSWORD ${client.escapeLiteral(password)}`);
+    }
+    const database = client.escapeIdentifier(name);
+    if (empty) await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    if (!await exists(client, name)) await client.query(`CREATE DATABASE ${database} OWNER ${client.escapeIdentifier(decodeURIComponent(owner.username))}`);
+  });
+}
+
+export async function schemaVersion(client: pg.Client): Promise<number | null> {
+  if (!(await client.query("SELECT to_regclass('esign.schema_version') AS present")).rows[0].present) return null;
+  return (await client.query('SELECT version FROM esign.schema_version')).rows[0]?.version ?? null;
+}
+
+export const migrateDatabase = (name?: string) => withAdmin(async client => {
+  const version = await schemaVersion(client);
+  if (version !== null && version > SCHEMA_VERSION) throw new CommandError('This database was made by a newer version of the service');
+  await migrate(client, serviceDatabaseRole(process.env.DATABASE_URL));
+}, name);
+
+export const listDatabases = () => withSuperuser(async client => (await client.query<{ name: string; bytes: string }>(
+  "SELECT datname AS name,pg_database_size(oid) AS bytes FROM pg_database WHERE datname=$1 OR datname=$2 OR starts_with(datname,$3) ORDER BY datname",
+  [live(), incoming(), live() + '_before_'])).rows.filter(row => row.name === live() || row.name === incoming() || isAside(row.name)));
+
+/** Puts `name` in the place of the live database, which gets the name `aside`. Both happen or neither. */
+export async function swapDatabase(name: string, aside: string) {
+  if (name !== incoming() && !isAside(name) || !isAside(aside) || name === aside) throw new CommandError('There is no such database');
+  return withSuperuser(async client => {
+    await client.query('BEGIN');
+    try {
+      if (!await exists(client, name)) throw new CommandError('There is no such database');
+      await client.query('SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=ANY($1) AND pid<>pg_backend_pid()', [[live(), name]]);
+      const replaced = await exists(client, live());
+      if (replaced) await client.query(`ALTER DATABASE ${client.escapeIdentifier(live())} RENAME TO ${client.escapeIdentifier(aside)}`);
+      await client.query(`ALTER DATABASE ${client.escapeIdentifier(name)} RENAME TO ${client.escapeIdentifier(live())}`);
+      await client.query('COMMIT');
+      return replaced;
+    } catch (error) { await client.query('ROLLBACK'); throw error; }
+  });
+}
+
+export async function deleteDatabase(name: string) {
+  if (!isAside(name) && name !== incoming()) throw new CommandError('Only a database that a restore put aside can be deleted');
+  await withSuperuser(client => client.query(`DROP DATABASE IF EXISTS ${client.escapeIdentifier(name)} WITH (FORCE)`));
+}
+
+const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`;
+
+/** What is waiting to leave the service, for the person who decides whether it may. */
+export async function waiting(database?: string): Promise<string[]> {
+  return withAdmin(async client => {
+    const counts = Object.fromEntries((await client.query<{ kind: string; count: number }>("SELECT data->>'kind' AS kind,count(*)::int AS count FROM esign.jobs WHERE NOT failed GROUP BY 1")).rows
+      .map(row => [row.kind, row.count]));
+    const emails = (counts.invite_signer ?? 0) + (counts.notify_outcome ?? 0), events = (counts.deliver_event ?? 0) + (counts.fan_out_event ?? 0);
+    const lines = [`${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(counts.finalise_request ?? 0, 'document')} to finish are waiting.`];
+    const people = (await client.query(`SELECT person->>'email' AS email,r.data->'request'->>'title' AS title,j.data->>'kind' AS kind
+      FROM esign.jobs j JOIN esign.requests r ON r.account_id=j.account_id AND r.id=j.data->>'requestId'
+      CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
+      WHERE NOT j.failed AND j.data->>'kind' IN ('invite_signer','notify_outcome') AND person->>'id'=j.data->>'signerId' ORDER BY j.due,j.id LIMIT 21`)).rows;
+    for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${kind === 'invite_signer' ? 'invitation' : 'result'} to ${printable(email)}: ${printable(title)}`);
+    if (people.length > 20) lines.push('  and more');
+    return lines;
+  }, database);
+}
+
+/** Names come from other people, so nothing in them may move the cursor of the operator's terminal. */
+export const printable = (value: unknown) => String(value ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?');
+
+/** What going back to a backup undoes, in words. `before` is the live database and `after` the restored one. */
+export async function compareDatabases(before: string, after: string): Promise<string[]> {
+  const read = (name: string) => withAdmin(async client => {
+    const rows = async <T extends pg.QueryResultRow>(text: string) => (await client.query<T>(text)).rows;
+    return {
+      keys: new Map((await rows<{ id: string; label: string; account: string; revoked: boolean }>(
+        "SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id")).map(row => [row.id, row])),
+      endpoints: new Map((await rows<{ id: string; url: string }>("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id")).map(row => [row.id, row.url])),
+      deletions: new Map((await rows<{ id: string; kind: string }>('SELECT kind,id FROM esign.deletions ORDER BY id')).map(row => [row.id, row.kind])),
+      requests: new Map((await rows<{ id: string; status: string }>("SELECT id,data->'request'->>'status' AS status FROM esign.requests")).map(row => [row.id, row.status])),
+      documents: new Set((await rows<{ id: string }>('SELECT id FROM esign.documents')).map(row => row.id)),
+    };
+  }, name);
+  const [current, restored] = [await read(before), await read(after)];
+  const lines: string[] = [];
+  const list = (title: string, items: string[]) => { if (items.length) lines.push(title, ...items.map(item => '  ' + printable(item))); };
+  const newer = [...current.requests].filter(([id]) => !restored.requests.has(id));
+  const later = [...current.requests].filter(([id, status]) => status === 'completed' && restored.requests.has(id) && restored.requests.get(id) !== status);
+  if (newer.length) lines.push(`${plural(newer.length, 'request')} made after the backup will be missing, ${newer.filter(([, status]) => status === 'completed').length} of them signed and finished.`);
+  if (later.length) lines.push(`${plural(later.length, 'request')} finished after the backup will be unfinished again.`);
+  list('These keys were revoked and will work again. Revoke them again with: osedocsign revoke KEY', [...restored.keys.values()].filter(key => !key.revoked && current.keys.get(key.id)?.revoked).map(key => `${key.id} ${key.account}, ${key.label}`));
+  list('These keys were made after the backup and will stop working:', [...current.keys.values()].filter(key => !key.revoked && !restored.keys.has(key.id)).map(key => `${key.id} ${key.account}, ${key.label}`));
+  list('These webhooks were deleted and will be back:', [...restored.endpoints].filter(([id]) => !current.endpoints.has(id)).map(([id, url]) => `${id} ${url}`));
+  list('These records were erased and will be back. Erase them again with: osedocsign operator delete-request (or delete-document)',
+    [...current.deletions].filter(([id]) => restored.requests.has(id) || restored.documents.has(id)).map(([id, kind]) => `${kind} ${id}`));
+  return lines.length ? lines : ['The backup holds everything that the live database holds.'];
+}

@@ -109,7 +109,10 @@ async function main(args: string[]) {
   try { config = readConfig(); }
   catch (error) { throw new CommandError((error as Error).message); }
   if (command === 'serve') {
-    const service = await startService(config, { logger });
+    // A restored copy must not write to people while the old server may still do so.
+    const held = args.includes('--outgoing-work=hold');
+    if (held) logger.warn('outgoing_work_held');
+    const service = await startService(config, { logger, runWorker: !held });
     const shutdown = () => {
       const force = setTimeout(() => process.exit(1), 35_000);
       force.unref();

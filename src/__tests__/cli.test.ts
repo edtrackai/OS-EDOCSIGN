@@ -33,6 +33,9 @@ it('creates accounts and keys and revokes only the requested key', async () => {
   await expect(runKeyCommand(['revoke-key', accountId, apiKeyId], keys, write)).rejects.toThrow('Key not found');
   expect(() => validateCommand(['unknown'])).toThrow('Usage');
   expect(() => validateCommand(['serve', 'extra'])).toThrow('Usage');
+  // Only an exact word may decide whether anything goes out.
+  for (const value of ['send', 'hold']) expect(validateCommand(['serve', '--outgoing-work=' + value])).toBe('serve');
+  for (const value of ['', 'Hold', 'hold ', 'no']) expect(() => validateCommand(['serve', '--outgoing-work=' + value])).toThrow('Usage');
 });
 
 it('makes permanently failed jobs due again and prints the count', async () => {

@@ -1,0 +1,135 @@
+import { randomBytes } from 'node:crypto';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { databaseUrl } from '../../../store/__tests__/database.js';
+import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
+import { compareDatabases, deleteDatabase, listDatabases, migrateDatabase, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
+
+const live = 'server_' + randomBytes(6).toString('hex'), incoming = live + '_incoming', aside = live + '_before_20270102t101500z';
+const service = live + '_service', owner = live + '_owner';
+let superuser: pg.Client;
+const environment = { ...process.env };
+
+describe.skipIf(!databaseUrl)('the databases of a server', () => {
+beforeAll(async () => {
+  const url = new URL(databaseUrl!);
+  process.env.POSTGRES_USER = decodeURIComponent(url.username);
+  process.env.POSTGRES_PASSWORD = decodeURIComponent(url.password);
+  process.env.DATABASE_ALLOW_INSECURE = 'true';
+  const address = (role: string) => `postgres://${role}:${randomBytes(12).toString('hex')}@${url.host}/${live}`;
+  process.env.DATABASE_URL = address(service);
+  process.env.ADMIN_DATABASE_URL = address(owner);
+  superuser = new pg.Client({ connectionString: databaseUrl });
+  await superuser.connect();
+});
+afterAll(async () => {
+  for (const name of [live, incoming, aside]) await superuser.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+  await superuser.query(`DROP ROLE IF EXISTS ${service}, ${owner}`);
+  await superuser.end();
+  process.env = environment;
+});
+const names = async () => (await listDatabases()).map(row => row.name);
+const mark = (name: string, text: string) => withAdmin(client => client.query(`INSERT INTO esign.accounts VALUES('acc_${text}','acc_${text}','{"name":"${text}"}')`), name);
+const marks = async (name?: string) => (await withAdmin(client => client.query('SELECT id FROM esign.accounts ORDER BY id'), name)).rows.map(row => row.id);
+
+it('makes the roles and the database as often as it is asked, with the passwords of the settings', async () => {
+  await prepareDatabase();
+  await migrateDatabase();
+  await (await createPostgresStore(serviceAddress())).close();
+  // Another password in the settings, as after a restore, is the one that works from now on.
+  const url = new URL(process.env.DATABASE_URL!);
+  url.password = 'another';
+  process.env.DATABASE_URL = url.toString();
+  await prepareDatabase();
+  await migrateDatabase();
+  await (await createPostgresStore(serviceAddress())).close();
+  expect(await withAdmin(schemaVersion)).toBe(SCHEMA_VERSION);
+  expect((await superuser.query('SELECT rolname,rolsuper,rolbypassrls,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname=ANY($1) ORDER BY rolname', [[service, owner]])).rows).toEqual([
+    { rolname: owner, rolsuper: false, rolbypassrls: true, rolcreatedb: false, rolcreaterole: false },
+    { rolname: service, rolsuper: false, rolbypassrls: false, rolcreatedb: false, rolcreaterole: false }]);
+  await expect(prepareDatabase(live, true)).rejects.toThrow('Only an unfinished restore');
+  await mark(live, 'old');
+  expect(await marks()).toEqual(['acc_old']);
+});
+
+it('refuses a database of a newer version', async () => {
+  await withAdmin(client => client.query('UPDATE esign.schema_version SET version=version+1'));
+  await expect(migrateDatabase()).rejects.toThrow('newer version');
+  await withAdmin(client => client.query('UPDATE esign.schema_version SET version=version-1'));
+});
+
+it('puts a restored database in the place of the live one, both names or neither, and back', async () => {
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  await mark(incoming, 'unfinished');
+  // An earlier attempt that was cut off leaves nothing behind.
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  await mark(incoming, 'new');
+
+  // The name for the old database is taken.
+  await superuser.query(`CREATE DATABASE ${aside}`);
+  await expect(swapDatabase(incoming, aside)).rejects.toThrow();
+  expect(await marks()).toEqual(['acc_old']);
+  await superuser.query(`DROP DATABASE ${aside}`);
+
+  // Somebody is still connected to the live database.
+  const visitor = new pg.Client({ connectionString: process.env.ADMIN_DATABASE_URL });
+  visitor.on('error', () => {});
+  await visitor.connect();
+  expect(await swapDatabase(incoming, aside)).toBe(true);
+  expect(await marks()).toEqual(['acc_new']);
+  expect(await marks(aside)).toEqual(['acc_old']);
+  expect(await names()).toEqual([live, aside]);
+
+  const second = live + '_before_20270102t111500z';
+  await swapDatabase(aside, second);
+  expect(await marks()).toEqual(['acc_old']);
+  await deleteDatabase(second);
+  expect(await names()).toEqual([live]);
+  for (const name of [live, 'postgres', live + '_before_x; DROP']) await expect(deleteDatabase(name)).rejects.toThrow('put aside');
+  await expect(swapDatabase('postgres', aside)).rejects.toThrow('no such database');
+  await expect(swapDatabase(incoming, aside)).rejects.toThrow('no such database');
+  expect(await marks()).toEqual(['acc_old']);
+});
+
+it('keeps the live database when the restored one cannot take its name', async () => {
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  // The first rename works and the second one does not.
+  const original = pg.Client.prototype.query;
+  let broken = false;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    if (typeof args[0] === 'string' && args[0].includes(`"${incoming}" RENAME`)) { broken = true; return Promise.reject(new Error('cut off')); }
+    return (original as (...all: unknown[]) => unknown).apply(this, args);
+  } as typeof pg.Client.prototype.query;
+  try { await expect(swapDatabase(incoming, aside)).rejects.toThrow('cut off'); }
+  finally { pg.Client.prototype.query = original; }
+  expect(broken).toBe(true);
+  expect(await names()).toEqual([live, incoming]);
+  expect(await marks()).toEqual(['acc_old']);
+});
+
+it('says what a restore brings back and what it loses', async () => {
+  const row = (name: string, table: string, id: string, data: unknown) => withAdmin(client => client.query(`INSERT INTO esign.${table} VALUES('acc_old',$1,$2)`, [id, data]), name);
+  await mark(incoming, 'old');
+  expect(await compareDatabases(live, incoming)).toEqual(['The backup holds everything that the live database holds.']);
+  const key = (revokedAt: string | null, hash: string) => ({ label: 'server', revokedAt, keyHash: hash });
+  await row(live, 'keys', 'key_leaked', key('2027-01-02T00:00:00Z', 'a')); await row(incoming, 'keys', 'key_leaked', key(null, 'a'));
+  await row(live, 'keys', 'key_later', key(null, 'b'));
+  await row(incoming, 'endpoints', 'whe_gone', { url: 'https://example.com/\u001b[2J' });
+  const request = (status: string) => ({ request: { status } });
+  await row(live, 'requests', 'req_later', request('completed'));
+  await row(live, 'requests', 'req_open', request('completed')); await row(incoming, 'requests', 'req_open', request('in_progress'));
+  await row(incoming, 'requests', 'req_erased', request('completed'));
+  await withAdmin(client => client.query("INSERT INTO esign.deletions VALUES('acc_old','request','req_erased',now(),'asked'),('acc_old','request','req_long_gone',now(),'asked')"), live);
+  const text = (await compareDatabases(live, incoming)).join('\n');
+  expect(text).toContain('1 request made after the backup will be missing, 1 of them signed and finished.');
+  expect(text).toContain('1 request finished after the backup will be unfinished again.');
+  expect(text).toMatch(/revoked and will work again.*\n {2}key_leaked old, server/);
+  expect(text).toMatch(/will stop working:\n {2}key_later/);
+  expect(text).toMatch(/will be back:\n {2}whe_gone https:\/\/example\.com\/\?\[2J/);
+  expect(text).toMatch(/erased and will be back.*\n {2}request req_erased/);
+  expect(text).not.toContain('req_long_gone');
+});
+});
