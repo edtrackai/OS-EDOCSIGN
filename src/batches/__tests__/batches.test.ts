@@ -296,3 +296,32 @@ test.skipIf(!databaseUrl)('a stopped batch that goes on leaves out what went out
     expect(await f.made(first.id)).toEqual([1, 2, 3, 4]);
   } finally { await f.close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('two rows of one table with the same texts are not taken for another table', async () => {
+  const f = await batchFixture();
+  try {
+    const batch = await f.run(f.caller, [1, 2].map(n => ({ ...f.row(1), metadata: { copy: String(n) } })));
+    await f.work(['send_batch_row'], 1);
+    await f.batches.stop(f.caller, batch.id, origin);
+    await f.batches.continue(f.caller, batch.id, { confirmedBy: 'Olga Office' }, origin);
+    await f.work();
+    expect(await f.made(batch.id)).toEqual([1, 2]);
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('what was checked is not sent with a template that was put away, and is only looked at before it is sent', async () => {
+  const f = await batchFixture();
+  try {
+    const olga = f.person('olga'), { batch } = await f.prepare(olga, f.rows(2)), look = () => f.store.forAccount(f.accountId, tx => f.batches.look(olga, batch.id, 2, tx));
+    const confirm = () => f.batches.confirm(olga, batch.id, { contentSha256: batch.contentSha256, confirmedBy: 'Olga Office' }, origin);
+    await expect(look()).resolves.toBeTypeOf('function');
+    await f.templates.setArchived(f.caller, f.template.id, true);
+    await expect(confirm()).rejects.toMatchObject({ code: 'template_archived' });
+    expect((await f.batches.get(olga, batch.id)).batch.state).toBe('checked');
+    await f.templates.setArchived(f.caller, f.template.id, false);
+    await confirm();
+    // The texts of the second row are still there, because it did not go out yet.
+    expect((await f.query('SELECT data IS NOT NULL AS kept FROM esign.batch_rows WHERE batch_id=$1 AND row=2', [batch.id]))[0].kept).toBe(true);
+    await expect(look()).rejects.toMatchObject({ code: 'not_found' });
+  } finally { await f.close(); }
+}, 60_000);

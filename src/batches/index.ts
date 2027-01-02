@@ -91,14 +91,14 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     return found;
   };
   /** Rows that went out before with the same texts. A sender does not learn what a colleague sent. */
-  const findSentBefore = async (tx: AccountTx, { person }: Caller, rows: readonly { row: number; fingerprint: string }[]) => {
-    const before = new Map((await tx.findSentRows(rows.map(({ fingerprint }) => fingerprint), new Date(time() - 30 * DAY).toISOString(), person?.role === 'sender' ? person.id : undefined)).map(row => [row.fingerprint, row.at]));
+  const findSentBefore = async (tx: AccountTx, { person }: Caller, rows: readonly { row: number; fingerprint: string }[], exceptBatchId?: string) => {
+    const before = new Map((await tx.findSentRows(rows.map(({ fingerprint }) => fingerprint), new Date(time() - 30 * DAY).toISOString(), person?.role === 'sender' ? person.id : undefined, exceptBatchId)).map(row => [row.fingerprint, row.at]));
     return rows.flatMap(({ row, fingerprint }) => before.has(fingerprint) ? [{ row, at: before.get(fingerprint)! }] : []);
   };
   /** Only what nobody was told when the table was checked. */
   const findSentSince = async (tx: AccountTx, caller: Caller, { id, sentBefore, createdAt }: StoredBatch) => {
     const known = new Set(sentBefore);
-    return (await findSentBefore(tx, caller, await tx.listFingerprints(id))).filter(({ row, at }) => !known.has(row) || at > createdAt);
+    return (await findSentBefore(tx, caller, await tx.listFingerprints(id), id)).filter(({ row, at }) => !known.has(row) || at > createdAt);
   };
   /** Refuses what could never go out, or would take too long or too much room. */
   const admit = async (tx: AccountTx, caller: Caller, settings: Pick<StoredBatch, 'senderName' | 'expiresInDays' | 'remindEveryDays'>, { use, made, pdfBytes }: Loaded, { contents, fingerprints }: Checked) => {
