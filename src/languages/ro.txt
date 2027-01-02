@@ -636,6 +636,9 @@ asking.too_long
 asking.printed_as
   English: Printed as: {text}
   text: Se tipărește: {text}
+asking.own_amount
+  English: The document writes amounts the English way. In your language this is {amount}.
+  text: Documentul scrie sumele în stil englezesc. În limba română, această sumă se scrie {amount}.
 # What somebody else filled in.
 answer.ticked
   English: ticked

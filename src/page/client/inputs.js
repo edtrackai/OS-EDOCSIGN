@@ -75,11 +75,17 @@ export function onEveryPage(box, pages, fields, most) {
   return { added, skipped };
 }
 
+const writesComma = () => (1.5).toLocaleString(language()).includes(',');
 /**
  * The service takes 1250.50 alone. In a language that writes 1250,50 the page turns that comma into a point. Any other
  * comma or point stays, and is refused: nobody can know whether 1,250 and 1.250 are a thousand or one.
  */
-export const plainAmount = text => /^\s*\d+,\d{1,2}\s*$/.test(text) && (1.5).toLocaleString(language()).includes(',') ? text.replace(',', '.') : text;
+export const plainAmount = text => /^\s*\d+,\d{1,2}\s*$/.test(text) && writesComma() ? text.replace(',', '.') : text;
+/**
+ * An amount as people write it in the language of the page, when they write a comma where the document has a point. Otherwise
+ * somebody can take the 1,250 of the document for one and a quarter.
+ */
+export const ownAmount = (text, symbol) => writesComma() ? Number(plainAmount(text)).toLocaleString(language(), { numberingSystem: 'latn', minimumFractionDigits: 2 }) + (symbol ? ' ' + symbol : '') : undefined;
 /** The same count as the service uses for the longest answer. */
 export const answerLength = text => text.trim().normalize('NFC').length;
 /** What somebody else filled in, in quotation marks so that it never looks like a sentence of the page. */

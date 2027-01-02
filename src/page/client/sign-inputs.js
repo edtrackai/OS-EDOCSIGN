@@ -1,5 +1,5 @@
 import { asWritten, element, button, control, goTo } from './dom.js';
-import { answerLength, describeAnswer, plainAmount } from './inputs.js';
+import { answerLength, describeAnswer, ownAmount, plainAmount } from './inputs.js';
 import { errorMessage } from './logic.js';
 import { formIssues } from './form-issues.js';
 import { words } from './words.js';
@@ -46,6 +46,8 @@ export function inputForm(view, call, draft, changed) {
   function describe(row) {
     const box = row.boxes[0], printed = lines.filter(line => inside(line, box)).map(line => line.text).join(' ');
     row.printed.textContent = printed && printed.replace(/\s+/g, ' ') !== row.value().trim().replace(/\s+/g, ' ') ? words('asking.printed_as', { text: printed }) : '';
+    const own = row.input?.kind === 'money' && row.printed.textContent && /\d[.,]\d/.test(printed) && ownAmount(row.value(), row.input.symbol);
+    if (own) { element('br', undefined, row.printed); element('span', words('asking.own_amount', { amount: own }), row.printed); }
   }
 
   /** Asks the service for the exact printed lines. One question at a time, and only the last answer counts. */

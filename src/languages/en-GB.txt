@@ -441,6 +441,9 @@ asking.too_long
   text: {question} can have at most {most} letters. This has {count}.
 asking.printed_as
   text: Printed as: {text}
+# Right below it, only in a language that writes 1250,50. The document has 1,250.50 there, and {amount} is the same as people write it in your language.
+asking.own_amount
+  text: The document writes amounts the English way. In your language this is {amount}.
 # What somebody else filled in.
 answer.ticked
   text: ticked

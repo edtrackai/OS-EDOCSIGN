@@ -215,15 +215,20 @@ check('an amount with a comma is taken where people write it like that, and nowh
   const type = async (text: string) => { await field.fill(text); await field.press('Tab'); await until(async () => !(await next.textContent())!.includes('Wait until') || undefined); };
   for (const text of ['1,250', '1.250', '1,250,50', '1250,500', '1250,505', '1.250,50', ',5']) { await type(text); expect([text, await wrong.isVisible(), await field.inputValue(), sent.at(-1)]).toEqual([text, true, text, text]); }
   for (const text of ['1250.5', ' 1250,50 ']) { await type(text); expect([text, await wrong.isVisible(), await field.inputValue()]).toEqual([text, false, text]); }
+  // 1,250 could be taken for one and a quarter.
+  const row = page.locator('.ask').filter({ has: field });
+  await type('1250'); expect(await row.textContent()).toMatch(/Printed as: £1,250 \S+ż-pl The document writes amounts the English way\. In your language this is 1250,00 £\./);
+  await type('950'); expect(await row.textContent()).toMatch(/Printed as: £950 [^.]*$/);
+  await type(' 1250,50 ');
   // Before signing everybody sees how it will be printed.
-  expect([await page.locator('.ask').filter({ has: field }).textContent(), await page.locator('.printed').textContent()]).toEqual([expect.stringContaining('ż-pl Printed as: £1,250.50'), expect.stringContaining('£1,250.50')]);
+  expect([await row.textContent(), await page.locator('.printed').textContent()]).toEqual([expect.stringMatching(/ż-pl Printed as: £1,250\.50 \S+ż-pl .* this is 1250,50 £\./), expect.stringContaining('£1,250.50')]);
   for (const tick of await page.locator('input[type=checkbox]:visible').all()) await tick.check();
 
   // In English it goes on as it will be printed, and a comma is refused there.
   await page.getByRole('button', { name: 'English', exact: true }).click(); await read(page);
   expect(await field.inputValue()).toBe(' 1250.50 ');
   await type('1250,50'); expect(await wrong.isVisible()).toBe(true);
-  await type('1250.50');
+  await type('1250.50'); expect(await row.textContent()).toMatch(/Printed as: £1,250\.50$/);
   for (const tick of await page.locator('input[type=checkbox]:visible').all()) await tick.check();
   await page.getByRole('button', { name: 'Sign document' }).click();
   await until(async () => (await signer(id)).answers?.rent === '1250.50' || undefined);

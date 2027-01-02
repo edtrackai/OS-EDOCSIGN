@@ -636,6 +636,9 @@ asking.too_long
 asking.printed_as
   English: Printed as: {text}
   text: W druku: {text}
+asking.own_amount
+  English: The document writes amounts the English way. In your language this is {amount}.
+  text: W dokumencie kwoty są zapisane po angielsku. Po polsku ta kwota to {amount}.
 # What somebody else filled in.
 answer.ticked
   English: ticked
