@@ -49,6 +49,13 @@ export const API_ROUTES = {
   /** Makes the account of one customer, or gives it a new name. Only for a key that serves a whole product. */
   saveAccount: { method: 'PUT', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
 
+  /** The logo and the colour of the account, for the pages and emails that its signers see. */
+  getLook: { method: 'GET', path: '/v1/account/look', scope: 'look:manage', status: 200 },
+  saveLook: { method: 'PUT', path: '/v1/account/look', scope: 'look:manage', status: 200 },
+  /** Body is the raw picture (`image/png`). */
+  saveLogo: { method: 'PUT', path: '/v1/account/look/logo', scope: 'look:manage', status: 200 },
+  deleteLogo: { method: 'DELETE', path: '/v1/account/look/logo', scope: 'look:manage', status: 204 },
+
   /** Opens the office screens for one of the caller's users. Call it from a server, never from a browser. */
   createOfficeSession: { method: 'POST', path: '/v1/office-sessions', scope: 'sessions:create', status: 201 },
   confirmOfficeSessions: { method: 'POST', path: '/v1/office-sessions/confirm', scope: 'sessions:create', status: 200 },
@@ -68,18 +75,22 @@ export type ApiRouteName = keyof typeof API_ROUTES;
  */
 export const LINK_ROUTES = {
   signingOutcome: { method: 'GET', path: '/link/sign/:requestId/outcome', status: 200 },
+  signingLogo: { method: 'GET', path: '/link/sign/:requestId/logo', status: 200 },
   openSigning: { method: 'GET', path: '/link/sign/:requestId', status: 200 },
   readSigningDocument: { method: 'GET', path: '/link/sign/:requestId/document', status: 200 },
   /** Gives back what would be printed for what the signer typed so far. Saves nothing. */
   previewAnswers: { method: 'POST', path: '/link/sign/:requestId/answers', status: 200 },
   submitSignature: { method: 'POST', path: '/link/sign/:requestId', status: 204 },
   decline: { method: 'POST', path: '/link/sign/:requestId/decline', status: 204 },
+  placementLogo: { method: 'GET', path: '/link/place/:requestId/logo', status: 200 },
   openPlacement: { method: 'GET', path: '/link/place/:requestId', status: 200 },
   readPlacementDocument: { method: 'GET', path: '/link/place/:requestId/document', status: 200 },
   /** The body is SavePlacementSchema, including the current revision. */
   savePlacement: { method: 'PUT', path: '/link/place/:requestId', status: 200 },
   /** Empty body. Refreshes the active placement session and returns PlacementView. */
   keepPlacement: { method: 'POST', path: '/link/place/:requestId/keep', status: 200 },
+  /** Before the files, because `logo` is none of them. */
+  filesLogo: { method: 'GET', path: '/link/files/:requestId/logo', status: 200 },
   openFiles: { method: 'GET', path: '/link/files/:requestId', status: 200 },
   /** Only sealed, certificate or proof. */
   readSignedFile: { method: 'GET', path: '/link/files/:requestId/:file', status: 200 },
@@ -94,6 +105,7 @@ export const OFFICE_ROUTES = {
   /** The body is the one-time code. Every other route needs the token this returns. */
   startOffice: { method: 'POST', path: '/office/session', status: 201 },
   openOffice: { method: 'GET', path: '/office/session', status: 200 },
+  officeLogo: { method: 'GET', path: '/office/logo', status: 200 },
   endOffice: { method: 'DELETE', path: '/office/session', status: 204 },
   /** Makes the draft that the session was opened with. Without an idempotency key, pressing the same button again finds the same one. */
   openOfficeStart: { method: 'POST', path: '/office/session/start', status: 200 },

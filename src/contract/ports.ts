@@ -3,6 +3,7 @@
  * interfaces only, so parts can be written, tested and replaced on their own.
  */
 import type {
+  AccountLook,
   ApiScope,
   CreateRequestFromTemplateInput,
   CreateSignatureRequestInput,
@@ -17,6 +18,8 @@ import type {
   EvidenceEvent,
   IdKind,
   ListRequestsQuery,
+  Look,
+  SaveLookInput,
   ConfirmOfficeSessionsInput,
   CreateOfficeSessionInput,
   CustomerAccount,
@@ -360,6 +363,11 @@ export interface IdempotencyRecord {
 export interface AccountTx {
   getAccount(): Promise<StoredAccount>;
   renameAccount(name: string): Promise<void>;
+  /** Without the picture, which is only read when somebody asks for it. */
+  getLook(): Promise<StoredLook | null>;
+  saveAccentColor(accentColor: string | null): Promise<void>;
+  saveLogo(logo: RedrawnLogo | null): Promise<void>;
+  readLogo(): Promise<Uint8Array | null>;
   /** The id of the customer's account this account's software calls `reference`. */
   findCustomer(reference: string): Promise<string | null>;
   /** Makes `account` for the reference, unless another call was first. Returns the id of the one that counts. */
@@ -543,6 +551,9 @@ export interface PdfSigner {
 export interface PrintedLine { page: number; x: number; y: number; size: number; text: string }
 export interface FilledPdf { pages: PageInfo[]; presented: Uint8Array; presentedSha256: string }
 
+/** A PNG without any transparent part. */
+export interface RedrawnLogo { png: Uint8Array; width: number; height: number }
+
 export interface PdfEngine {
   /** Inspect the upload and return a single canonical presented copy and both hashes.
    * Throws `document_unreadable`, `document_encrypted`, `document_already_signed`, `document_active_content`, `document_hidden_content`, `document_incomplete_appearance`, `document_too_large` or `document_too_many_pages` or `document_page_too_large`. */
@@ -551,6 +562,8 @@ export interface PdfEngine {
   assertPlacement(pages: PageInfo[], placement: PlacementInput, signers: readonly {key:string;name:string}[]): void;
   /** Throws `invalid_request` unless `seal` can draw this image and it is not blank. Called before a drawn signature is accepted. */
   assertSignatureImage(png: Uint8Array): Promise<void>;
+  /** Reads a PNG picture and makes a new one of it, so that nothing of the file itself is kept. Throws `invalid_request` with the path `logo`. */
+  redrawLogo(png: Uint8Array): Promise<RedrawnLogo>;
   /** Throws invalid_request if the typed signature cannot be rendered without code points. */
   assertTypedSignature(name: string, boxes: readonly {width:number;height:number}[]): void;
   /** Exact string printed in a name box, including substitutions for unsupported glyphs. */
@@ -662,6 +675,8 @@ export interface SigningService {
 
   /** Link holders. Every failure to match a link is the same `link_invalid` error. */
   signingOutcome(requestId: string, token: string): Promise<SigningOutcome>;
+  /** The account whose logo the page of this link may show, also after the signer has signed. Writes nothing down. */
+  accountOfLink(page: 'sign' | 'place' | 'files', requestId: string, token: string): Promise<string>;
   openSigning(requestId: string, token: string, origin: RequestOrigin): Promise<SigningView>;
   /** Hold the last piece while checking the complete document hash. Record release of the complete document for download immediately before yielding that piece, so a fast client can sign after receiving the last byte. This record does not establish receipt or reading. The HTTP caller waits for each write before advancing the iterator and closes it on disconnect. */
   readSigningDocument(requestId: string, token: string, origin: RequestOrigin): Promise<FileDownload>;
@@ -718,6 +733,20 @@ export interface OfficeCaller extends Caller {
 }
 
 /** Opens the office screens for people the connecting software has already signed in. */
+export type StoredLook = AccountLook;
+/** The logo and the colour of an account. */
+export interface LookService {
+  get(caller: Caller): Promise<AccountLook>;
+  setColour(caller: Caller, input: SaveLookInput): Promise<AccountLook>;
+  /** `stillAllowed` runs when the picture was read, just before it is saved. */
+  setLogo(caller: Caller, png: Uint8Array, stillAllowed: () => Promise<void>): Promise<AccountLook>;
+  removeLogo(caller: Caller): Promise<void>;
+  /** Throws `not_found` when the account has none. */
+  readLogo(accountId: string): Promise<Uint8Array>;
+  /** Adds `look` to what a page gets, and leaves the view as it is when nothing was set or it cannot be read. */
+  dress<T extends object>(account: string | (() => Promise<string | null>), view: T): Promise<T & { look?: Look }>;
+}
+
 export interface OfficeSessionService {
   /** A manager needs a key that also holds `sessions:create_manager`. */
   create(caller: Caller, input: CreateOfficeSessionInput): Promise<OfficeSessionLink>;

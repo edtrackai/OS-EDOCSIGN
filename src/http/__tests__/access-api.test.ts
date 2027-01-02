@@ -31,6 +31,11 @@ const cases={
   restoreTemplate:{path:a=>templatePath(a.template.id)+'/restore'},
   createRequestFromTemplate:{path:()=>'/v1/signature-requests/from-template',body:a=>a.fromTemplate({id:a.template.id}),idempotent:true},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
+  getLook:{path:()=>'/v1/account/look'},
+  saveLook:{path:()=>'/v1/account/look',body:a=>({accentColor:a.accentColor})},
+  saveLogo:{path:()=>'/v1/account/look/logo',body:a=>a.logo},
+  // The links are tested with logos in another file.
+  deleteLogo:{path:()=>'/v1/account/look/logo'},
   createOfficeSession:{path:()=>'/v1/office-sessions',body:a=>({person:{id:'user-1',name:'Office user',email:a.accountId.slice(0,10)+'@example.com'}})},
   confirmOfficeSessions:{path:()=>'/v1/office-sessions/confirm',body:()=>({personId:'user-1'})},
   endOfficeSessions:{path:()=>'/v1/office-sessions/end',body:()=>({personId:'user-1'})},
@@ -105,6 +110,7 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         if(kind==='getRequest')expect(answer.id).toBe(mine.finished.id);
         if(kind==='listRequests')expect(answer.data.every((r:{title:string})=>r.title.startsWith(mine===a?'alpha':'beta'))).toBe(true);
         if(kind==='listWebhookEndpoints')expect(answer.every((e:{id:string})=>e.id!==(mine===a?b:a).endpoint.id)).toBe(true);
+        if(['getLook','saveLook','saveLogo'].includes(kind))expect(answer).toEqual({accentColor:mine.accentColor,logo:mine.logoSize});
         if(kind==='listEvidence')expect(answer.every((e:{documentSha256:string})=>e.documentSha256===mine.document.presentedSha256)).toBe(true);
         if(c.idempotent){
           answers.push(answer);

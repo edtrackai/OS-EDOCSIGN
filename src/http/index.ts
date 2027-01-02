@@ -14,6 +14,7 @@ interface Dependencies {
   keys: c.ApiKeyService;
   office: c.OfficeSessionService;
   templates: c.TemplateService;
+  looks: c.LookService;
   webhooks: c.WebhookService;
   store: c.Store;
   clock: c.Clock;
@@ -244,7 +245,11 @@ function boundedBodyReader(limits: { readonly total: number; readonly ms: number
   };
 }
 
-function readPdf(req: Request, res: Response, limits?: { readonly ms: number; readonly idleMs: number }): Promise<Buffer> {
+const LOGO_UPLOAD = { ms: 30_000, idleMs: 10_000 } as const;
+const logoTooLarge = () => new c.EsignError('invalid_request', { issues: [{ path: 'logo', message: `Use a PNG picture of at most ${c.LIMITS.logoBytes / 1000} kB.` }] });
+
+function readFile(req: Request, res: Response, limits?: { readonly ms: number; readonly idleMs: number }, most: number = c.LIMITS.documentBytes,
+  tooLarge = () => new c.EsignError('document_too_large')): Promise<Buffer> {
   if (req.get('content-encoding') && req.get('content-encoding') !== 'identity') {
     throw new c.EsignError('unsupported_media_type');
   }
@@ -278,11 +283,11 @@ function readPdf(req: Request, res: Response, limits?: { readonly ms: number; re
     function onData(chunk: Buffer) {
       size += chunk.length;
       if (limits) { clearTimeout(idle); idle = setTimeout(onLate, limits.idleMs); }
-      if (size > c.LIMITS.documentBytes) {
+      if (size > most) {
         req.pause();
         cleanup();
         res.set('Connection', 'close');
-        reject(new c.EsignError('document_too_large'));
+        reject(tooLarge());
         return;
       }
       chunks.push(chunk);
@@ -347,12 +352,16 @@ function rejectBody(req: Request) {
   if (hasBody(req)) throw new c.EsignError('invalid_request');
 }
 
+function sendLogo(res: Response, logo: Uint8Array) {
+  res.type('image/png').send(Buffer.from(logo));
+}
+
 function send(res: Response, status: number, body: unknown) {
   if (status === 204) return res.status(status).end();
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, office, templates, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -513,7 +522,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
     if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
     const filename = cleanFilename(parse(filenameSchema, req.query).filename);
     await withUploadSlot(req, res, caller, officeUploadLimits, async () => {
-      const bytes = await readPdf(req, res, caller.person && officeUploadLimits);
+      const bytes = await readFile(req, res, caller.person && officeUploadLimits);
       await stillAllowed();
       if (!bytes.length) throw new c.EsignError('document_unreadable');
       const key = readKey();
@@ -555,7 +564,17 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
       }
-      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'saveLogo') {
+        if (!req.is('image/png')) throw new c.EsignError('invalid_request', { issues: [{ path: 'Content-Type', message: 'Send a PNG picture with Content-Type image/png.' }] });
+        await withUploadSlot(req, res, caller, officeUploadLimits, async () => {
+          const bytes = await readFile(req, res, LOGO_UPLOAD, c.LIMITS.logoBytes, logoTooLarge);
+          await stillAllowed();
+          const saved = await looks.setLogo(caller, bytes, stillAllowed);
+          if (!res.destroyed) send(res, route.status, saved);
+        });
+        return;
+      }
+      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res);
           await stillAllowed();
@@ -588,6 +607,9 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
             const { accountReference } = parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference });
             return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
           }
+          case 'getLook': return looks.get(caller);
+          case 'saveLook': return looks.setColour(caller, parse(c.SaveLookSchema, body));
+          case 'deleteLogo': return looks.removeLogo(caller);
           case 'createOfficeSession': return office.create(caller, parse(c.CreateOfficeSessionSchema, body));
           case 'confirmOfficeSessions': return { confirmed: await office.confirmForPerson(caller, parse(c.ConfirmOfficeSessionsSchema, body)) };
           case 'endOfficeSessions': return { ended: await office.endForPerson(caller, parse(c.EndOfficeSessionsSchema, body).personId) };
@@ -664,6 +686,10 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         const { file } = parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file });
         await download(res, { kind: 'office', accountId: caller.accountId, linkId: personKey(caller)!, filename: downloadNames[file] },
           downloadTimeouts, () => signing.readFile(caller, requestId, file), trackTask);
+        return;
+      }
+      if (name === 'officeLogo') {
+        sendLogo(res, await looks.readLogo(caller.accountId));
         return;
       }
       if (name === 'readOfficeDocument') {
@@ -750,16 +776,23 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         await download(res, { kind: 'link', accountId, linkId: requestId + ':' + sha(token), ...(file?{filename:downloadNames[file]}:{}) }, downloadTimeouts, read,trackTask);
         return;
       }
+      const logoOf = ({ signingLogo: 'sign', placementLogo: 'place', filesLogo: 'files' } as const)[name as 'signingLogo'];
+      if (logoOf) {
+        sendLogo(res, await looks.readLogo(await signing.accountOfLink(logoOf, requestId, token)));
+        return;
+      }
+      // The link was checked first, so this account is the one whose page it opens.
+      const dressed = async <T extends object>(view: T) => looks.dress(() => store.system.findAccountForRequest(requestId), view);
       const work = async () => {
         switch (name) {
-          case 'signingOutcome': return signing.signingOutcome(requestId,token);
-          case 'openSigning': return signing.openSigning(requestId, token, network);
+          case 'signingOutcome': return dressed(await signing.signingOutcome(requestId,token));
+          case 'openSigning': return dressed(await signing.openSigning(requestId, token, network));
           case 'previewAnswers': return signing.previewAnswers(requestId, token, parse(c.PreviewAnswersSchema, req.body));
           case 'submitSignature': return signing.submitSignature(requestId, token, parse(c.SubmitSignatureSchema, req.body), network);
           case 'decline': return signing.decline(requestId, token, parse(c.DeclineSchema, req.body), network);
-          case 'openPlacement': return signing.openPlacement(requestId, token);
+          case 'openPlacement': return dressed(await signing.openPlacement(requestId, token));
           case 'keepPlacement':return signing.keepPlacement(requestId,token);
-          case 'openFiles':return signing.openFiles(requestId,token);
+          case 'openFiles':return dressed(await signing.openFiles(requestId,token));
           case 'savePlacement': return signing.savePlacement(requestId, token, parse(c.SavePlacementSchema, req.body));
         }
       };

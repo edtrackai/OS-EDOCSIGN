@@ -1,15 +1,15 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
-import type { Clock, FoundOfficeSession, IdGenerator, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
+import type { Clock, FoundOfficeSession, IdGenerator, LookService, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const TOKEN = /^ost_[A-Za-z0-9_-]{43}$/;
 /** Using a session is written down at most this often. */
 const TOUCH_MS = 60_000;
 
-export function createOfficeSessionService({ store, clock, ids, baseUrl, checkStart }: {
-  store: Store; clock: Clock; ids: IdGenerator; baseUrl: string; checkStart: SigningService['checkStart'];
+export function createOfficeSessionService({ store, clock, ids, baseUrl, checkStart, looks }: {
+  store: Store; clock: Clock; ids: IdGenerator; baseUrl: string; checkStart: SigningService['checkStart']; looks: Pick<LookService, 'dress'>;
 }): OfficeSessionService {
   const now = () => clock.now().toISOString();
   const after = (instant: string, ms: number) => new Date(Date.parse(instant) + ms).toISOString();
@@ -25,7 +25,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
     if (session.confirmEveryMinutes) ends.push(after(session.confirmedAt ?? session.startedAt!, session.confirmEveryMinutes * 60_000));
     return new Date(Math.min(...ends.map(end => Date.parse(end)))).toISOString();
   };
-  const describe = async (session: StoredOfficeSession, expiresAt: string) => ({
+  const describe = async (session: StoredOfficeSession, expiresAt: string) => looks.dress(session.accountId, {
     accountName: (await store.forAccount(session.accountId, tx => tx.getAccount())).name,
     person: session.person, role: session.role, expiresAt,
   });
@@ -87,7 +87,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
     },
     async view(caller) {
       const { role, ...person } = caller.person;
-      return { accountName: (await store.forAccount(caller.accountId, tx => tx.getAccount())).name, person, role, expiresAt: caller.expiresAt };
+      return looks.dress(caller.accountId, { accountName: (await store.forAccount(caller.accountId, tx => tx.getAccount())).name, person, role, expiresAt: caller.expiresAt });
     },
     end: caller => store.forAccount(caller.accountId, tx => tx.endOfficeSession(caller.sessionId, now())),
   };

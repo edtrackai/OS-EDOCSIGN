@@ -57,6 +57,7 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
   const pdf:PdfEngine={
     async inspect(bytes){return {sha256:digest(bytes),presented:bytes,presentedSha256:digest(bytes),pages:[{widthPt:600,heightPt:800}]};},
     assertPlacement(){},
+    async redrawLogo(){throw new Error('Unexpected logo');},
     assertTypedSignature(){},
     formatName(name){return namePrinter(name);},
     canPrintName(name){return namePrinter(name)===name.normalize('NFC');},

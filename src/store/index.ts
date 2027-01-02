@@ -1,6 +1,7 @@
 import { translateDatabaseError, translateDriverError } from './errors.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
+import { addLooks } from './looks.js';
 import { contacted, evidenceTime, nextReminder } from '../lifecycle/evidence-state.js';
 import { DocumentSchema, EsignError, JOB_ATTEMPT_LIMITS, LIMITS, VoidRequestSchema } from '../contract/index.js';
 import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store, SystemStore, StoredRequest, StoredDocument, Document, IdempotencyRecord, IdGenerator } from '../contract/index.js';
@@ -92,6 +93,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       GRANT DELETE ON esign.endpoints, esign.idempotency TO ${role};
       GRANT USAGE ON SEQUENCE esign.evidence_seq_seq TO ${role};
     `);
+    await addLooks(admin,role);
     // An operator may reset the retry budget, never the monotonic claim identity.
     await admin.query(`
       ALTER TABLE esign.jobs ADD COLUMN IF NOT EXISTS tries integer;
@@ -338,6 +340,18 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async renameAccount(name){
       await q("UPDATE esign.accounts SET data=jsonb_set(data,'{name}',to_jsonb($2::text)) WHERE id=$1",[account,name]);
     },
+    async getLook(){
+      const row=(await q('SELECT accent_color,logo_width,logo_height FROM esign.looks WHERE account_id=$1',[account])).rows[0];
+      return row?{accentColor:row.accent_color,logo:row.logo_width===null?null:{width:row.logo_width,height:row.logo_height}}:null;
+    },
+    async saveAccentColor(accentColor){
+      await q('INSERT INTO esign.looks(account_id,accent_color) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET accent_color=excluded.accent_color',[account,accentColor]);
+    },
+    async saveLogo(logo){
+      await q('INSERT INTO esign.looks(account_id,logo,logo_width,logo_height) VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO UPDATE SET logo=excluded.logo,logo_width=excluded.logo_width,logo_height=excluded.logo_height',
+        [account,logo&&Buffer.from(logo.png),logo&&logo.width,logo&&logo.height]);
+    },
+    async readLogo(){return (await q('SELECT logo FROM esign.looks WHERE account_id=$1',[account])).rows[0]?.logo??null;},
     async findCustomer(reference){
       return (await q("SELECT data->>'customerId' AS id FROM esign.customers WHERE id=$1",[reference])).rows[0]?.id??null;
     },

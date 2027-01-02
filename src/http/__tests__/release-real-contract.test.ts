@@ -1,3 +1,4 @@
+import { drawPng } from '../../pdf/png-fixtures.js';
 import { createHmac,randomUUID } from 'node:crypto';
 import { expect,it } from 'vitest';
 import { z } from 'zod';
@@ -20,9 +21,9 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
       const operation=doc.paths[route.path.replace(/:(\w+)/g,'{$1}')][route.method.toLowerCase()];
       const headers:Record<string,string>={authorization:'Bearer '+token};
       if('idempotent' in route)headers['idempotency-key']=randomUUID();
-      if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':'application/json';
+      if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':name==='saveLogo'?'image/png':'application/json';
       const response=await fetch(base+path,{method:route.method,headers,
-        body:body===undefined?undefined:name==='uploadDocument'?Buffer.from(body as Uint8Array):JSON.stringify(body)});
+        body:body===undefined?undefined:name==='uploadDocument'||name==='saveLogo'?Buffer.from(body as Uint8Array):JSON.stringify(body)});
       expect(response.status,name).toBe(route.status);
       const declared=operation.responses[response.status];
       expect(declared,name).toBeDefined();
@@ -30,7 +31,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
       if(response.status===204){expect(await response.text()).toBe('');return null;}
       const contentType=response.headers.get('content-type')!.split(';')[0]!;
       expect(declared.content[contentType],name).toBeDefined();
-      if(contentType==='application/pdf')return new Uint8Array(await response.arrayBuffer());
+      if(contentType==='application/pdf'||contentType==='image/png')return new Uint8Array(await response.arrayBuffer());
       const json=await response.json();
       const validator=z.fromJSONSchema(declared.content[contentType].schema);
       expect(validator.safeParse(json).success,name).toBe(true);
@@ -40,6 +41,9 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const productKey=await service.keys.createKey({accountId:product.id,label:'Product',scopes:['accounts:manage'],expiresAt:null});
     await call('saveAccount',{accountReference:'customer-1'},{name:'Customer Ltd'},productKey.plaintext);
     const document=await call('uploadDocument',{},f.bytes);
+    await call('saveLook',{},{accentColor:'#FFD400'});
+    await call('saveLogo',{},drawPng(50,20,x=>[x,0,0,255]));
+    expect(await call('getLook')).toEqual({accentColor:'#ffd400',logo:{width:50,height:20}});
     await call('getDocument',{documentId:document.id});
     const content={name:'Lease',documentId:document.id,title:'Lease',roles:[{key:'tenant',label:'Tenant',order:1}],
       placement:{mode:'fields',fields:[{signer:'tenant',type:'signature',page:1,x:40,y:60,width:160,height:50}]}};
@@ -64,6 +68,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const placementToken=new URLSearchParams(link.hash.slice(1)).get('t')!;
     const placementView=await call('openPlacement',p,undefined,placementToken);
     await call('readPlacementDocument',p,undefined,placementToken);
+    await call('placementLogo',p,undefined,placementToken);
     await call('savePlacement',p,{revision:placementView.revision,placement:{mode:'signature_page'}},placementToken);
     await call('keepPlacement',p,undefined,placementToken);
     await call('sendRequest',p);
@@ -78,10 +83,14 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     await call('previewAnswers',p,{},signingToken);
     await call('submitSignature',p,{signature:{method:'typed',typedName:'Signer'},consent:{version:SIGNER_CONSENT_VERSION,accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate},signingToken);
     await until(async()=>{const value=await call('getRequest',p);return value.status==='completed'?value:undefined;});
-    await call('signingOutcome',p,undefined,signingToken);
+    // After signing, the same page shows what was recorded.
+    expect((await call('signingOutcome',p,undefined,signingToken)).look.logo).toEqual({width:50,height:20});
+    await call('signingLogo',p,undefined,signingToken);
     for(const file of ['original','presented','sealed','certificate','proof'])await call('readFile',{...p,file});
     const filesToken=createHmac('sha256',f.config.linkKey).update(r.id+'.'+r.signers[0].id+'.files').digest('base64url');
     await call('openFiles',p,undefined,filesToken);
+    await call('filesLogo',p,undefined,filesToken);
+    await call('deleteLogo');
     for(const file of ['sealed','certificate','proof'])await call('readSignedFile',{...p,file},undefined,filesToken);
     await call('listEvidence',p);
     const decline=await call('createRequest',{}, {...input,send:true});

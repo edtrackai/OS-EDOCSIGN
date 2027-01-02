@@ -8,7 +8,7 @@ import { API_ROUTES, SENDER_CONFIRMATION, type ApiRouteName, type ApiScope, type
 import { createClient, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { officeFixture, people, refused, words, finished, file } from './fixture.js';
 
-const everything: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage', 'templates:read', 'templates:write', 'sessions:create', 'sessions:create_manager', 'accounts:manage'];
+const everything: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage', 'templates:read', 'templates:write', 'sessions:create', 'sessions:create_manager', 'accounts:manage', 'look:manage'];
 
 /** Two pieces of software that use the same signing service, each with one key for all its customers. */
 async function products() {

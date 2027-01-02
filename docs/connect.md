@@ -363,6 +363,19 @@ signing_for(customer, "/v1/office-sessions/confirm", {"personId": str(user.id), 
 - A computer that was asleep for longer than that also has to open the screens again. Saved documents stay, and so do boxes that were placed but not saved, until the tab is closed.
 - Confirmations have a limit of their own: 600 each minute for a customer and 1200 for a key.
 
+## The logo and colour of your customer
+
+Each customer can have a logo and one colour, which their signers see on the pages and in the emails. Give your key the
+scope `look:manage` too, and send both from your server whenever they change:
+
+```python
+signing_call("PUT", "/v1/account/look", {"accentColor": "#174a80"}, {"X-Signing-Account": str(customer.id)})
+```
+
+The logo goes as it is, as a PNG of at most 200 kB and 600 by 200 pixels, with `Content-Type: image/png`, to
+`PUT /v1/account/look/logo`. Only send a logo that your customer chose and may use. A picture that cannot be used is
+refused with a sentence that you can show them. See [Logo and colour](../README.md#logo-and-colour).
+
 ## Before you go live
 
 - [ ] The key is only on your server, and each customer has their own `X-Signing-Account`.

@@ -18,10 +18,11 @@ const tenantTables={
   office_sessions:{values:"($1,$2,'{}')",update:true},
   customers:{values:"($1,$2,'{}')"},
   templates:{values:"($1,$2,'{}')",update:true},
+  looks:{columns:'(account_id,accent_color)',values:"($1,$2)",update:true},
   template_versions:{columns:'(account_id,template_id,version,data)',values:"($1,$2,1,'{}')"},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
-const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates']);
+const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates','looks']);
 test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator privilege case',async()=>{
   const f=await catalogueFixture();
   try{

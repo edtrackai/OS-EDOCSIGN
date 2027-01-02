@@ -355,6 +355,10 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/templates/{templateId}/archive` | templates:write |
 | `POST /v1/templates/{templateId}/restore` | templates:write |
 | `PUT /v1/accounts/{accountReference}` | accounts:manage |
+| `GET /v1/account/look` | look:manage |
+| `PUT /v1/account/look` | look:manage |
+| `PUT /v1/account/look/logo` | look:manage |
+| `DELETE /v1/account/look/logo` | look:manage |
 | `POST /v1/office-sessions` | sessions:create, and documents:write to open a PDF of your own |
 | `POST /v1/office-sessions/confirm` | sessions:create |
 | `POST /v1/office-sessions/end` | sessions:create |
@@ -363,15 +367,18 @@ The following are the machine endpoints. Braces mark path parameters.
 | `DELETE /v1/webhook-endpoints/{endpointId}` | webhooks:manage |
 | `POST /v1/webhook-endpoints/{endpointId}/rotate-secret` | webhooks:manage |
 | `GET /link/sign/{requestId}/outcome` | newest signing link (outcome only) |
+| `GET /link/sign/{requestId}/logo` | newest signing link (the sender's logo only) |
 | `GET /link/sign/{requestId}` | signing link |
 | `GET /link/sign/{requestId}/document` | signing link |
 | `POST /link/sign/{requestId}/answers` | signing link |
 | `POST /link/sign/{requestId}` | signing link |
 | `POST /link/sign/{requestId}/decline` | signing link |
+| `GET /link/place/{requestId}/logo` | placement link |
 | `GET /link/place/{requestId}` | placement link |
 | `GET /link/place/{requestId}/document` | placement link |
 | `PUT /link/place/{requestId}` | placement link |
 | `POST /link/place/{requestId}/keep` | placement link |
+| `GET /link/files/{requestId}/logo` | signed files link |
 | `GET /link/files/{requestId}` | signed files link |
 | `GET /link/files/{requestId}/{file}` | signed files link |
 | `GET /.well-known/esign-proof-keys.json` | public proof keys |
@@ -393,6 +400,25 @@ Without the field nobody is reminded. The office screens suggest every 3 days fo
 - Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. When the mail server refuses one, it is tried again a day later, and after further failures at the usual interval.
 - Each reminder that the mail server accepted is in the evidence and on the certificate. There is no webhook for it.
 - A mail server can send an email and still fail to say so, or the service can stop at that moment. So each person is tried at most 6 times in total, and never twice on one day.
+
+### Logo and colour
+
+An account can have a logo and one colour. People see them on every page for signing, placing boxes and downloading the
+finished files, in the office screens and in the emails. The key needs the scope `look:manage`:
+
+```sh
+curl -X PUT https://signing.example.com/v1/account/look \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d '{"accentColor":"#174a80"}'
+curl -X PUT https://signing.example.com/v1/account/look/logo \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: image/png" --data-binary @logo.png
+```
+
+- The logo is a PNG of at most 200 kB and 600 by 200 pixels. The service makes a new picture of it and keeps only that one.
+- Transparent parts are filled with white, or with a dark colour when the logo is easier to see on that. The same picture is used on light and dark screens.
+- Every colour can be used. Buttons have exactly that colour, with black or white letters. Links and lines get a darker or lighter tone of it where it would be hard to read.
+- The logo stands next to the name of the sender and never replaces it. Warnings, mistakes and the words that people agree to look the same for everybody, and the finished PDF and its certificate never have the logo.
+- A page or an email without its logo still works. Whoever sees a page sees only the logo of the account that sent it.
+- `{"accentColor":null}` takes the colour away, and `DELETE /v1/account/look/logo` the logo.
 
 ### Templates
 

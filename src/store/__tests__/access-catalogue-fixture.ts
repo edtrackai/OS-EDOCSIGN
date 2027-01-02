@@ -33,6 +33,7 @@ export async function catalogueFixture(){
         await admin.query('INSERT INTO esign.office_sessions VALUES($1,$2,$3)',[a,id,{...data,id,apiKeyId:a+'-key',createdAt,codeHash:id===a+'-session'?a+'-code':id,tokenHash:id===a+'-session'?a+'-token':null}]);
       // The same reference for both, as two products may have.
       await admin.query('INSERT INTO esign.customers VALUES($1,$2,$3)',[a,'customer-1',{customerId:a+'-customer'}]);
+      await admin.query('INSERT INTO esign.looks VALUES($1,$2,$3,1,1)',[a,'#174a80',Buffer.from(a)]);
       await admin.query('INSERT INTO esign.templates VALUES($1,$2,$3)',[a,a+'-template',{...data,reference:'shared'}]);
       await admin.query('INSERT INTO esign.template_versions VALUES($1,$2,1,$3)',[a,a+'-template',data]);
       await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,now(),$4)',[a,'document',a+'-deletion','fixture']);

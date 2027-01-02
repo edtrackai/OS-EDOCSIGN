@@ -16,6 +16,10 @@ export const LIMITS = {
   fields: 200,
   /** Base64 length of a drawn signature PNG data URL. */
   signatureImageChars: 1_000_000,
+  /** The logo of an account, as it is sent and as it is kept. */
+  logoBytes: 200_000,
+  logoWidth: 600,
+  logoHeight: 200,
   metadataKeys: 20,
   expiryDaysDefault: 14,
   expiryDaysMax: 90,
@@ -136,6 +140,8 @@ export const ApiScopeSchema = z.enum([
    * them. Every other call with such a key has to name the customer's account in `X-Signing-Account`.
    */
   'accounts:manage',
+  /** Choose the logo and the colour that people see on the pages and in the emails of an account. */
+  'look:manage',
 ]);
 export type ApiScope = z.infer<typeof ApiScopeSchema>;
 
@@ -151,6 +157,29 @@ export const CustomerAccountSchema = z.object({
   id: idSchema('account'), reference: AccountReferenceSchema, name: z.string(), createdAt: IsoInstantSchema,
 });
 export type CustomerAccount = z.infer<typeof CustomerAccountSchema>;
+
+// --- logo and colour of an account -------------------------------------------
+
+export const SaveLookSchema = z.object({
+  accentColor: z.string().regex(/^#[0-9A-Fa-f]{6}$/, 'Write the colour as # and six digits, such as #174a80').nullable()
+    .describe('Every colour can be used. Where it would be hard to read, the pages use a darker or lighter one. null takes it away.'),
+}).strict();
+export type SaveLookInput = z.infer<typeof SaveLookSchema>;
+/** As the service keeps it. What was transparent in the picture is filled, with a small edge, so this can be larger than what was sent. */
+export const LogoSizeSchema = z.object({ width: z.number().int().positive(), height: z.number().int().positive() });
+export const AccountLookSchema = z.object({ accentColor: z.string().nullable(), logo: LogoSizeSchema.nullable() });
+export type AccountLook = z.infer<typeof AccountLookSchema>;
+const ColourSchema = z.string().regex(/^#[0-9a-f]{6}$/);
+const LookColoursSchema = z.object({
+  button: ColourSchema, buttonText: ColourSchema,
+  /** For words and lines on a light and on a dark page. */
+  light: ColourSchema, dark: ColourSchema,
+});
+export type LookColours = z.infer<typeof LookColoursSchema>;
+/** What a page shows of the sending account. The logo has its own address, and its size is here to keep the room for it free. */
+export const LookSchema = z.object({ colours: LookColoursSchema.optional(), logo: LogoSizeSchema.optional() })
+  .describe('The logo and the colour of the account. Left out when it has neither.');
+export type Look = z.infer<typeof LookSchema>;
 
 // --- documents -------------------------------------------------------------
 
@@ -798,6 +827,7 @@ export const OfficeViewSchema = z.object({
   expiresAt: IsoInstantSchema,
   /** Only when the session was made with a `start`. */
   start: z.literal(true).optional(),
+  look: LookSchema.optional(),
 });
 export type OfficeView = z.infer<typeof OfficeViewSchema>;
 
@@ -922,6 +952,7 @@ export const PlacementViewSchema = z.object({
   placement: PlacementSchema,
   pages: z.array(PageInfoSchema),
   expiresAt: IsoInstantSchema,
+  look: LookSchema.optional(),
 });
 export type PlacementView = z.infer<typeof PlacementViewSchema>;
 
@@ -996,7 +1027,7 @@ export type SignedFile = z.infer<typeof SignedFileSchema>;
 /** A completed request's files are available to the named signer for 90 days after completion. */
 export const FilesViewSchema = z.object({
   title:z.string(), senderName:z.string(), signerName:z.string(), completedAt:IsoInstantSchema, expiresAt:IsoInstantSchema,
-  files:z.array(z.object({file:SignedFileSchema,size:z.number().int().positive(),sha256:Sha256Schema})),
+  files:z.array(z.object({file:SignedFileSchema,size:z.number().int().positive(),sha256:Sha256Schema})),look:LookSchema.optional(),
 });
 export type FilesView = z.infer<typeof FilesViewSchema>;
 
@@ -1070,6 +1101,7 @@ export const SigningOutcomeSchema = z.object({
   signedAt:IsoInstantSchema.nullable(),declinedAt:IsoInstantSchema.nullable(),
   requestStatus:RequestStatusSchema,endedAt:IsoInstantSchema.nullable(),
   completionFailed:z.boolean().describe('True only for a completing request with problem completion_failed or one ended by the operator after failed completion. False otherwise.'),
+  look:LookSchema.optional(),
 }).strict();
 export type SigningOutcome = z.infer<typeof SigningOutcomeSchema>;
 
@@ -1124,6 +1156,7 @@ export const SigningViewSchema = z.object({
   earlierAnswersSha256: Sha256Schema.optional(),
   consent: z.object({ version: ConsentVersionSchema, text: z.string() }),
   expiresAt: IsoInstantSchema,
+  look: LookSchema.optional(),
 });
 export type SigningView = z.infer<typeof SigningViewSchema>;
 

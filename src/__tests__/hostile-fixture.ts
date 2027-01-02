@@ -3,10 +3,11 @@ import { randomBytes, createHash } from 'node:crypto';
 import { expect } from 'vitest';
 import pg from 'pg';
 import { integration, until } from './integration-fixture.js';
+import { drawPng } from '../pdf/png-fixtures.js';
 import { openapi } from '../http/openapi.js';
 import { createClient, signFromLink } from '../../examples/outside-client/client.mjs';
 import {
-  API_ROUTES, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION,   SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, AnswersPreviewSchema, ANSWERS_CONSENT_VERSION, SigningOutcomeSchema, ProofSchema, TemplateSchema, TemplateSummarySchema, type ErrorCode,
+  API_ROUTES, AccountLookSchema, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION,   SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, AnswersPreviewSchema, ANSWERS_CONSENT_VERSION, SigningOutcomeSchema, ProofSchema, TemplateSchema, TemplateSummarySchema, type ErrorCode,
 } from '../contract/index.js';
 
 /** Small repeatable generator, so that a failure can be run again from its seed. */
@@ -78,6 +79,11 @@ export async function hostileService(product = false) {
     return { accountId: id, apiKey: key, client: createClient({ baseUrl: f.config.baseUrl, apiKey: key, account: REFERENCE }), account: REFERENCE, product: key };
   }
   const own = await side(), other = await side();
+  // The other side's logo and colour are as private as its texts.
+  const foreignColour = '#0b1e5' + randomBytes(1).toString('hex')[0], picture = (shade: number) => drawPng(40, 20, (x, y) => [shade, x * y % 251, x * 5, 255]);
+  await own.client.saveLogo(picture(1)); await own.client.saveLook('#a04000');
+  await other.client.saveLogo(picture(2)); await other.client.saveLook(foreignColour);
+  const foreignLogo = Buffer.from((await service.store.forAccount(other.accountId, tx => tx.readLogo()))!).toString('latin1');
   const as = (which: typeof own): Record<string, string> => ({ authorization: 'Bearer ' + which.apiKey, ...(which.account === undefined ? {} : { 'x-signing-account': which.account }) });
   const admin = new pg.Client({ connectionString: f.db.adminUrl });
   await admin.connect();
@@ -153,7 +159,7 @@ export async function hostileService(product = false) {
       const matching=f.logs.flatMap(line=>{try{const entry=JSON.parse(line);return entry.httpRequestId===requestId?[entry]:[];}catch{return [];}});
       throw new Error('Generated API failure '+JSON.stringify({context,requestId,matching}));
     }
-    for (const word of [MARKER, 'node_modules', '/src/', '/dist/', 'at async', 'SELECT ', 'esign.', f.db.role, ...secrets.slice(1)])
+    for (const word of [foreignColour, foreignLogo, MARKER, 'node_modules', '/src/', '/dist/', 'at async', 'SELECT ', 'esign.', f.db.role, ...secrets.slice(1)])
       if (answer.text.includes(word)) throw new Error('The answer contains a private marker: ' + context);
     if (route) {
       const codes = documented[route.path.replace(/:(\w+)/g, '{$1}')]?.[route.method.toLowerCase()]?.responses;
@@ -179,6 +185,7 @@ export async function hostileService(product = false) {
         SignatureRequestSchema.parse(body);
       if (['openPlacement','savePlacement','keepPlacement'].includes(route.name)) PlacementViewSchema.parse(body);
       if (route.name==='saveAccount') CustomerAccountSchema.parse(body);
+      if (['getLook','saveLook','saveLogo'].includes(route.name)) AccountLookSchema.parse(body);
       if (route.name==='openSigning') SigningViewSchema.parse(body);
       if (route.name==='previewAnswers') AnswersPreviewSchema.parse(body);
       if (route.name==='signingOutcome') SigningOutcomeSchema.parse(body);
@@ -207,6 +214,7 @@ type Service = Awaited<ReturnType<typeof hostileService>>;
 type Prepared = Awaited<ReturnType<Service['prepare']>>;
 
 const roles = [{ key: 'one', label: 'Signer', order: 1 }];
+const logo = drawPng(60, 20, (x, y) => [x * 4, y * 9, 90, x % 9 ? 255 : 0]);
 /** The PDF has its only words at the bottom. */
 export const blanks = [{ key: 'rent', label: 'Rent', kind: 'money', symbol: '£', boxes: [{ page: 1, x: 40, y: 200, width: 200, height: 20 }] }, { key: 'note', label: 'Note', kind: 'lines', required: false, boxes: [{ page: 1, x: 40, y: 240, width: 200, height: 60 }] }];
 export const values = { rent: '1250.50', note: 'Flat 4\nMain Street' };
@@ -230,6 +238,7 @@ function validBody(name: string, side: Prepared, g?: ReturnType<typeof generator
     case 'savePlacement': return {revision:0,placement:placed};
     case 'replacePlacement': return { placement: placed };
     case 'saveAccount': return { name: 'Customer Ltd' };
+    case 'saveLook': return { accentColor: g?.pick(['#0A7D55', null]) ?? '#0A7D55' };
     case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' },
       start: g?.chance(0.5) ? { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box, initials], inputs } }
         : { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
@@ -253,7 +262,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
   const routes = Object.entries(kind === 'api' ? API_ROUTES : LINK_ROUTES).map(([name, route]) => ({ name, method: route.method as string, path: route.path as string }));
   let own = await s.prepare(s.own, 'Own title'), foreign = await s.prepare(s.other, s.marker);
   let sent = 0, started=0;
-  for (const route of routes.filter(r=>['signingOutcome','openSigning','readSigningDocument','openPlacement','readPlacementDocument','savePlacement','keepPlacement','openFiles','readSignedFile','replacePlacement','previewAnswers','submitSignature'].includes(r.name))) {
+  for (const route of routes.filter(r=>['signingOutcome','signingLogo','placementLogo','filesLogo','openSigning','readSigningDocument','openPlacement','readPlacementDocument','savePlacement','keepPlacement','openFiles','readSignedFile','replacePlacement','previewAnswers','submitSignature'].includes(r.name))) {
     const placement=route.name==='replacePlacement'||route.path.includes('/place');
     const files=route.path.includes('/files');
     const path=route.path.replace(':requestId',placement?own.draft:files?own.completed:own.sent).replace(':file','proof');
@@ -269,14 +278,14 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       signers:[{key:'one',name:'Signer',email:'void@example.com',order:1}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},
     });
-    for(const name of ['createTemplate','listTemplates','getTemplate','createRequestFromTemplate','saveTemplate','archiveTemplate','restoreTemplate','uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','changeReminders','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
+    for(const name of ['createTemplate','listTemplates','getTemplate','createRequestFromTemplate','saveTemplate','archiveTemplate','restoreTemplate','uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','changeReminders','voidRequest','listEvidence','readFile','saveAccount','saveLook','saveLogo','getLook','deleteLogo','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
       const route=routes.find(r=>r.name===name)!;
       const requestId=name==='voidRequest'?draft.id:name==='readFile'?own.completed:own.draft;
       const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint).replace(':templateId',own.template.id).replace(':accountReference','customer-2');
-      const body=name==='uploadDocument'?s.f.bytes:validBody(name,own);
+      const body=name==='uploadDocument'?s.f.bytes:name==='saveLogo'?logo:validBody(name,own);
       const headers:Record<string,string>={...(name==='saveAccount'?{authorization:'Bearer '+s.own.product}:s.as(s.own)),'idempotency-key':'valid-'+name};
-      if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':'application/json';
-      const answer=await s.call(route.method,path,headers,body===undefined?undefined:name==='uploadDocument'?body as Uint8Array:JSON.stringify(body));
+      if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':name==='saveLogo'?'image/png':'application/json';
+      const answer=await s.call(route.method,path,headers,body===undefined?undefined:name==='uploadDocument'||name==='saveLogo'?body as Uint8Array:JSON.stringify(body));
       s.check(answer,'seed '+seed+' valid '+name,route);
       if(name==='resendRequest')expect(answer.status).toBe(429);
       else expect(answer.status,name).toBe(API_ROUTES[name as keyof typeof API_ROUTES].status);
@@ -315,6 +324,12 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       for (let n = g.int(30); n > 0; n--) bytes[g.int(bytes.length)] = g.int(256);
       body = g.chance(0.3) ? bytes.subarray(0, g.int(bytes.length)) : bytes;
       headers['content-type'] = g.chance(0.9) ? 'application/pdf' : g.pick(['text/plain', 'application/pdf; charset=x', 'multipart/form-data; boundary=x', '/']);
+    } else if (route.name === 'saveLogo') {
+      const bytes = Buffer.from(logo);
+      for (let n = g.int(4); n > 0; n--) bytes[g.int(bytes.length)] = g.int(256);
+      body = g.chance(0.2) ? bytes.subarray(0, g.int(bytes.length)) : g.chance(0.05) ? Buffer.alloc(300_000) : bytes;
+      headers['content-type'] = g.chance(0.9) ? 'image/png' : g.pick(['text/plain', 'image/svg+xml', 'image/png; charset=x', 'application/json', '/']);
+      if (g.chance(0.02)) headers['content-encoding'] = g.pick(['gzip', 'br', 'x']);
     } else if (route.method !== 'GET' && route.method !== 'DELETE' || g.chance(0.05)) {
       const valid = validBody(route.name, side, g);
       if (valid !== undefined || g.chance(0.1)) {

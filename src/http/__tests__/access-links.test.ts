@@ -6,15 +6,18 @@ import { accessFixture,request,token,sameRefusal,nonexistent,fileMatches,type Te
 type LinkCase={id:(a:Tenant)=>string;link:(a:Tenant)=>string;kind:'sign'|'place'|'files';body?:(a:Tenant)=>unknown;file?:boolean};
 const cases={
   signingOutcome:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign'},
+  signingLogo:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign'},
   openSigning:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign'},
   readSigningDocument:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign',file:true},
   submitSignature:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign',body:a=>({signature:{method:'typed',typedName:a.active.signers[0]!.name},consent:{version:SIGNER_CONSENT_VERSION,accepted:true},documentSha256:a.document.presentedSha256,printedDate:new Date().toISOString().slice(0,10)+' UTC'})},
   previewAnswers:{id:a=>a.active.id,link:a=>a.activeLink,kind:'sign',body:()=>({})},
   decline:{id:a=>a.declined.id,link:a=>a.declineLink,kind:'sign',body:()=>({reason:'Fixture decline'})},
+  placementLogo:{id:a=>a.draft.id,link:a=>a.placement.url,kind:'place'},
   openPlacement:{id:a=>a.draft.id,link:a=>a.placement.url,kind:'place'},
   readPlacementDocument:{id:a=>a.draft.id,link:a=>a.placement.url,kind:'place',file:true},
   savePlacement:{id:a=>a.draft.id,link:a=>a.placement.url,kind:'place',body:()=>({revision:0,placement:{mode:'signature_page'}})},
   keepPlacement:{id:a=>a.draft.id,link:a=>a.placement.url,kind:'place'},
+  filesLogo:{id:a=>a.finished.id,link:a=>a.files[0]!,kind:'files'},
   openFiles:{id:a=>a.finished.id,link:a=>a.files[0]!,kind:'files'},
   readSignedFile:{id:a=>a.finished.id,link:a=>a.files[0]!,kind:'files',file:true},
 } satisfies Record<LinkRouteName,LinkCase>;
@@ -58,6 +61,10 @@ test.skipIf(!databaseUrl)('every link route restricts tokens to the correct requ
           }
         }
         else if(c.file)await fileMatches(response,mine.active,'presented');
+        else if(['signingLogo','placementLogo','filesLogo'].includes(kind)){
+          expect(response.headers.get('content-type')).toBe('image/png');
+          expect(Buffer.from(await response.arrayBuffer()).equals(await t.keptLogo(mine))).toBe(true);
+        }
         else if(kind==='signingOutcome')expect(await response.json()).toMatchObject({title:mine.active.title,signerName:mine.active.signers[0]!.name,signerStatus:'invited',completionFailed:false});
         else if(kind==='previewAnswers')expect(await response.json()).toEqual({lines:[],issues:[]});
         else if(kind==='openSigning')expect((await response.json()).signerName).toBe(mine.active.signers[0]!.name);

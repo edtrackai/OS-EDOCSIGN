@@ -70,6 +70,12 @@ export function createClient({ baseUrl, apiKey, account }) {
     archiveTemplate: (id) => call('POST', `/v1/templates/${id}/archive`),
     restoreTemplate: (id) => call('POST', `/v1/templates/${id}/restore`),
     saveAccount: (reference, name) => call('PUT', `/v1/accounts/${encodeURIComponent(reference)}`, { json: { name } }),
+    /** One colour such as `#174a80`, or null to take it away. */
+    saveLook: (accentColor) => call('PUT', '/v1/account/look', { json: { accentColor } }),
+    getLook: () => call('GET', '/v1/account/look'),
+    /** `png` has the bytes of a PNG picture. */
+    saveLogo: (png) => call('PUT', '/v1/account/look/logo', { body: png, headers: { 'content-type': 'image/png' } }),
+    deleteLogo: () => call('DELETE', '/v1/account/look/logo'),
     createOfficeLink: (person, options = {}) => call('POST', '/v1/office-sessions', { json: { person, ...options } }),
     /** For a link made with `confirmEveryMinutes`: says that the person may go on, in the role they have now. */
     confirmOfficeSessions: (personId, role) => call('POST', '/v1/office-sessions/confirm', { json: { personId, role } }),

@@ -4,6 +4,7 @@ import { PDFDocument } from 'pdf-lib';
 import { expect } from 'vitest';
 import { integration, until } from '../../__tests__/integration-fixture.js';
 import { ApiScopeSchema, SENDER_CONFIRMATION, type ApiScope, type SignatureRequest } from '../../contract/index.js';
+import { drawPng } from '../../pdf/png-fixtures.js';
 import { signFromLink, sha256 } from '../../../examples/outside-client/client.mjs';
 
 const confirmation={version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'} as const;
@@ -62,11 +63,17 @@ export async function accessFixture() {
     const fromTemplate=(wanted:{id:string;version?:number}|{reference:string;version?:number})=>({template:wanted,senderName:'Sender',send:false,senderConfirmation:confirmation,
       people:[{role:'s0',name:label+' Person',email:label+'-from-template@example.com'}]});
     const endpoint=await account.client.addWebhook('https://example.com/'+label,['request.completed']);
-    return {...account,keys,document,input,draft,placement,sendDraft,voidDraft,active,activeLink,declined,declineLink,terminalDeclined,finished,files,expired,completing,voided,endpoint,template,templateInput,fromTemplate};
+    // Different on both sides, so that a page or a call with the wrong one is noticed.
+    const [width,accentColor]=label==='alpha'?[40,'#174a80']:[30,'#a04000'],logo=drawPng(width,20,()=>[200,width,90,255]),logoSize={width,height:20};
+    const saved=await request(f.config.baseUrl,'PUT','/v1/account/look/logo',keys['look:manage'],logo);
+    expect([saved.status,(await request(f.config.baseUrl,'PUT','/v1/account/look',keys['look:manage'],{accentColor})).status]).toEqual([200,200]);
+    return {...account,logo,logoSize,accentColor,keys,document,input,draft,placement,sendDraft,voidDraft,active,activeLink,declined,declineLink,terminalDeclined,finished,files,expired,completing,voided,endpoint,template,templateInput,fromTemplate};
   }
   try{
     const a=await seed('alpha'),b=await seed('beta');
-    return {f,admin,service,a,b,async close(){await admin.end();await f.close();}};
+    const keptLogo=async(of:{accountId:string})=>(await admin.query('SELECT logo FROM esign.looks WHERE account_id=$1',[of.accountId])).rows[0].logo as Buffer;
+    expect((await keptLogo(a)).equals(await keptLogo(b))).toBe(false);
+    return {f,admin,service,a,b,keptLogo,async close(){await admin.end();await f.close();}};
   }catch(error){await admin.end();await f.close();throw error;}
 }
 export type AccessFixture=Awaited<ReturnType<typeof accessFixture>>;
@@ -74,7 +81,7 @@ export type Tenant=AccessFixture['a'];
 
 export async function request(base:string,method:string,path:string,key:string,body?:unknown,idempotencyKey?:string){
   const binary=body instanceof Uint8Array;
-  return fetch(base+path,{method,headers:{authorization:'Bearer '+key,...(body===undefined?{}:{'content-type':binary?'application/pdf':'application/json'}),...(idempotencyKey?{'idempotency-key':idempotencyKey}:{})},body:body===undefined?undefined:binary?Buffer.from(body):JSON.stringify(body)}) as Promise<Omit<Response,'json'> & {json():Promise<any>}>;
+  return fetch(base+path,{method,headers:{authorization:'Bearer '+key,...(body===undefined?{}:{'content-type':binary?body[0]===137?'image/png':'application/pdf':'application/json'}),...(idempotencyKey?{'idempotency-key':idempotencyKey}:{})},body:body===undefined?undefined:binary?Buffer.from(body):JSON.stringify(body)}) as Promise<Omit<Response,'json'> & {json():Promise<any>}>;
 }
 export function token(link:string){return new URLSearchParams(new URL(link).hash.slice(1)).get('t')!;}
 export const nonexistent=(id:string)=>id.split('_')[0]+'_'+randomUUID().replaceAll('-','').slice(0,26);

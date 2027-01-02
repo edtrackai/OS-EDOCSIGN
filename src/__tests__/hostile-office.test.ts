@@ -101,7 +101,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       if (answer.status < 300) succeeded.add(name);
     }
     console.log('hostile office requests', JSON.stringify({ seed, sent: count, succeeded: [...succeeded].sort() }));
-    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'changeOfficeReminders', 'listOfficeEvidence', 'readOfficeFile'])
+    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'officeLogo', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'changeOfficeReminders', 'listOfficeEvidence', 'readOfficeFile'])
       expect(succeeded.has(name), name + ' never succeeded, so it was hardly tested').toBe(true);
     await s.stillWorks();
     expect(s.f.logs.filter(line => line.includes('unexpected_http_error'))).toEqual([]);

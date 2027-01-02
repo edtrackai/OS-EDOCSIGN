@@ -732,6 +732,15 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       await tx.updateRequest(r);
       return {url:pageUrl(baseUrl,'place',id,t),expiresAt:r.placementTokenExpiresAt};
     }),
+    async accountOfLink(page,id,t){
+      if(page==='files')return (await filesLink(id,t)).r.accountId;
+      if(page==='place')return link(id,t,page,async(_tx,r)=>r.accountId);
+      const account=required(await store.system.findAccountForRequest(id),'link_invalid');
+      const r=required(await store.forAccount(account,tx=>tx.getRequest(id)),'link_invalid');
+      // The link that still shows the outcome, which is the newest one.
+      if(!r.signerSecrets.some(sec=>matches(sec.outcomeTokenHash??null,t)))throw new EsignError('link_invalid');
+      return account;
+    },
     async signingOutcome(id,t){
       const account=required(await store.system.findAccountForRequest(id),'link_invalid');
       return store.forAccount(account,async tx=>{
