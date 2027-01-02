@@ -79,6 +79,7 @@ Its port|2525
 User name|signing@example.com
 Password for it|$mail_password
 Address that the emails|
+Do people sign in here|
 that will show the signing screens|
 Name of that software|My product
 Send a test email|operator@example.com
