@@ -16,7 +16,7 @@ it.skipIf(!databaseUrl)('queues one outcome per contacted signer, excluding the 
     if(j.kind!=='notify_outcome')throw new Error('Wrong job');
     expect(j.signerId).toBe(r.signers.find(s=>s.email!==f.messages[0]?.to.email&&s.order===1)?.id);
     await f.service.runNotifyOutcome(j);
-    expect(f.messages.at(-1)).toMatchObject({subject:'“Agreement <&>” will not be signed',text:'Hello Signer 1,\n\nSomebody declined to sign “Agreement <&>” from Sender. Nobody can sign it any more, and you do not need to do anything.'});
+    expect(f.messages.at(-1)).toMatchObject({subject:'“Agreement <&>” will not be signed',text:'Sent through a signing service.\n\nHello Signer 1,\n\nSomebody declined to sign “Agreement <&>” from Sender. Nobody can sign it any more, and you do not need to do anything.'});
     expect(f.messages.at(-1)?.to.email).not.toBe(f.messages[0]?.to.email);
   }finally{await f.db.close();}
 });
@@ -73,7 +73,7 @@ it.skipIf(!databaseUrl)('says that the time is over, and a long title does not f
     const {subject,text}=f.messages.at(-1)!;
     expect(r.status).toBe('in_progress');
     expect(subject).toBe('The time to sign “'+title.slice(0,59)+'…” is over');
-    expect(text).toBe('Hello Signer 0,\n\nNot everybody signed “'+title+'” from Sender in time. Nobody can sign it any more, and you do not need to do anything.');
+    expect(text).toBe('Sent through a signing service.\n\nHello Signer 0,\n\nNot everybody signed “'+title+'” from Sender in time. Nobody can sign it any more, and you do not need to do anything.');
   }finally{await f.db.close();}
 });
 

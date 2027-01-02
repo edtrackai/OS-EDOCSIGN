@@ -564,6 +564,11 @@ it('ignores an answer that comes after the page was written again, and asks once
     expect([asked,next.mock.calls.length,ui.screen.mock.calls.length]).toEqual([2,10,drawn]);
   }finally{vi.useRealTimers();}
 });
+it('shows a message without the many empty lines that would push the document away',async()=>{
+  const {call}=fakeLink();
+  await signing(async(name,body)=>name==='openSigning'?{...view,message:'One\n\n\n \u200c\n\u2800\n\r\nTwo\nThree'}:call(name,body));
+  expect(ui.elements.map(node=>node.textContent)).toContain('One\n\nTwo\nThree');
+});
 it('offers the copy without signatures only until the signed files are ready',async()=>{
   for(const [requestStatus,copy] of [['in_progress',true],['completing',true],['completed',false]] as const){
     resetUI();ui.buttons.clear();

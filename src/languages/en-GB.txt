@@ -569,13 +569,19 @@ email.invitation
   text: {sender} asks you to read and sign “{title}”. Please do it by {time} UTC.
 email.what_happens
   text: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
-email.not_checked
-  text: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
+email.not_expected
+  text: If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
 email.open
   text: Open the document to sign
 # {subject} is email.invitation_subject.
 email.reminder_subject
   text: Reminder: {subject}
+# The first line of every email to signers. Mail programs show it beside the subject.
+email.through
+  text: Sent through a signing service.
+# The same in the emails that ask somebody to sign.
+email.through_unchecked
+  text: Sent through a signing service. It has not checked the name of the sender.
 email.can_decline
   text: If you decline, the reminders stop.
 email.completed_subject

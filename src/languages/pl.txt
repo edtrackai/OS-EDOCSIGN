@@ -818,9 +818,9 @@ email.invitation
 email.what_happens
   English: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
   text: Link otwiera dokument, aby można było go najpierw przeczytać. Nic nie zostanie podpisane, dopóki nie potwierdzisz tego na końcu. Możesz tam również odmówić podpisu. Konto nie jest potrzebne.
-email.not_checked
-  English: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
-  text: Ta wiadomość pochodzi z serwisu do podpisywania dokumentów. Nazwę {sender} podał nadawca, a serwis jej nie sprawdził. Jeśli nie spodziewasz się tej prośby, najpierw zapytaj nadawcę, korzystając z numeru telefonu lub adresu e-mail, który już znasz.
+email.not_expected
+  English: If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
+  text: Jeśli nie spodziewasz się tej prośby, najpierw zapytaj nadawcę, korzystając z numeru telefonu lub adresu e-mail, który już znasz.
 email.open
   English: Open the document to sign
   text: Otwórz dokument do podpisu
@@ -828,6 +828,14 @@ email.open
 email.reminder_subject
   English: Reminder: {subject}
   text: Przypomnienie: {subject}
+# The first line of every email to signers. Mail programs show it beside the subject.
+email.through
+  English: Sent through a signing service.
+  text: Wysłano przez serwis do podpisywania dokumentów.
+# The same in the emails that ask somebody to sign.
+email.through_unchecked
+  English: Sent through a signing service. It has not checked the name of the sender.
+  text: Wysłano przez serwis do podpisywania dokumentów. Serwis nie sprawdził nazwy nadawcy.
 email.can_decline
   English: If you decline, the reminders stop.
   text: Po odmowie przypomnienia się skończą.

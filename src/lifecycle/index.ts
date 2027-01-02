@@ -421,36 +421,39 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   /** Emails are in the language that the signer chose last, and after the signature in the one that it was made in. */
   const sayTo=(s:Signer)=>languageOf(s)?.say??sayEnglish;
-  /** In the language of the signer, who is greeted first. What the sender wrote is always marked as theirs, line by line, so that nobody takes it for words of the service. */
-  interface Letter {subject:string;before:string;quoted?:string|null;after?:string}
-  const mail = async(r:StoredRequest,s:Signer,messageId:string,{subject,before,quoted,after=''}:Letter,url?:string,linkLabel=sayTo(s)('email.open'),signal?:AbortSignal,tries=1) => {
+  /** In the language of the signer, who is greeted first. What the sender wrote is marked as theirs, line by line, and stands below everything else. So it can neither pass for words of the service nor push them out of sight. */
+  interface Letter {top?:string;subject:string;words:string;quoted?:string|null}
+  const mail = async(r:StoredRequest,s:Signer,messageId:string,{top:through=sayTo(s)('email.through'),subject,words,quoted}:Letter,url?:string,linkLabel=sayTo(s)('email.open'),signal?:AbortSignal,tries=1) => {
     const {colours,logo:own}=await lookOf(r);
     // The picture may be why the first try failed, also when the server only said "later" or hung up. The email matters more.
     // A logo never stands alone either, also when the stored name has nothing in it that can be seen.
     const logo=tries===1&&canBeSeen(r.request.senderName)?own:null;
     // Mail programs need tables and sizes in the tags. The name stands next to the logo, also where pictures are blocked.
     const scale=logo&&Math.min(1,168/logo.width,44/logo.height);
-    const top=logo&&scale?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td><img src="cid:'+logoCid(messageId)+'" alt="" width="'+Math.round(logo.width*scale)+'" height="'+Math.round(logo.height*scale)+'" style="display:block"></td>'+
+    const top=logo&&scale?'<table lang="" role="presentation" cellpadding="0" cellspacing="0" border="0" style="overflow-wrap:anywhere;word-break:break-word"><tr><td><img src="cid:'+logoCid(messageId)+'" alt="" width="'+Math.round(logo.width*scale)+'" height="'+Math.round(logo.height*scale)+'" style="display:block"></td>'+
       '<td style="padding-left:12px">'+escapeHtml(r.request.senderName)+'</td></tr></table>':'';
     const link=(address:string)=>colours?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="'+colours.button+'" style="background:'+colours.button+';border:1px solid '+colours.light+';border-radius:5px">'+
       '<a href="'+address+'" style="display:inline-block;padding:10px 18px;color:'+colours.buttonText+';font-weight:bold;text-decoration:none">'+escapeHtml(linkLabel)+'</a></td></tr></table>':
       '<p><a href="'+address+'">'+escapeHtml(linkLabel)+'</a></p>';
     const greeting=canBeSeen(s.name)?sayTo(s)('email.greeting',{name:s.name}):sayTo(s)('email.greeting_alone');
-    const text=[greeting,before,...(quoted?[sayTo(s)('signing.sender_says')+'\n'+quoted.split(/\r\n|[\r\n\u2028\u2029]/).map(line=>'> '+line).join('\n')]:[]),...(after?[after]:[])].join('\n\n');
-    const html=(words:string)=>escapeHtml(words).replace(/\r\n|[\r\n\u2028\u2029]/g,'<br>'),block=(words:string)=>'<p style="overflow-wrap:anywhere;word-break:break-word">'+words+'</p>';
+    // Of many empty lines one stays.
+    const lines=(quoted??'').split(/\r\n|[\r\n\u2028\u2029]/).filter((line,i,all)=>canBeSeen(line)||i>0&&canBeSeen(all[i-1]!));
+    const text=[through,greeting,words,...(url?[url]:[]),...(quoted?[sayTo(s)('signing.sender_says')+'\n'+lines.map(line=>'> '+line).join('\n')]:[])].join('\n\n');
+    const html=(words:string)=>escapeHtml(words).replaceAll('\n','<br>'),block=(words:string)=>'<p style="overflow-wrap:anywhere;word-break:break-word">'+words+'</p>';
     const paragraphs=(words:string)=>words.split('\n\n').filter(Boolean).map(each=>block(html(each))).join('');
-    const written=block(html(greeting))+paragraphs(before)+(quoted?block(html(sayTo(s)('signing.sender_says')))+
-      '<blockquote lang="" dir="auto" style="margin:0 0 1em;padding-left:12px;border-left:4px solid #68737f;overflow-wrap:anywhere;word-break:break-word">'+html(quoted)+'</blockquote>':'')+
-      paragraphs(after)+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':''),language=languageOf(s);
+    const written=block(html(greeting))+paragraphs(words)+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':'')+
+      (quoted?block(html(sayTo(s)('signing.sender_says')))+'<blockquote lang="" dir="auto" style="margin:0 0 1em;padding-left:12px;border-left:4px solid #68737f;overflow-wrap:anywhere;word-break:break-word">'+html(lines.join('\n'))+'</blockquote>':''),language=languageOf(s);
     const trial=Boolean(language?.draft);
+    // Above everything that is from the sender, also above the logo and the name beside it.
+    const letter=(logo:string)=>{const all='<p style="margin:0 0 1em;font-size:13px">'+escapeHtml(through)+'</p>'+logo+written;return language?(trial?'<p lang="'+ENGLISH+'">'+DRAFT_EMAIL+'</p>':'')+'<div lang="'+language.code+'">'+all+'</div>':all;};
     const message={
       messageId,to:{name:s.name,email:s.email},subject,
-      text:(trial?DRAFT_EMAIL+'\n\n':'')+(url?text+'\n\n'+url:text),
+      text:(trial?DRAFT_EMAIL+'\n\n':'')+text,
       // Links, hashes and long words break, so that a phone never has to show a page wider than its screen.
-      html:language?(trial?'<p lang="'+ENGLISH+'">'+DRAFT_EMAIL+'</p>':'')+'<div lang="'+language.code+'">'+written+'</div>':written,
+      html:letter(''),
     };
     if(!logo)return mailer.send(message,signal);
-    try{await mailer.send({...message,html:top+message.html,logo:logo.png},signal);}
+    try{await mailer.send({...message,html:letter(top),logo:logo.png},signal);}
     catch(error){
       // The mail server read this email and refused it for good, so nobody got it. Without the picture it may pass.
       const {code,responseCode}=mailDiagnostic(error);
@@ -465,9 +468,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const invitationSubject=(r:StoredRequest,s:Signer)=>sayTo(s)('email.invitation_subject',{title:short(r.request.title,45),sender:short(r.request.senderName,40)});
   const invitationLetter=(r:StoredRequest,s:Signer,reminder=false):Letter=>{
     const say=sayTo(s),sender=r.request.senderName,subject=invitationSubject(r,s);
-    return {subject:reminder?say('email.reminder_subject',{subject}):subject,before:say('email.invitation',{title:r.request.title,sender,time:spokenTime(s,r.request.expiresAt!)}),quoted:r.request.message,
-      // Last, right above the link. The name is from the sender, and somebody could take the one of a bank.
-      after:[say('email.what_happens')+(reminder?' '+say('email.can_decline'):''),say('email.not_checked',{sender})].join('\n\n')};
+    // The sender chose the name, and it could be the one of a bank. Said first, so that no long name, title or message pushes it away and mail programs show it beside the subject.
+    return {top:say('email.through_unchecked'),subject:reminder?say('email.reminder_subject',{subject}):subject,quoted:r.request.message,
+      words:[say('email.invitation',{title:r.request.title,sender,time:spokenTime(s,r.request.expiresAt!)}),say('email.what_happens')+(reminder?' '+say('email.can_decline'):''),say('email.not_expected')].join('\n\n')};
   };
   const spokenTime=(s:Signer,at:string)=>new Intl.DateTimeFormat(languageOf(s)?.code??ENGLISH,{timeZone:'UTC',numberingSystem:'latn',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(at));
   const codedValues=(values:Values={}):SignatureRequest['warnings']=>Object.entries(values).flatMap(([blank,value])=>{
@@ -1138,9 +1141,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(linkAvailable&&!url)throw new EsignError('unavailable');
         const values={title:r.request.title,sender:r.request.senderName};
         // The fingerprints of the files stand on the certificate and in the proof, and not here.
-        const before=say(ending,values)+(completed?'\n\n'+(url?say('email.download_by',{time:spokenTime(s,sec.filesTokenExpiresAt!)}):say('email.link_expired')):'');
+        const words=say(ending,values)+(completed?'\n\n'+(url?say('email.download_by',{time:spokenTime(s,sec.filesTokenExpiresAt!)}):say('email.link_expired')):'');
         const subject=say(completed&&!url?'email.finished_subject':title,{title:short(values.title,60)});
-        await mail(r,s,messageId,{subject,before},url,say('email.download'),signal,tries);
+        await mail(r,s,messageId,{subject,words},url,say('email.download'),signal,tries);
         await store.forAccount(j.accountId,async tx=>{
           const current=await tx.lockRequest(j.requestId);
           const signer=current?.request.signers.find(person=>person.id===j.signerId);

@@ -93,6 +93,12 @@ export function sameName(a,b) {
   return fold(a) === fold(b);
 }
 
+/** What the sender wrote. Of many empty lines one stays, like in the emails, so that they push nothing out of sight. */
+export function withoutGaps(text) {
+  const seen = line => /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}\u2800]/u.test(line ?? '');
+  return text.split(/\r\n|[\r\n\u2028\u2029]/).filter((line, i, all) => seen(line) || i > 0 && seen(all[i - 1])).join('\n');
+}
+
 export function printableTime(value) {
   return new Date(value).toLocaleString(language(),{dateStyle:'medium',timeStyle:'short',timeZone:'UTC',numberingSystem:'latn'}) + ' UTC';
 }

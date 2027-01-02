@@ -134,6 +134,17 @@ check('an account without a look has pages as before', async () => {
   await page.close();
 });
 
+check('a name without spaces beside the logo makes no email wider than a phone, and our sentence stays at the top', async () => {
+  await b.client.saveLogo(await wide());
+  const document = await b.client.uploadPdf(b.pdf.buffer, 'agreement.pdf'), name = 'W'.repeat(200);
+  await b.client.createRequest({ documentId: document.id, title: name, senderName: name, message: 'x\n'.repeat(900), signers: [{ key: 'a', name: 'W'.repeat(40), email: 'limits@example.com', order: 1 }], senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'S' } } as never);
+  const mail = await until(() => b.f.mail.find(each => each.to.email === 'limits@example.com')), letter = await b.browser.newPage({ viewport: { width: 320, height: 500 } });
+  await letter.setContent('<!doctype html>' + mail.html.replace('cid:' + logoCid(mail.messageId), 'data:image/png;base64,' + Buffer.from(mail.logo!).toString('base64')));
+  const bottom = (await letter.getByText('It has not checked the name of the sender.').boundingBox())!;
+  expect([await letter.evaluate('document.documentElement.scrollWidth'), bottom.y + bottom.height < 80]).toEqual([320, true]);
+  await letter.close();
+});
+
 check('no email is wider than a phone, with a look and without', async () => {
   for (const [name, dressed] of [['narrow-plain', false], ['narrow-look', true]] as const) {
     if (dressed) { await b.client.saveLogo(await wide()); await b.client.saveLook('#0b5d4e'); } else { await b.client.deleteLogo(); await b.client.saveLook(null); }

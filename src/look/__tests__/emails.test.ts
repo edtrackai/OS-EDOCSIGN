@@ -20,7 +20,7 @@ test.skipIf(!databaseUrl)('an email without a look has no logo, no button and no
     const link = await until(() => f.mailbox('plain@example.com')), mail = f.mail[0]!;
     const words = mail.text.slice(0, -link.length - 2);
     expect(Object.keys(mail)).toEqual(['messageId', 'to', 'subject', 'text', 'html']);
-    expect(mail.html).toBe(`${words.split('\n\n').map(part => `<p style="overflow-wrap:anywhere;word-break:break-word">${part}</p>`).join('')}<p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
+    expect(mail.html).toBe(`<p style="margin:0 0 1em;font-size:13px">Sent through a signing service. It has not checked the name of the sender.</p>${words.split('\n\n').slice(1).map(part => `<p style="overflow-wrap:anywhere;word-break:break-word">${part}</p>`).join('')}<p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
     expect(Object.keys(mailOptions('sender@example.com', mail))).toEqual(['from', 'to', 'subject', 'text', 'html', 'messageId', 'disableFileAccess', 'disableUrlAccess']);
   } finally { await f.close(); }
 }, 30_000);
@@ -160,7 +160,8 @@ test.skipIf(!databaseUrl)('a mail server that refuses the picture gets the email
     const [good] = await attempts('ada', 1);
     // One letter with its text, and beside that the picture inside it.
     expect(good!.body).toMatch(/multipart\/alternative[^]*text\/plain[^]*multipart\/related[^]*text\/html[^]*image\/png/);
-    expect(good!.body).toContain('cid:' + good!.body.match(/Content-Id: <([0-9a-f]{32}@logo)>/i)![1]);
+    // Long lines are broken on the way, in any place.
+    expect(good!.body.replaceAll('=\r\n', '').replaceAll('=\n', '')).toContain('cid:' + good!.body.match(/Content-Id: <([0-9a-f]{32}@logo)>/i)![1]);
     expect(good!.body).toMatch(/Content-Disposition: inline/i);
     const both = await attempts('no-pictures', 2);
     expect(both.map(each => [each.answer, each.body.includes('image/png'), each.body.includes('cid:')])).toEqual([['554 Content refused', true, true], ['250 OK', false, false]]);
