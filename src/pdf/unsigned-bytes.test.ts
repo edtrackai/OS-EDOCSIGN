@@ -6,7 +6,7 @@ import { cases } from './certificate-cases.js';
 import { engine, instant } from './fixtures.js';
 
 // The sealed PDFs are from the code before it could sign PDFs. Without a signing certificate nothing may change.
-// The certificates are from 0.10.0, which gave them a new layout.
+// The certificates are from 0.9.0, which gave them a new layout.
 const before = {
   signature_page: { sealed: 'd7e19047237c58f06dd8a5bf7a0b5176a23023995dd46d35b36bbb02573a49fe', certificate: '06fe24697dd4c00b2682127d40a2d92164c5d1b9301260c2156b197cd0d56b56' },
   fields: { sealed: '6ead57559d9bb41fe96a09f71dbe8a15dc3ebdc5189167121672d943d846a0b1', certificate: 'e282ea0ec9436b251803f3523fec985f8cd98fb47ae5ad4e946201ca84215978' },

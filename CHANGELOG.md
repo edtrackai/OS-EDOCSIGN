@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.10.0
+## 0.9.0
 
 - The page for signing is made for phones first. The document comes first, and a bar at the bottom always says what is next and takes people there. It never signs and never ticks anything.
 - Pressing a box on the document opens its field, and "Show" goes back to the box. On a wide screen the document stands beside the form and stays there while the form is scrolled.
