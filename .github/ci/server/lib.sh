@@ -117,6 +117,13 @@ install_first() { # Starts the service with own certificates and one product
   product_key
 }
 
+# Makes the daily backup forget today and look again.
+daily_again() {
+  rm -f "$folder"/backups/daily-*.backup
+  for day in "$@"; do echo old >"$folder/backups/daily-202601${day}t020000z.backup"; done
+  docker restart osedocsign-backup-1 >/dev/null
+}
+
 # Removes everything of an installation, like the loss of the server.
 lose_server() { # PROJECT [with-folder]
   docker ps --all --quiet --filter "label=com.docker.compose.project=$1" | xargs -r docker rm --force >/dev/null

@@ -50,9 +50,15 @@ free=$(df -PB1 "$space/disk" | awk 'NR==2 {print $4}')
 fallocate -l $((free - 60 * 1048576)) "$space/disk/filler"
 refuses 'Not enough space for a backup' server backup
 ls "$folder/backups" | diff "$space/backups" - || wrong 'a backup was removed'
+daily_again
+timeout 60 bash -c "until [ -s '$folder/backups/last-problem.txt' ]; do sleep 1; done"
+server status 2>&1 | tee "$space/status"
+grep -A3 'THE LAST DAILY BACKUP DID NOT WORK' "$space/status" | grep 'Not enough space'
 client same first
 rm "$space/disk/filler"
 server backup
+daily_again
+timeout 60 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null && [ ! -e '$folder/backups/last-problem.txt' ]; do sleep 1; done"
 
 step 'Settings are lost, the database is there: no new keys'
 mv "$folder/settings" "$space/settings"

@@ -53,6 +53,17 @@ step 'The daily backup'
 timeout 150 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 2; done"
 server backup
 server status | grep 'Last good backup'
+# The hour of the day must not matter here: with no daily one at all it starts at once.
+daily_again
+timeout 60 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 1; done"
+hour=$(date -u +%-H)
+if ((hour >= 2)); then
+  daily_again {10..25}
+  timeout 60 bash -c "until [ ! -e '$folder/backups/daily-20260112t020000z.backup' ]; do sleep 1; done"
+  [ "$(find "$folder/backups" -name 'daily-*' | wc -l)" = 14 ] || wrong 'not the newest 14 daily backups were kept'
+  [ -e "$folder/backups/daily-20260125t020000z.backup" ] || wrong 'a newer one was removed'
+  rm "$folder"/backups/daily-202601*
+fi
 printf 'a password for the export\n' >"$space/password"
 cat "$space/password" >>"$secrets"
 server export --password-file "$space/password"
