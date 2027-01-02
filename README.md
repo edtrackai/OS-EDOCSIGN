@@ -52,7 +52,7 @@ Not included:
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Screens for operators, who use the command line. Registration by oneself, or sign-in with Microsoft or Google. [People can sign in here](#people-who-sign-in-here) with an email address that somebody added, or your software signs them in.
 - Reminders by text message. They go out by email.
-- Languages other than English.
+- Translations that people have confirmed. Polish and Romanian are there as [drafts](docs/translating.md) for the people who sign, and can be tried on your own computer only. Everything else is in English.
 - The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
 - Outcome notices to people who were never contacted about a request. An invitation skipped before its sending attempt is recorded does not count as contact. Once the sending attempt is recorded, delivery may have begun and the person can receive an outcome notice.
@@ -207,7 +207,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.14.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.15.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install
@@ -452,6 +452,10 @@ Without the field nobody is reminded. The office screens suggest every 3 days fo
 
 People who sign can read the page and the emails in another language than English, when the operator has switched it on with
 `SIGNING_LANGUAGES`. Without that setting nothing changes. The document, its title, your message and your questions are never translated.
+
+There are two languages so far, Polish (`pl`) and Romanian (`ro`), both as **drafts that nobody has confirmed**. On a real address the service does not use a draft:
+it writes `signing_language_not_confirmed` to its log and goes on in English. With `BASE_URL` on your own computer a draft can be tried, and every page says that it
+is one. [Translating for people who sign](docs/translating.md) says how a language is corrected, confirmed or added.
 
 - `signers[].language` when a request is made, for example `"language":"pl"`. With a template, it stands with the person in `people` or `extraPeople`.
 - `PUT /v1/account/language` with `{"language":"pl"}` sets it for every new request that does not say another one. The key needs the scope `look:manage`. `GET /v1/account/language` also lists the languages that are switched on. `en-GB` is English.
@@ -743,7 +747,7 @@ of importance for your own use case:
    computer, and arrange monitoring, disk capacity and recovery. Without the script they
    must also configure TLS and database backups.
 6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no delegation, and there are no approval roles. The API caller can resend invitations. Completed signers receive private file links.
-7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
+7. Language and accessibility. People who sign can have [other languages](#languages) once somebody has confirmed a translation; nobody has yet. The office screens, the pages and emails for signing in, the page for placing boxes and the certificate are in English only. There is no certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 
 ### Production deployment example
