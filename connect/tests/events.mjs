@@ -83,7 +83,7 @@ async function check(program) {
   const other = mkdtempSync('dist/events/file-');
   writeFileSync(other + '/.osedocsign-example', '');
   await refuses(other, 'a file where the folder should be', /\.osedocsign-example/);
-  if (language === 'php') await refuses('', 'no home folder', /finds no home folder/);
+  if (language === 'php') await refuses('/no-such-folder', 'no home folder', /finds no home folder/);
   if (linux) {
     const open = mkdtempSync('dist/events/open-');
     mkdirSync(open + '/.osedocsign-example');
