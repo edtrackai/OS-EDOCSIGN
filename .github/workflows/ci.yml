@@ -123,6 +123,30 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec vitest run "$TEST_FILE"
 
+  signed-pdfs:
+    name: signed PDFs in pyHanko and poppler
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SIGNED_SAMPLES: ${{ github.workspace }}/dist/signed-samples
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the two checkers
+        run: |
+          sudo install -m 644 .github/ci/apt.conf /etc/apt/apt.conf.d/99-ci-slow-mirror
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y poppler-utils
+          python3 -m venv /tmp/pyhanko
+          /tmp/pyhanko/bin/pip install --quiet pyhanko==0.38.3 pyhanko-certvalidator==0.33.2
+      - run: pnpm exec vitest run src/pdf-signature/__tests__/samples.test.ts
+      - run: /tmp/pyhanko/bin/python .github/ci/check-signed-pdfs.py "$SIGNED_SAMPLES"
+
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 10
