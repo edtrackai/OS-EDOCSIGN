@@ -53,6 +53,8 @@ it('finds every kind of damage in the stored documents, and wrong keys', async (
 });
 
 it('keeps work waiting while nothing may go out, and shows who would get it', async () => {
+  // The emails about the document before must have left.
+  await until(async () => (await waiting())[0]!.startsWith('0 emails, 0 ') || undefined);
   await f.stop(service);
   service = await f.start(false);
   const { client } = await f.account(service);

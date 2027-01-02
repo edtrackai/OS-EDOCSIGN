@@ -11,7 +11,8 @@ const baseUrl = process.env.BASE_URL;
 const publicUrl = 'https://signing.example.com';
 const [command, name, more] = process.argv.slice(2);
 const file = `${process.env.SPACE}/${name}.json`;
-const client = createClient({ baseUrl, apiKey: (await readFile(`${process.env.SPACE}/key`, 'utf8')).trim(), account: 'customer-1' });
+const apiKey = (await readFile(`${process.env.SPACE}/key`, 'utf8')).trim();
+const client = createClient({ baseUrl, apiKey, account: 'customer-1' });
 
 async function until(what, read) {
   for (let attempt = 0; attempt < 120; attempt++) {
@@ -33,7 +34,7 @@ async function invitation(id) {
   }
 }
 async function send() {
-  await client.saveAccount('customer-1', 'Customer Ltd');
+  await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
   const pdf = await PDFDocument.create();
   pdf.addPage().drawText('Document ' + name);
   const document = await client.uploadPdf(await pdf.save(), name + '.pdf');
