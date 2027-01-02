@@ -13,7 +13,13 @@ import { learn, speak, words } from './words.js';
 /** What a box is for. For what signers fill in, that is the question in quotation marks. */
 const typeOf=box=>['signature','name','date','initials'].includes(box.type)?words('box.'+box.type):box.type;
 
+/** How long the page waits before it looks again whether the files are ready. Two minutes together, and then it stops. */
+const PAUSES=[2,3,5,8,12,15,20,25,30];
+let waiting=0,timer;
+/** Ends the watch that is there, also when its answer is still on the way. There is never more than one. */
+const stopWatch=()=>{clearTimeout(timer);return ++waiting;};
 export async function signing(call) {
+  stopWatch();
   const terminalKey=scopedKey('signing-result'),uncertainKey=scopedKey('uncertain-actions'),pendingKey=scopedKey('pending-signing-action'),draftKey=scopedKey('signature-draft');
   const restored=readTab(uncertainKey,[]);
   let outcome=mutationOutcome(Array.isArray(restored)?restored:[]);
@@ -24,15 +30,45 @@ export async function signing(call) {
   }
   const hadAttempt=Boolean(readTab(terminalKey)||outcome.snapshot().length);
   function clearOutcome(){outcome=mutationOutcome();writeTab(terminalKey,null);writeTab(pendingKey,null);writeTab(uncertainKey,null);}
-  /** `more` adds what else belongs on the page. */
+  /** `more` adds what else belongs on the page while nobody can get the signed files. */
   function showCurrent(result,more=()=>{}){
+    stopWatch();
     const presentation=outcomePresentation(result);
     clearOutcome();
     if(!presentation)return false;
     writeTab(draftKey,null);writeTab(terminalKey,result.signerStatus==='signed'?'submitSignature':result.signerStatus==='declined'?'decline':null);
-    screen(presentation.title,presentation.message);more();
+    screen(presentation.title,presentation.message);
+    if(result.requestStatus==='completing'&&!result.completionFailed)watch(result,more);
+    if(result.requestStatus!=='completed')more();
     // Only for this window. Emails use the language of the signature.
     showLanguages(async code=>{await speak(code);showCurrent(result,more);return '';});return true;
+  }
+  /** Looks by itself until the files are ready. The page changes only when there is something new, so nobody is disturbed. */
+  function watch(before,more){
+    const mine=stopWatch();let pauses=0,asking=false;
+    const again=button(words('outcome.check_again'),content,()=>look(true)),answer=element('p','',content);
+    answer.setAttribute('role','status');
+    async function look(byHand){
+      if(asking)return;
+      asking=true;clearTimeout(timer);
+      if(byHand){answer.textContent='';again.setAttribute('aria-disabled','true');pauses=0;}
+      const now=await call('signingOutcome').catch(()=>null);
+      // Meanwhile the page can show something else, for example another language.
+      if(mine!==waiting)return;
+      asking=false;again.setAttribute('aria-disabled','false');
+      if(now&&(now.requestStatus!==before.requestStatus||now.completionFailed!==before.completionFailed)){
+        // Whoever is choosing a language stays there. Everybody else is told at the top.
+        const chosen=document.activeElement?.closest?.('#languages')&&document.activeElement;
+        showCurrent(now,more);chosen&&chosen.focus();return;
+      }
+      if(byHand)answer.textContent=words(now?'outcome.not_ready':'outcome.not_reached');
+      next();
+    }
+    function next(){
+      if(pauses<PAUSES.length)timer=setTimeout(()=>look(false),PAUSES[pauses++]*1000);
+      else answer.textContent=words('outcome.takes_long');
+    }
+    next();
   }
   function unavailableOutcome(error){
     showLanguages();

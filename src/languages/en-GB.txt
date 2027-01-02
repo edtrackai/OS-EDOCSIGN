@@ -121,17 +121,25 @@ outcome.other_declined_at
 outcome.completed
   text: Document completed
 outcome.files_ready
-  text: Your signed files were ready. Ask the sender if the email with the files does not arrive.
+  text: The signed files are ready. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
 outcome.files_ready_at
-  text: Your signed files were ready on {time}. Ask the sender if the email with the files does not arrive.
+  text: The signed files were ready on {time}. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
 outcome.signature_recorded
   text: Signature recorded
 outcome.no_pdf_yet
   text: Everyone has signed, but the signed PDF could not be produced yet. You do not need to sign again. Contact the sender for more information.
 outcome.preparing
-  text: Everyone has signed. The files are being prepared.
+  text: Everyone has signed. The files are being prepared. You will get an email with a link to them, so you can close this page.
+outcome.check_again
+  text: Check again
+outcome.not_ready
+  text: Not ready yet. Please try again in a moment.
+outcome.not_reached
+  text: The service cannot be reached. Please try again in a moment.
+outcome.takes_long
+  text: This takes longer than usual. You do not have to wait here.
 outcome.waiting
-  text: Waiting for other signers.
+  text: Waiting for other signers. When everyone has signed, you will get an email with a link to the signed files. You can close this page.
 outcome.unavailable
   text: Outcome unavailable
 outcome.not_found

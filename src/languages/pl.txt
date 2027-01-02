@@ -168,11 +168,11 @@ outcome.completed
   English: Document completed
   text: Dokument gotowy
 outcome.files_ready
-  English: Your signed files were ready. Ask the sender if the email with the files does not arrive.
-  text: Twoje podpisane pliki były gotowe. Jeśli wiadomość z plikami nie nadejdzie, zapytaj nadawcę.
+  English: The signed files are ready. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
+  text: Podpisane pliki są gotowe. Każda osoba podpisująca dostaje e-mail z linkiem do nich. Jeśli nie nadejdzie, sprawdź folder ze spamem lub zapytaj nadawcę.
 outcome.files_ready_at
-  English: Your signed files were ready on {time}. Ask the sender if the email with the files does not arrive.
-  text: Twoje podpisane pliki były gotowe: {time}. Jeśli wiadomość z plikami nie nadejdzie, zapytaj nadawcę.
+  English: The signed files were ready on {time}. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
+  text: Podpisane pliki były gotowe: {time}. Każda osoba podpisująca dostaje e-mail z linkiem do nich. Jeśli nie nadejdzie, sprawdź folder ze spamem lub zapytaj nadawcę.
 outcome.signature_recorded
   English: Signature recorded
   text: Podpis zapisany
@@ -180,11 +180,23 @@ outcome.no_pdf_yet
   English: Everyone has signed, but the signed PDF could not be produced yet. You do not need to sign again. Contact the sender for more information.
   text: Wszyscy podpisali, ale nie udało się jeszcze utworzyć podpisanego pliku PDF. Nie musisz podpisywać ponownie. Więcej informacji uzyskasz od nadawcy.
 outcome.preparing
-  English: Everyone has signed. The files are being prepared.
-  text: Wszyscy podpisali. Pliki są przygotowywane.
+  English: Everyone has signed. The files are being prepared. You will get an email with a link to them, so you can close this page.
+  text: Wszyscy podpisali. Pliki są przygotowywane. Dostaniesz e-mail z linkiem do nich, więc możesz zamknąć tę stronę.
+outcome.check_again
+  English: Check again
+  text: Sprawdź ponownie
+outcome.not_ready
+  English: Not ready yet. Please try again in a moment.
+  text: Jeszcze nie są gotowe. Spróbuj ponownie za chwilę.
+outcome.not_reached
+  English: The service cannot be reached. Please try again in a moment.
+  text: Nie można połączyć się z serwisem. Spróbuj ponownie za chwilę.
+outcome.takes_long
+  English: This takes longer than usual. You do not have to wait here.
+  text: To trwa dłużej niż zwykle. Nie musisz tu czekać.
 outcome.waiting
-  English: Waiting for other signers.
-  text: Czekamy na podpisy innych osób.
+  English: Waiting for other signers. When everyone has signed, you will get an email with a link to the signed files. You can close this page.
+  text: Czekamy na podpisy innych osób. Gdy wszyscy podpiszą, dostaniesz e-mail z linkiem do podpisanych plików. Możesz zamknąć tę stronę.
 outcome.unavailable
   English: Outcome unavailable
   text: Wynik jest niedostępny

@@ -168,11 +168,11 @@ outcome.completed
   English: Document completed
   text: Document finalizat
 outcome.files_ready
-  English: Your signed files were ready. Ask the sender if the email with the files does not arrive.
-  text: Fișierele dumneavoastră semnate erau gata. Întrebați expeditorul dacă nu primiți e-mailul cu fișierele.
+  English: The signed files are ready. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
+  text: Fișierele semnate sunt gata. Fiecare semnatar primește un e-mail cu un link către ele. Dacă nu ajunge, căutați în dosarul de spam sau întrebați expeditorul.
 outcome.files_ready_at
-  English: Your signed files were ready on {time}. Ask the sender if the email with the files does not arrive.
-  text: Fișierele dumneavoastră semnate erau gata la {time}. Întrebați expeditorul dacă nu primiți e-mailul cu fișierele.
+  English: The signed files were ready on {time}. Every signer gets an email with a link to them. If it does not arrive, look among the unwanted emails, or ask the sender.
+  text: Fișierele semnate au fost gata la {time}. Fiecare semnatar primește un e-mail cu un link către ele. Dacă nu ajunge, căutați în dosarul de spam sau întrebați expeditorul.
 outcome.signature_recorded
   English: Signature recorded
   text: Semnătură înregistrată
@@ -180,11 +180,23 @@ outcome.no_pdf_yet
   English: Everyone has signed, but the signed PDF could not be produced yet. You do not need to sign again. Contact the sender for more information.
   text: Toți au semnat, dar PDF-ul semnat nu a putut fi creat încă. Nu trebuie să semnați din nou. Contactați expeditorul pentru mai multe informații.
 outcome.preparing
-  English: Everyone has signed. The files are being prepared.
-  text: Toți au semnat. Fișierele sunt în pregătire.
+  English: Everyone has signed. The files are being prepared. You will get an email with a link to them, so you can close this page.
+  text: Toți au semnat. Fișierele sunt în pregătire. Veți primi un e-mail cu un link către ele, așa că puteți închide această pagină.
+outcome.check_again
+  English: Check again
+  text: Verificați din nou
+outcome.not_ready
+  English: Not ready yet. Please try again in a moment.
+  text: Nu sunt gata încă. Încercați din nou peste puțin timp.
+outcome.not_reached
+  English: The service cannot be reached. Please try again in a moment.
+  text: Serviciul nu poate fi contactat. Încercați din nou peste puțin timp.
+outcome.takes_long
+  English: This takes longer than usual. You do not have to wait here.
+  text: Durează mai mult decât de obicei. Nu trebuie să așteptați aici.
 outcome.waiting
-  English: Waiting for other signers.
-  text: Se așteaptă semnăturile celorlalți.
+  English: Waiting for other signers. When everyone has signed, you will get an email with a link to the signed files. You can close this page.
+  text: Se așteaptă ceilalți semnatari. După ce semnează toți, veți primi un e-mail cu un link către fișierele semnate. Puteți închide această pagină.
 outcome.unavailable
   English: Outcome unavailable
   text: Rezultat indisponibil
