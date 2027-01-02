@@ -36,6 +36,9 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
       expect(validator.safeParse(json).success,name).toBe(true);
       return json as any;
     }
+    const product=await service.keys.createAccount('Product');
+    const productKey=await service.keys.createKey({accountId:product.id,label:'Product',scopes:['accounts:manage'],expiresAt:null});
+    await call('saveAccount',{accountReference:'customer-1'},{name:'Customer Ltd'},productKey.plaintext);
     const document=await call('uploadDocument',{},f.bytes);
     await call('getDocument',{documentId:document.id});
     const input={documentId:document.id,title:'Agreement',senderName:'Sender',

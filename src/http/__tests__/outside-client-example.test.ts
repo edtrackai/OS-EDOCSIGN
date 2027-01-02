@@ -11,7 +11,7 @@ it('the outside client exposes every API operation',()=>{
   const client=createClient({baseUrl:'http://127.0.0.1:1',apiKey});
   expect(Object.keys(client).sort()).toEqual([
     'uploadPdf','getDocument','createRequest','getRequest','listRequests','replacePlacement','createPlacementSession',
-    'sendRequest','resendRequest','voidRequest','evidence','download','createOfficeLink','endOfficeSessions','addWebhook','listWebhooks','deleteWebhook','rotateWebhookSecret',
+    'sendRequest','resendRequest','voidRequest','evidence','download','saveAccount','createOfficeLink','endOfficeSessions','addWebhook','listWebhooks','deleteWebhook','rotateWebhookSecret',
   ].sort());
 });
 it('the send example preserves the supplied PDF basename',async()=>{
