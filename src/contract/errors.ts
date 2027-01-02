@@ -71,6 +71,7 @@ export const ERROR_DEFINITIONS = {
   rate_limited: { status: 429, message: 'Too many requests. Try again later.' },
   internal_error: { status: 500, message: 'Something went wrong.' },
   unavailable: { status: 503, message: 'The service is temporarily unavailable.' },
+  signing_certificate_invalid: { status: 503, message: 'Documents cannot be sent at the moment, because the certificate that signs the finished PDFs is not valid. Ask the operator of the service to replace it.' },
   storage_limit: { status: 507, message: 'This account has reached its storage limit. Ask the operator to increase the storage allowance before uploading or creating or sending a request.' },
 } as const satisfies Record<string, { status: number; message: string }>;
 

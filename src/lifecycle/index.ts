@@ -10,7 +10,7 @@ import {
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -35,7 +35,7 @@ const parse = <T>(schema: {safeParse(v:unknown): {success:true;data:T}|{success:
 };
 export interface Dependencies {
   store: Store; blobs: BlobStore; pdf: PdfEngine; mailer: CancellableMailer; clock: Clock;
-  ids: IdGenerator; logger: Logger; linkKey: string | Uint8Array; baseUrl: string; accountStorageBytes?: number; accountEmailsPerDay?:number; proofSigner:ProofSigner;
+  ids: IdGenerator; logger: Logger; linkKey: string | Uint8Array; baseUrl: string; accountStorageBytes?: number; accountEmailsPerDay?:number; proofSigner:ProofSigner; pdfSigner?:PdfSigner;
 }
 export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNotifyOutcome'|'runFinalise'> & {
   runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal):Promise<void>;
@@ -44,7 +44,7 @@ export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNot
   recordCompletionFailed(job:Extract<Job,{kind:'finalise_request'}>):Promise<void>;
   uploadDocument(caller:Caller,input:{filename:string;bytes:Uint8Array},answer?:import('../store/index.js').UploadAnswer):Promise<Document>;
 };
-export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,linkKey,baseUrl,accountStorageBytes=5120*1024*1024,accountEmailsPerDay=1000,proofSigner}: Dependencies): AtomicSigningService {
+export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,linkKey,baseUrl,accountStorageBytes=5120*1024*1024,accountEmailsPerDay=1000,proofSigner,pdfSigner}: Dependencies): AtomicSigningService {
   const now = () => clock.now().toISOString();
   const after = (ms: number) => new Date(clock.now().getTime()+ms).toISOString();
   // Every caller goes through these three. For an office sender, somebody else's record does not exist.
@@ -153,6 +153,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const senderConfirmation = (agreedBy: string) => ({version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy});
   const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,options:{capacityChecked?:boolean;confirmedBy?:string}={}) => {
     state(r.request.status==='draft');
+    // Nobody should sign a document that cannot be finished.
+    if(pdfSigner&&pdfSigner.state(clock.now()).state!=='valid')throw new EsignError('signing_certificate_invalid');
     // An office draft is confirmed when its sender presses Send, so nothing else may send it without that.
     if(options.confirmedBy===undefined&&!senderStatement(await tx.listEvidence(r.request.id)))
       throw new EsignError('invalid_state',{issues:[{path:'confirmation',message:'This draft was made in the office screens and has to be sent from there, because its sender has not confirmed the document yet.'}]});
@@ -882,6 +884,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       });
       if(!snapshot)return;
       signal?.throwIfAborted();
+      pdfSigner?.assertValid(clock.now());
       const {r,events,key,account}=snapshot;
       const allSignedAt=r.request.signers.map(s=>s.signedAt!).sort().at(-1)!;
       const signers:SealSigner[]=await Promise.all(r.request.signers.map(async s=>{
@@ -893,7 +896,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       signal?.throwIfAborted();
       const files=await pdf.seal({requestId:r.request.id,title:r.request.title,senderName:r.request.senderName,
         confirmedBy:required(senderStatement(events)).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
-        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:r.accountName??account.name}});
+        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:r.accountName??account.name}},
+        pdfSigner&&{signer:pdfSigner,signedAt:now(),signal});
       signal?.throwIfAborted();
       if(hash(files.sealed)!==files.sealedSha256||hash(files.certificate)!==files.certificateSha256)throw new EsignError('internal_error');
       const sealedKey=r.request.id+'.'+hash(files.sealed)+'.sealed', certificateKey=r.request.id+'.'+hash(files.certificate)+'.certificate';
@@ -922,7 +926,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         current.request.hashes.proof=hash(current.proof);
         current.request.status='completed';current.request.completedAt=completedAt;current.request.problem=null;
         for(const s of current.request.signers){const sec=secret(current,s);sec.filesTokenHash=hash(filesToken(current,s));sec.filesTokenExpiresAt=filesExpiresAt;}
-        const occurredAt=await evidence(tx,current,'completed',{occurredAt:completedAt,files:{sealedSha256:files.sealedSha256,certificateSha256:files.certificateSha256}});
+        const occurredAt=await evidence(tx,current,'completed',{occurredAt:completedAt,files:{sealedSha256:files.sealedSha256,certificateSha256:files.certificateSha256},
+          ...(pdfSigner?{signingCertificate:pdfSigner.certificate}:{})});
         await event(tx,current,'request.completed',occurredAt);
         await notify(tx,current);
         await tx.updateRequest(current);

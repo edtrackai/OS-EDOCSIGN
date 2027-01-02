@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { createProofSigner, type CompromisedProofKey } from '../keys/proof.js';
+import { readPdfSigning } from '../pdf-signature/settings.js';
 
 export function isLoopback(host: string): boolean {
   return ['localhost', '127.0.0.1', '::1', '[::1]'].includes(host.toLowerCase());
@@ -150,8 +151,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     if(!url||url.origin!==value||!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/.test(value)||(url.protocol!=='https:'&&!isLoopback(url.hostname)))
       throw new Error('OFFICE_FRAME_ORIGINS must list exact https addresses separated by commas, for example https://app.example.com (http is allowed on localhost)');
   }
+  const pdfSigning=readPdfSigning({certificate:env.PDF_SIGNING_CERTIFICATE,key:env.PDF_SIGNING_KEY,url:env.PDF_SIGNING_URL,
+    token:env.PDF_SIGNING_TOKEN,timestampUrl:env.PDF_TIMESTAMP_URL},isLoopback);
   return {
-    officeFrameOrigins:[...new Set(officeFrameOrigins)],
+    pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
     listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
     trustProxy, port: number('PORT', 3000),

@@ -248,6 +248,8 @@ export function createWorker(deps: WorkerDependencies) {
       running ??= Promise.all([
         ...Array.from({ length: 2 }, () => lane(mailKinds)),
         ...Array.from({ length: 2 }, () => lane(processingKinds)),
+        // An outside signer that does not answer can keep both of those waiting. Webhooks go on.
+        lane(['fan_out_event']),
         ...Array.from({ length: 4 }, () => lane(deliveryKinds)),
         expiry(),
         cleanUp(),

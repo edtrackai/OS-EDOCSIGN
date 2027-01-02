@@ -14,6 +14,7 @@ import { readConfig, databaseConnection, serviceDatabaseRole, type Config } from
 import { createPool } from './config/database.js';
 import { createLogger } from './config/logger.js';
 import { createMailer } from './mail/index.js';
+import { startPdfSigner } from './pdf-signature/start.js';
 import { createWorker } from './worker/index.js';
 import { serve } from './server.js';
 import { CommandError, retryFailed, runKeyCommand, usage, validateCommand } from './cli/index.js';
@@ -52,9 +53,13 @@ export async function startService(config: Config, options: {
   let pdf: ReturnType<typeof createPdfEngine>;
   try { pdf = createPdfEngine(); }
   catch (cause) { throw new CommandError('The bundled PDF font DejaVuSans.ttf is missing or invalid. Reinstall the service.', { cause }); }
+  let sealing: Awaited<ReturnType<typeof startPdfSigner>> | undefined;
+  try { sealing = config.pdfSigning && await startPdfSigner(config.pdfSigning, logger); }
+  catch (error) { throw new CommandError((error as Error).message); }
   const store = await connectStore(config, logger);
   let blobs: Awaited<ReturnType<typeof createPostgresBlobStore>> | undefined;
   const close = async () => {
+    sealing?.stop();
     await Promise.all([store.close(), blobs?.close()]);
   };
   try {
@@ -64,7 +69,7 @@ export async function startService(config: Config, options: {
     const proofSigner=createProofSigner(config.proofSigningKey,config.proofRetiredPublicKeys);
     const signing = createSigningService({
       store, blobs, pdf, mailer: options.mailer ?? createMailer(config.smtp),
-      clock, ids, logger, proofSigner, linkKey: config.linkKey, baseUrl: config.baseUrl, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay:config.accountEmailsPerDay,
+      clock, ids, logger, proofSigner, pdfSigner: sealing?.signer, linkKey: config.linkKey, baseUrl: config.baseUrl, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay:config.accountEmailsPerDay,
     });
     const keys = createApiKeyService({ store, clock, ids });
     const webhooks = createWebhookService({ store, clock, ids, logger, encryptionKey: config.encryptionKey, ...options.webhook });
