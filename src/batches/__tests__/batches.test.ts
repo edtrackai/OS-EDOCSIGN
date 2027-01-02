@@ -363,3 +363,28 @@ test.skipIf(!databaseUrl)('a row can name the language of each person, and every
     expect(await spoken(later.id)).toEqual([['English', 'ro']]);
   } finally { await f.close(); }
 });
+
+test.skipIf(!databaseUrl)('a table whose emails reached nobody is no reason to leave anybody out', async () => {
+  const f = await batchFixture();
+  try {
+    const olga = f.person('olga'), emails = (n: number) => f.mail.filter(({ to }) => to.email === `tenant${n}@example.com`).length, work = () => f.work(['send_batch_row', 'invite_signer']);
+    f.refuseMail(true);
+    const first = await f.run(olga, f.rows(2)), goOn = (evenIfSentBefore = false) => f.batches.continue(olga, first.id, { confirmedBy: 'Olga Office', evenIfSentBefore }, origin);
+    await work(); f.advance(1000);
+    const second = await f.run(olga, [f.row(1)]); await work();
+    // As after the last of many tries.
+    await f.query("UPDATE esign.jobs SET failed=true WHERE data->>'kind'='invite_signer'");
+    f.refuseMail(false);
+    const view = async () => (await f.batches.getForOffice(olga, first.id)).rows.map(({ status, reason, undelivered, sentBefore }) => [status, reason, undelivered, sentBefore !== null]);
+    expect(await view()).toEqual([['sent', null, true, false], ['sent', null, true, false]]);
+    // Of two people who sign, one got it. That counts.
+    const reached = (generation: number) => f.query("UPDATE esign.requests SET data=jsonb_set(data,'{signerSecrets,1,sentGeneration}',$2::jsonb) WHERE data->'batch'->>'id'=$1", [second.id, String(generation)]);
+    await reached(1); expect((await view())[0]![3]).toBe(true); await reached(0);
+    // Once the second table went on, it does count. Then somebody wants both all the same and stops at once: the first document stays as it was.
+    f.advance(1000);
+    await f.batches.continue(olga, second.id, { confirmedBy: 'Olga Office' }, origin); await work();
+    await goOn(true); await f.batches.stop(olga, first.id, origin);
+    await goOn(); await work();
+    expect([await view(), emails(1), emails(2)]).toEqual([[['sent', null, true, true], ['sent', null, false, false]], 1, 1]);
+  } finally { await f.close(); }
+}, 60_000);

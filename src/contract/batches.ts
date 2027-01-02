@@ -86,7 +86,7 @@ export interface BatchTx {
   retryBatchRows(batchId: string, now: string, leftOut?: readonly number[]): Promise<number>;
   /** What was used of the allowances of that day. */
   emailsUsed(day: string, addresses: readonly string[]): Promise<EmailsUsed>;
-  /** Rows with one of these fingerprints that were sent since then or are in a running batch. Only in batches of this person, when one is named, and not in `exceptBatchId`. */
+  /** Rows with one of these fingerprints that were sent since then or are in a running batch. Not when the email reached nobody. Only in batches of this person, when one is named, and not in `exceptBatchId`. */
   findSentRows(fingerprints: readonly string[], since: string, personId?: string, exceptBatchId?: string): Promise<{ fingerprint: string; at: string }[]>;
   /** Of the rows that never went out, or whose email could not be delivered. */
   listFingerprints(batchId: string): Promise<{ row: number; fingerprint: string }[]>;

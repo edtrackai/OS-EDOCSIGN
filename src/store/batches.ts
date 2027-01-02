@@ -59,6 +59,9 @@ const undelivered = `x.data->'request'->>'status'='in_progress'
           AND EXISTS(SELECT 1 FROM jsonb_array_elements(x.data->'signerSecrets') s WHERE s->>'tokenHash' IS NOT NULL AND (s->>'sentGeneration')::integer<(s->>'linkGeneration')::integer)
         AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='invite_signer' AND j.data->>'requestId'=x.id)`;
 
+/** Then nobody got this document. */
+const reachedNobody = `${undelivered} AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(x.data->'signerSecrets') s WHERE (s->>'sentGeneration')::integer>0)`;
+
 export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryResult>, account: string): BatchTx {
   const own = (batch: StoredBatch) => { if (batch.accountId !== account) throw new Error('Account mismatch'); };
   const get = async (id: string, lock = '') => ((await q(`SELECT data FROM esign.batches WHERE id=$1 ${lock}`, [id])).rows[0]?.data ?? null) as StoredBatch | null;
@@ -121,8 +124,9 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       return counts;
     },
     async retryBatchRows(batchId, now, leftOut = []) {
-      // One that is left out says why, unless its document exists and only the email did not arrive.
-      await q("UPDATE esign.batch_rows SET state='failed',reason='sent_before',changed_at=$2 WHERE batch_id=$1 AND row=ANY($3::integer[]) AND state<>'sent'", [batchId, now, leftOut]);
+      // One that is left out says why. When its document exists and only the email did not arrive, it is as it was.
+      await q("UPDATE esign.batch_rows SET state='failed',reason='sent_before',changed_at=$2 WHERE batch_id=$1 AND row=ANY($3::integer[]) AND request_id IS NULL", [batchId, now, leftOut]);
+      await q("UPDATE esign.batch_rows SET state='sent',reason=NULL WHERE batch_id=$1 AND row=ANY($2::integer[]) AND request_id IS NOT NULL", [batchId, leftOut]);
       // While its email is still being tried, nobody has to do anything.
       return (await q(`UPDATE esign.batch_rows r SET state='waiting',reason=NULL,changed_at=$2 WHERE batch_id=$1 AND row<>ALL($3::integer[]) AND (
         state='failed' AND (data IS NOT NULL OR request_id IS NOT NULL)
@@ -137,7 +141,7 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       AND (state<>'sent' OR EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND ${undelivered})) ORDER BY row`, [batchId])).rows as { row: number; fingerprint: string }[]; },
     async findSentRows(fingerprints, since, personId, exceptBatchId) {
       return (await q(`SELECT r.fingerprint,max(r.changed_at) AS at FROM esign.batch_rows r JOIN esign.batches x ON x.account_id=r.account_id AND x.id=r.batch_id
-        WHERE r.fingerprint=ANY($1::text[]) AND (r.state='sent' AND r.changed_at>=$2 OR r.state='waiting' AND x.data->>'state'='running') AND ($3::text IS NULL OR x.data->'preparedBy'->'person'->>'id'=$3) AND x.id IS DISTINCT FROM $4 GROUP BY r.fingerprint`, [fingerprints, since, personId ?? null, exceptBatchId ?? null]))
+        WHERE r.fingerprint=ANY($1::text[]) AND (r.state='sent' AND r.changed_at>=$2 AND NOT EXISTS(SELECT 1 FROM esign.requests x WHERE x.account_id=r.account_id AND x.id=r.request_id AND ${reachedNobody}) OR r.state='waiting' AND x.data->>'state'='running') AND ($3::text IS NULL OR x.data->'preparedBy'->'person'->>'id'=$3) AND x.id IS DISTINCT FROM $4 GROUP BY r.fingerprint`, [fingerprints, since, personId ?? null, exceptBatchId ?? null]))
         .rows.map(({ fingerprint, at }) => ({ fingerprint, at: new Date(at).toISOString() }));
     },
   };

@@ -74,9 +74,9 @@ test.skipIf(!databaseUrl)('a row that was sent keeps no names and texts, and onl
       await tx.endBatchRow(batch.id, 4, { state: 'failed', reason: 'invalid_request' }, at);
       expect(await tx.getBatchRow(batch.id, 1)).toEqual({ row: 1, state: 'sent', requestId: made[0]!.id, reason: null, content: null });
       expect(await tx.countBatchRows(batch.id)).toEqual({ sent: 3, failed: 1, waiting: 2 });
-      // Ada's row was sent and Eve's is waiting in a batch that runs. Dan's failed.
-      expect((await tx.findSentRows(['f-ada', 'f-dan', 'f-eve', 'f-zoe'], at)).map(({ fingerprint }) => fingerprint).sort()).toEqual(['f-ada', 'f-eve']);
-      expect((await tx.findSentRows(['f-ada', 'f-eve'], day(1))).map(({ fingerprint }) => fingerprint)).toEqual(['f-eve']);
+      // Bob and Cleo were sent theirs and Eve's is waiting in a batch that runs. Ada's email reached nobody, and Dan's row failed.
+      expect((await tx.findSentRows(['f-ada', 'f-bob', 'f-cleo', 'f-dan', 'f-eve', 'f-zoe'], at)).map(({ fingerprint }) => fingerprint).sort()).toEqual(['f-bob', 'f-cleo', 'f-eve']);
+      expect((await tx.findSentRows(['f-bob', 'f-eve'], day(1))).map(({ fingerprint }) => fingerprint)).toEqual(['f-eve']);
       // Ada's invitation was never accepted, Bob's is still being tried, and Cleo's document was cancelled.
       expect(await tx.retryBatchRows(batch.id, day(1))).toBe(2);
       expect([await tx.getBatchRow(batch.id, 1), await tx.getBatchRow(batch.id, 4)]).toMatchObject([{ state: 'waiting', requestId: made[0]!.id, content: null }, { state: 'waiting', requestId: null, content: content('dan'), reason: null }]);
