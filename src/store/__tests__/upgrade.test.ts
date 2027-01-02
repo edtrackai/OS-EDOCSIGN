@@ -10,6 +10,7 @@ import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
 import { pageUrl, SENDER_CONFIRMATION, type CustomerAccount, type EmailMessage, type SignatureRequest, type Template } from '../../contract/index.js';
+import { drawPng } from '../../pdf/png-fixtures.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
@@ -20,6 +21,7 @@ interface Saved {
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
   productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template;
 }
+const logo = drawPng(30, 10, x => [x, 30, 90, 255]);
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
 test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
@@ -95,6 +97,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
       expect(after.sent).toBe(1);
       expect(Date.parse(after.nextAt!)).toBeGreaterThan(Date.now() + 80_000_000);
       expect(reminded().map(message => message.to.email)).toEqual(['cora@example.com']);
+      expect([Buffer.from(reminded()[0]!.logo!).subarray(1, 4).toString(), reminded()[0]!.html.includes('background:#174a80')]).toEqual(['PNG', true]);
     };
     expect(await client.getRequest(saved.completed.id)).toEqual(saved.completed);
     for (const file of ['original', 'presented', 'sealed', 'certificate', 'proof'] as const) {
@@ -104,6 +107,15 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
     // Exactly what it was, with nothing added to it.
     expect(JSON.parse(JSON.stringify(await client.getRequest(saved.draft.id)))).toStrictEqual(saved.draft);
     if (from === 7) {
+      // Letter for letter, and in the same order.
+      for (const [id, before] of [[saved.completed.id, saved.completed], [saved.draft.id, saved.draft], [saved.open.id, { ...saved.open, expiresAt: (await client.getRequest(saved.open.id)).expiresAt }]] as const) {
+        const response = await fetch(`${config.baseUrl}/v1/signature-requests/${id}`, { headers: { authorization: 'Bearer ' + saved.apiKey } });
+        expect(await response.text()).toBe(JSON.stringify(before));
+      }
+      // The logo is the other new part. A key from before cannot change it.
+      await expect(client.saveLogo(logo)).rejects.toMatchObject({ status: 403, code: 'insufficient_scope' });
+      const painter = createClient({ baseUrl: config.baseUrl, apiKey: (await service.keys.createKey({ accountId: saved.accountId, label: 'Look', scopes: ['look:manage'], expiresAt: null })).plaintext });
+      await painter.saveLogo(logo); await painter.saveLook('#174a80');
       expect(JSON.parse(JSON.stringify(await client.getRequest(saved.open.id)))).toStrictEqual({ ...saved.open, expiresAt: expect.any(String) });
       await remindAfterUpgrade();
     }

@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { expect, it } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { realIds } from '../index.js';
@@ -106,6 +107,28 @@ test('new links start the days again, but not the number', async () => {
     expect(f.reminders().at(-1)!.messageId).toMatch(/\.2\.r2$/);
     expect(await f.state(id)).toMatchObject({ sent: 2 });
   } finally { await f.db.close(); }
+});
+
+test('has the logo with the name next to it and the button in the colour of the sender, like the invitation', async () => {
+  const f = await setup();
+  const admin = new pg.Client({ connectionString: f.db.adminUrl });
+  await admin.connect();
+  try {
+    await admin.query('INSERT INTO esign.looks VALUES($1,$2,$3,300,100)', [f.caller.accountId, '#174a80', Buffer.from('picture')]);
+    await f.ask([1]);
+    f.advance(3 * DAY);
+    expect(await f.turn()).toBe(1);
+    for (const mail of f.messages) {
+      expect(Buffer.from(mail.logo!).toString()).toBe('picture');
+      expect(mail.html).toMatch(/^<table[^]*<img src="cid:[^"]+" alt="" width="132" height="44"[^]*Sender<\/td>[^]*background:#174a80[^]*>Open the document to sign<\/a>/);
+    }
+    // Without them it is as plain as the invitation, and has no logo at all.
+    await admin.query('DELETE FROM esign.looks');
+    f.advance(3 * DAY);
+    expect(await f.turn()).toBe(1);
+    expect(f.reminders()[1]).not.toHaveProperty('logo');
+    expect(f.reminders()[1]!.html).toMatch(/^<p>A signing request[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p>https:[^<]+<\/p>$/);
+  } finally { await admin.end(); await f.db.close(); }
 });
 
 test('can be stopped, started and changed, each time counted from then', async () => {
@@ -227,7 +250,7 @@ test('leaves room for invitations, waits a day for it and counts nothing in the 
   const f = await setup(20);
   try {
     const used = async () => (await f.db.store.forAccount(f.caller.accountId, async () => (await admin('SELECT day::text,recipient=\'\' AS account,hits FROM esign.email_allowances WHERE day>=\'2026-01-04\' ORDER BY day,recipient')).rows));
-    const admin = async (sql: string) => { const { default: pg } = await import('pg'); const c = new pg.Client({ connectionString: f.db.adminUrl }); await c.connect(); try { return await c.query(sql); } finally { await c.end(); } };
+    const admin = async (sql: string) => { const c = new pg.Client({ connectionString: f.db.adminUrl }); await c.connect(); try { return await c.query(sql); } finally { await c.end(); } };
     const { id } = await f.ask([1]);
     f.advance(3 * DAY);
     // 18 of 20 emails is nine tenths of the account, and this address got none of them.

@@ -2,13 +2,16 @@
 
 ## 0.11.0
 
-- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 7 to 8. Everything that exists is kept. Earlier versions do not start with it any more, because they do not know reminders.
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 7 to 8. Everything that exists is kept. Earlier versions do not start with it any more, because they know neither reminders nor logos.
 - Automatic reminders. Whoever has not signed gets the invitation again every few days, with "Reminder:" in front, the same link and the date until which it can be signed. At most 5 for each person, and none in the last 12 hours.
 - In the office screens the last step before sending has one choice: never, every 2 or 3 days, or every week. It starts with every 3 days for a document that somebody makes by hand. A sent document shows when the next reminder goes out, with a button to stop or start them.
 - In the API, `remindEveryDays` when a request is made, also from a template and in the `start` of an office session. A template can have its own. `PUT /v1/signature-requests/{requestId}/reminders` changes or stops them later, and the request shows `reminders`.
 - Invitations go first: reminders leave room in the daily email allowances of the account and of each address.
 - The evidence and the certificate have each reminder that the mail server accepted.
 - Without the new field nothing changes. Requests that are on their way get no reminders until somebody asks for them, and every answer stays as it was.
+- An account can have a logo and one colour. People see them on the pages for signing, for placing boxes and for the finished files, in the office screens and in the emails. `PUT /v1/account/look` sets the colour and `PUT /v1/account/look/logo` the logo, with a key that has the new scope `look:manage`.
+- The service reads the logo in a closed-off process, makes a new picture of it and never passes the uploaded file on. Every colour can be used: where it would be hard to read, the pages use a darker or lighter tone.
+- The name of the sender always stands next to the logo. Warnings, the words that people agree to, the finished PDF and the certificate look the same for everybody. Without a logo and a colour nothing changes.
 
 ## 0.10.0
 
