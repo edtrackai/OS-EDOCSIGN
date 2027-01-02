@@ -707,7 +707,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         }
         case 'enterSignInCode': {
           const { email, code } = parse(c.EnterSignInCodeSchema, req.body);
-          const entered = await counted(ip, signIn.service.enter(email, code));
+          const entered = await counted(ip, signIn.service.enter(email, code, cookieOf(req, cookie)));
           setCookie(res, entered.token);
           send(res, route.status, { stage: entered.stage });
           return;
@@ -741,7 +741,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         case 'enterWithDevice': {
           const { credential } = parse(c.UseDeviceSchema, req.body), browser = cookieOf(req, browserCookie);
           if (!browser) throw await refuse(ip, 'device_refused');
-          setCookie(res, (await counted(ip, signIn.service.enterWithDevice(browser, credential))).token);
+          setCookie(res, (await counted(ip, signIn.service.enterWithDevice(browser, credential, cookieOf(req, cookie)))).token);
           setBrowser(res, '', 0);
           send(res, route.status, {});
           return;
@@ -758,10 +758,8 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
           return;
         }
         case 'endSignIn': {
-          parse(empty, req.body);
-          const token = cookieOf(req, cookie);
-          if (token) await signIn.service.leave(token);
-          setCookie(res, '', '; Max-Age=0');
+          const { memberId } = parse(c.EndSignInSchema, req.body), token = cookieOf(req, cookie);
+          if (!token || await signIn.service.leave(token, memberId)) setCookie(res, '', '; Max-Age=0');
           send(res, route.status, undefined);
         }
       }

@@ -104,6 +104,17 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
   /** One try for each, like the codes. The permanent record of people has it in any case. */
   const tell = (accountId: string, messages: EmailMessage[]) => Promise.all(messages.map(message => emails.add(null, () => quietly(() => deliver(accountId, message, null))) ?? full())).then(() => {});
 
+  /**
+   * Gives this browser a new sign-in and ends the one it had, in the same transaction. In another company that is not possible, so the old one ends second:
+   * when that fails, the new token was not given to anybody yet.
+   */
+  const instead = async <T extends Whereabouts>(before: string | undefined, accountId: string, work: (tx: AccountTx) => Promise<T>) => {
+    const old = before ? await find(before) : null;
+    const made = await store.forAccount(accountId, async tx => { const result = await work(tx); if (old?.accountId === accountId) await tx.endSignIn(old.id, now()); return result; });
+    if (old && old.accountId !== accountId) await store.forAccount(old.accountId, tx => tx.endSignIn(old.id, now()));
+    return made;
+  };
+
   const find = async (token: string) => TOKEN.test(token) ? store.system.findSignIn(sha256(token)) : null;
 
   return {
@@ -153,10 +164,10 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
       })));
     },
     startWithDevice: browser => ({ challenge: challenges.make(enterPurpose(browser), time()), rpId }),
-    async enterWithDevice(browser, credential) {
+    async enterWithDevice(browser, credential, before) {
       const refused = new EsignError('device_refused'), passkey = await answered(credential, enterPurpose(browser));
       if (!passkey) throw refused;
-      return store.forAccount(passkey.accountId, async tx => {
+      return instead(before, passkey.accountId, async tx => {
         // Again under the lock: the person or the device may have been removed in the meantime.
         await tx.lockMembers();
         const member = await tx.getMember(passkey.memberId);
@@ -184,9 +195,13 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
         await tx.confirmSignIn(at.id, now());
       });
     },
-    async leave(token) {
+    async leave(token, memberId) {
       const found = await find(token);
-      if (found) await store.forAccount(found.accountId, tx => tx.endSignIn(found.id, now()));
+      return !found || store.forAccount(found.accountId, async tx => {
+        if (memberId !== undefined && (await tx.getSignIn(found.id))?.memberId !== memberId) return false;
+        await tx.endSignIn(found.id, now());
+        return true;
+      });
     },
     async ask(typed) {
       const { email } = MemberInputSchema.pick({ email: true }).parse({ email: typed }), sending: Promise<void>[] = [];
@@ -206,14 +221,14 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
       await Promise.all(sending);
     },
 
-    async enter(typedEmail, typedCode) {
+    async enter(typedEmail, typedCode, before) {
       const refused = new EsignError('sign_in_refused');
       const parsed = MemberInputSchema.shape.email.safeParse(typedEmail), code = readCode(typedCode);
       if (!parsed.success || code === null) throw refused;
       // Address and code are looked for together, so a wrong code and an unknown address are the same one search.
       const codeHash = hashes.email(parsed.data, code), found = await store.system.findSignInCode(codeHash);
       if (!found) throw refused;
-      return store.forAccount(found.accountId, async tx => {
+      return instead(before, found.accountId, async tx => {
         await tx.lockMembers();
         const stored = await tx.getSignInCode(found.id), member = stored && await tx.getMember(stored.memberId);
         if (!stored || !sameHash(stored.codeHash, codeHash) || stored.endedAt !== null || !(age(stored.createdAt) < LIMITS.signInCodeMinutes * MINUTE) ||

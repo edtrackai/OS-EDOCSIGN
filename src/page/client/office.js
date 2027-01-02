@@ -77,12 +77,12 @@ function action(parent) {
   }) };
 }
 /** Asks in the page. Browsers do not show their own question from inside a frame. */
-function askFirst(parent, label, question, yes, work) {
+function askFirst(parent, label, question, yes, work, keep = 'Keep it') {
   const first = button(label, parent, () => { first.hidden = true; box.hidden = false; no.focus(); });
   const box = element('div', undefined, parent); box.className = 'actions'; box.hidden = true;
   element('span', question, box);
   button(yes, box, work);
-  const no = button('Keep it', box, () => { box.hidden = true; first.hidden = false; first.focus(); });
+  const no = button(keep, box, () => { box.hidden = true; first.hidden = false; first.focus(); });
 }
 /** The service takes a few uploads at a time. Waits for a place instead of asking the person to try again. */
 async function whenFree(work, waiting) {
@@ -702,6 +702,8 @@ async function open() {
 /** The same screens for somebody who signed in here. `again` shows the page for signing in, and `signOut` ends the sign-in. */
 export async function openScreens(session, again, signOut, peopleScreen) {
   signInAgain = again;
+  // This page still knows what the person before typed and chose, and may be sending it. Loaded again, it knows nothing.
+  if (me && me.person.id !== session.view.person.id) { location.reload(); return; }
   await show(session, signOut, peopleScreen);
 }
 async function show(session, signOut, peopleScreen) {
@@ -713,7 +715,7 @@ async function show(session, signOut, peopleScreen) {
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
   if (peopleScreen && me.role === 'manager') button('People', menu, peopleScreen({ call, enter, action, askFirst, load, me }));
-  if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(); });
+  if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(me.person.id); });
   bar.hidden = false;
   await (me.start ? openStart() : documents());
 }

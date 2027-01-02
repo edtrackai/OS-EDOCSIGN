@@ -903,8 +903,11 @@ export interface DeviceOptions { challenge: string; rp: { id: string; name: stri
 export interface SignInService {
   /** Sends a code to everybody with this address, or nothing. The result is the end of that work and not for the person who asks: the answer never depends on it. */
   ask(email: string): Promise<void>;
-  /** Uses up a code. Throws `sign_in_refused`, the one answer for everything that does not fit. `set_up` is a manager who has to set up a device first. */
-  enter(email: string, code: string): Promise<Whereabouts & { token: string; stage: StoredSignIn['stage'] }>;
+  /**
+   * Uses up a code. `before` is the token that this browser had until now: one browser has one sign-in, so that one ends.
+   * Throws `sign_in_refused`, the one answer for everything that does not fit. `set_up` is a manager who has to set up a device first.
+   */
+  enter(email: string, code: string, before?: string): Promise<Whereabouts & { token: string; stage: StoredSignIn['stage'] }>;
   /** The sign-in that this cookie belongs to. Whether it still works is checked where it is used. */
   find(token: string): Promise<Whereabouts | null>;
   /** Whether it is a manager who still has to set up the first device, and has time for it. */
@@ -915,13 +918,13 @@ export interface SignInService {
   saveDevice(signIn: Whereabouts, credential: MadeCredential, setupCode: string | undefined, origin: RequestOrigin): Promise<{ token: string | null; told: Promise<void> }>;
   /** `browser` is a secret of this browser. The answer is taken from no other one. */
   startWithDevice(browser: string): { challenge: string; rpId: string };
-  enterWithDevice(browser: string, credential: UsedCredential): Promise<{ token: string }>;
+  enterWithDevice(browser: string, credential: UsedCredential, before?: string): Promise<{ token: string }>;
   startConfirmation(signIn: Whereabouts): Promise<{ challenge: string; rpId: string; credentials: string[] }>;
   confirm(signIn: Whereabouts, credential: UsedCredential): Promise<void>;
   /** An email to every manager, because this is how somebody would stay in an account for good. Ends when it is done and never fails. */
   tellManagers(accountId: string, about: 'manager_added' | 'new_device', memberId: string, by: string): Promise<void>;
-  /** Ends it, with every page that was opened from it. */
-  leave(token: string): Promise<void>;
+  /** Ends it, with every page that was opened from it. With `memberId` only when it is the one of this person. The result says whether the cookie is of no more use. */
+  leave(token: string, memberId?: string): Promise<boolean>;
 }
 
 export interface OfficeSessionService {

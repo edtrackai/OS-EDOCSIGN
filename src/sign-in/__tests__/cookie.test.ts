@@ -61,6 +61,58 @@ test.skipIf(!databaseUrl)('the cookie opens the screens from our own page only, 
   } finally { await t.f.close(); }
 }, 30_000);
 
+test.skipIf(!databaseUrl)('one browser has one sign-in: whoever signs in next ends the one before, and an old page signs nobody else out', async () => {
+  const t = await setup();
+  try {
+    const person = async (address: string, cookie = '') => {
+      const before = t.f.mail.length;
+      await t.post('/sign-in/code', { email: address });
+      const code = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/m.exec((await until(() => t.f.mail[before])).text)![0];
+      // A wrong code ends nothing.
+      expect((await t.post('/sign-in/enter', { email: address, code: 'AAAAA-AAAAA' }, { cookie })).status).toBe(401);
+      if (cookie) expect((await t.post('/sign-in/open', {}, { cookie })).status).toBe(201);
+      const entered = await t.post('/sign-in/enter', { email: address, code }, { cookie });
+      expect(entered.status).toBe(200);
+      const next = entered.headers['set-cookie'][0].split(';')[0] as string, opened = (await t.post('/sign-in/open', {}, { cookie: next })).json;
+      return { cookie: next, opened, page: async () => (await t.get('/office/session', { authorization: 'Bearer ' + opened.token })).status };
+    };
+    const over = async (old: Awaited<ReturnType<typeof person>>) => expect([(await t.post('/sign-in/open', {}, { cookie: old.cookie })).status, await old.page()]).toEqual([401, 401]);
+    // Somebody of the same company, of another one, and the same person again.
+    await t.service.members.add(t.accountId, { name: 'Bob', email: 'bob@example.com', role: 'sender' }, server);
+    const { id: elsewhere } = await t.service.keys.createAccount('Other Ltd');
+    await t.service.members.add(elsewhere, { name: 'Cy', email: 'cy@example.com', role: 'sender' }, server);
+    const ada = await person(email), phone = await person(email), bob = await person('bob@example.com', ada.cookie);
+    await over(ada);
+    const cy = await person('cy@example.com', bob.cookie);
+    await over(bob);
+    const again = await person('cy@example.com', cy.cookie);
+    await over(cy);
+    // Her other device has a cookie of its own.
+    expect(await phone.page()).toBe(200);
+    // The page of Ada is still open in a tab, and she signs out there.
+    const out = await t.post('/sign-in/out', { memberId: ada.opened.view.person.id }, { cookie: again.cookie });
+    expect([out.status, out.headers['set-cookie']]).toEqual([204, undefined]);
+    expect(await again.page()).toBe(200);
+    expect((await t.post('/sign-in/out', { memberId: again.opened.view.person.id }, { cookie: again.cookie })).headers['set-cookie']).toHaveLength(1);
+    await over(again);
+    // With a device.
+    const { memberId, setupCode } = await t.service.members.add(t.accountId, { name: 'Mia', email: 'mia@example.com', role: 'manager' }, server), before = t.f.mail.length, device = softDevice(t.f.config.baseUrl);
+    await t.post('/sign-in/code', { email: 'mia@example.com' });
+    const code = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/m.exec((await until(() => t.f.mail[before])).text)![0];
+    const halfway = (await t.post('/sign-in/enter', { email: 'mia@example.com', code }, { cookie: phone.cookie })).headers['set-cookie'][0].split(';')[0];
+    await over(phone);
+    const options = (await t.post('/sign-in/device/start', { setupCode }, { cookie: halfway })).json;
+    const first = (await t.post('/sign-in/device', { setupCode, credential: device.create(options) }, { cookie: halfway })).headers['set-cookie'][0].split(';')[0];
+    expect((await t.post('/sign-in/open', {}, { cookie: halfway })).status).toBe(401);
+    const last = await person(email, first);
+    expect((await t.post('/sign-in/open', {}, { cookie: first })).status).toBe(401);
+    const asked = await t.post('/sign-in/with-device/start'), credential = device.get(asked.json), browser = asked.headers['set-cookie'][0].split(';')[0];
+    expect((await t.post('/sign-in/with-device', { credential }, { cookie: browser + '; ' + last.cookie })).status).toBe(200);
+    await over(last);
+    expect(memberId).toMatch(/^mem_/);
+  } finally { await t.f.close(); }
+}, 30_000);
+
 test.skipIf(!databaseUrl)('a wrong code, a used one and an unknown address get the same answer, and a right code always gets through', async () => {
   const t = await setup(), admin = new pg.Client({ connectionString: t.f.db.adminUrl });
   await admin.connect();

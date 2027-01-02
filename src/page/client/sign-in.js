@@ -93,7 +93,7 @@ function setUp() {
   const code = control(fields, 'Setup code');
   code.autocomplete = 'off'; code.autocapitalize = 'characters'; code.spellcheck = false; code.maxLength = 100;
   element('p', 'Use the finger, face or PIN that unlocks this device. Do this only on your own device.', fields);
-  button('Cancel', actions, signOut);
+  button('Cancel', actions, () => signOut());
 }
 
 async function open(first = false) {
@@ -109,8 +109,9 @@ async function open(first = false) {
     else askForCode();
   }
 }
-async function signOut() {
-  try { await call('endSignIn'); askForCode('You are signed out.'); }
-  catch (error) { screen('You are still signed in', words(error)); button('Try again', content, signOut, true); }
+/** `memberId` is the person of this page. Somebody else who signed in with this browser in another tab stays signed in. */
+async function signOut(memberId) {
+  try { await call('endSignIn', { memberId }); askForCode('You are signed out.'); }
+  catch (error) { screen('You are still signed in', words(error)); button('Try again', content, () => signOut(memberId), true); }
 }
 open(true);

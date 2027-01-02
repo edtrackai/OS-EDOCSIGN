@@ -61,7 +61,7 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
       } else askFirst(tools, 'Make manager', 'Managers see all documents of ' + me.accountName + ' and can add and remove people. ' + person.name + ' is signed out at once and needs a setup code.', 'Yes, make manager',
         () => run(() => ask('changePersonRole', person.id, { role: 'manager' }), made => showCode(person.name, made.setupCode)));
       askFirst(tools, 'Remove', 'Remove ' + person.name + '? They are signed out at once and cannot sign in again. Their documents stay, and managers can see them. Links that were already sent for signing go on working.', 'Yes, remove',
-        () => run(() => ask('removePerson', person.id), () => list(person.name + ' was removed.')));
+        () => run(() => ask('removePerson', person.id), () => list(person.name + ' was removed.')), 'Keep this person');
       named(tools);
     }
 

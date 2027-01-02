@@ -57,6 +57,57 @@ test.skipIf(!databaseUrl)('a sender signs in with the keyboard on a phone, comes
   expect(b.problems).toEqual([]);
 }, 50_000);
 
+test.skipIf(!databaseUrl)('two people with one browser: the page of the first says that they were signed out, and nothing they began goes on under the other name', async () => {
+  await b.add('Dan Sender', 'dan@example.com'); await b.add('Eve Sender', 'eve@example.com');
+  const page = await b.open(), sent: string[] = [];
+  page.context().on('request', request => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/office/requests') sent.push(request.url()); });
+  const enter = async (tab: typeof page, email: string) => {
+    const before = b.f.mail.length;
+    await tab.getByLabel('Your email address').fill(email);
+    await tab.getByRole('button', { name: 'Send me a code' }).click();
+    await tab.getByRole('heading', { name: 'Enter your code' }).waitFor();
+    await tab.getByLabel('Code from the email').fill(await b.code(email, before));
+    await tab.getByRole('button', { name: 'Sign in' }).click();
+    await tab.getByRole('button', { name: 'New document' }).waitFor();
+  };
+  // A second tab, where nobody signed in yet.
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(8_000);
+  await other.goto(b.f.config.baseUrl + '/');
+  await enter(page, 'dan@example.com');
+  await page.getByRole('button', { name: 'New document' }).click();
+  await page.getByLabel('Title').fill('Private contract of Dan');
+  await enter(other, 'eve@example.com');
+  // Dan goes on in his tab.
+  await page.getByRole('button', { name: 'Documents', exact: true }).click();
+  await page.getByText('You were signed out. Sign in again to go on.').waitFor();
+  expect(await page.locator('#bar').isVisible()).toBe(false);
+  // The same person finds the work again.
+  await enter(page, 'dan@example.com');
+  await page.getByRole('button', { name: 'New document' }).click();
+  await page.getByText('The document you started is still here.').waitFor();
+  expect(await page.getByLabel('Title').inputValue()).toBe('Private contract of Dan');
+  await other.getByRole('button', { name: 'Documents', exact: true }).click();
+  await other.getByText('You were signed out. Sign in again to go on.').waitFor();
+  // Eve signs in on the very page of Dan, and finds nothing of it.
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('You are signed out.').waitFor();
+  await enter(page, 'eve@example.com');
+  await page.getByText('Eve Sender (eve@example.com)').waitFor();
+  await page.getByRole('button', { name: 'New document' }).click();
+  await page.getByLabel('Title').waitFor();
+  expect(await page.getByLabel('Title').inputValue()).toBe('');
+  expect(await page.getByText('The document you started is still here.').count()).toBe(0);
+  // Dan signs in in the other tab, and an old page of Eve signs out Eve and not him.
+  await enter(other, 'dan@example.com');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('You are signed out.').waitFor();
+  await other.reload();
+  await other.getByText('Dan Sender (dan@example.com)').waitFor();
+  expect(sent).toEqual([]);
+  expect(b.problems).toEqual([]);
+}, 50_000);
+
 test.skipIf(!databaseUrl)('the page does not show inside another one, and somebody else who signs in on the same page sees nothing of the first', async () => {
   await b.add('Bob Sender', 'bob@example.com'); await b.add('Cy Sender', 'cy@example.com');
   const page = await b.open({ dark: true });

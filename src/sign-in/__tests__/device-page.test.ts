@@ -91,6 +91,9 @@ test.skipIf(!databaseUrl)('a manager looks after the people with the keyboard on
   await page.keyboard.press('Enter');
   await page.getByText('Ola Sender can sign in now at ' + b.f.config.baseUrl + ' with the address ola@example.com.').waitFor();
 
+  const question = row('Ola Sender').getByRole('button', { name: 'Remove' });
+  await question.press('Enter');
+  await row('Ola Sender').getByRole('button', { name: 'Keep this person' }).press('Enter');
   // Ten minutes later the device is asked for again. A wrong finger changes nothing.
   const pat = (await b.service.members.list(b.accountId)).find(({ name }) => name === 'Pat Manager')!;
   await b.old(pat.id);
