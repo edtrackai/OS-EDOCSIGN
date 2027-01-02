@@ -134,29 +134,35 @@ for name in "$old" "$yesterday" "$today"; do
 done
 echo 'what=$(touch here)' | sudo tee '/srv/signing-exports/signing-$(touch here).backup' >/dev/null
 touch -d '61 days ago' ~/signing-copies/signing-2026-01-01.backup
-cron
+cron || wrong 'a name with a command in it stops the fetching'
 (cd ~/signing-copies && sha256sum --check --quiet "$space/copies" && [ -e signing-2026-01-01.backup ] && [ ! -e here ]) || wrong 'a copy was changed or deleted'
 rm ~/signing-copies/signing-2026-01-01.backup
 
 step 'Two at the same time, something cut off, and nothing to fetch'
-# The first one waits in the middle of its download until the second one is ready.
+# The first one has downloaded everything and not renamed it yet. Then the second one is in the middle of its download.
 mkdir "$space/slow"
 cat >"$space/slow/sftp" <<'END'
 #!/bin/bash
 if [[ "$*" != *arriving* ]]; then exec /usr/bin/sftp "$@"; fi
-echo half >"${@: -1}"
-touch "$SPACE/half"
-timeout 60 sh -c 'until [ -e "$SPACE/go-on" ]; do sleep 0.2; done'
+if [ "$WHO" = second ]; then echo half >"${@: -1}"; else /usr/bin/sftp "$@"; fi
+touch "$SPACE/$WHO-waits"
+timeout 60 sh -c 'until [ -e "$SPACE/$WHO-goes" ]; do sleep 0.2; done'
+if [ "$WHO" = second ]; then exec /usr/bin/sftp "$@"; fi
 END
 chmod 755 "$space/slow/sftp"
 rm ~/signing-copies/"$today"
-SPACE=$space PATH="$space/slow:$PATH" ~/signing-copies/fetch.sh &
-timeout 60 bash -c "until [ -e '$space/half' ]; do sleep 0.2; done"
-~/signing-copies/fetch.sh
-sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today"
-touch "$space/go-on"
-wait $!
+waiting=()
+for who in first second; do
+  WHO=$who SPACE=$space PATH="$space/slow:$PATH" ~/signing-copies/fetch.sh &
+  waiting+=($!)
+  timeout 60 bash -c "until [ -e '$space/$who-waits' ]; do sleep 0.2; done"
+done
+touch "$space/first-goes"
+wait "${waiting[0]}" || true
 sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today" || wrong 'half a file took the name of a copy'
+touch "$space/second-goes"
+wait "${waiting[1]}"
+sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today" || wrong 'the second one changed the copy'
 touch -d '3 days ago' ~/signing-copies/arriving.1
 ~/signing-copies/fetch.sh
 if [ -e ~/signing-copies/arriving.1 ]; then wrong 'what was cut off stays for ever'; fi
