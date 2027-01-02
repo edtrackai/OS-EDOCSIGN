@@ -7,8 +7,14 @@ export const statusNames = {
 const personStatus = {
   waiting: 'not their turn yet', invited: 'invited', viewed: 'opened the document', signed: 'signed', declined: 'declined',
 };
-export function describeSigner(signer, requestStatus) {
-  if (requestStatus === 'draft') return 'not invited yet';
+export function statusOf(request) {
+  return request.status === 'voided' && !request.sentAt ? 'Deleted before it was sent' : statusNames[request.status];
+}
+/** `history` is the evidence in order. It shows when the mail server refused the last email to this person. */
+export function describeSigner(signer, request, history = []) {
+  if (!request.sentAt) return request.status === 'draft' ? 'not invited yet' : 'was never invited';
+  if (signer.status === 'invited' && history.filter(event => event.signerId === signer.id && ['invited', 'invite_failed'].includes(event.type)).at(-1)?.type === 'invite_failed')
+    return 'the email could not be sent. Check the address, or send the links again';
   const at = signer.signedAt ?? signer.declinedAt ?? (signer.status === 'viewed' ? signer.viewedAt : null);
   return personStatus[signer.status] + (at ? ' ' + localTime(at) : '');
 }
@@ -62,5 +68,6 @@ export function officeMessage(error) {
     const label = person ? 'Person ' + (Number(person[1]) + 1) + (person[2] ? ', ' + person[2] : '') : labels[path];
     return (label ? label + ': ' : '') + message;
   }).join('\n');
-  return own[error?.code] ?? (typeof error?.message === 'string' && error.message ? error.message : errorMessage(error?.code));
+  // Only messages written by the service or this page, never the browser's own wording.
+  return own[error?.code] ?? (typeof error?.code === 'string' && error.message ? error.message : errorMessage(error?.code));
 }

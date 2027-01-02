@@ -42,13 +42,15 @@ The answer is `{"url":"https://signing.example.com/office#c=â€¦","expiresAt":"â€
 
 | Field | Meaning |
 |---|---|
-| `person.id` | Your own number or name for this user. It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
+| `person.id` | Your own number or name for this user, as text (`"42"`, not `42`). It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
 | `person.name`, `person.email` | Recorded with each document this person makes and sends. |
 | `role` | `sender` (the normal choice) sees only their own documents. `manager` sees all documents in the account. |
 | `metadata` | Optional. Copied to each document made in this session and returned by the API, so you can match it to your own record. |
 
 Take the person from your own login, **never** from what the browser sends, and check that they may use the
-signing screens. The service believes what your server says.
+signing screens. The service believes what your server says. Protect this address like any other action in your
+software, so that another website cannot make your user's browser call it. The example refuses requests whose
+`Sec-Fetch-Site` header is not `same-origin`; your framework's own protection against forged requests (CSRF) is fine too.
 
 In PHP:
 
@@ -57,8 +59,9 @@ $ch = curl_init('https://signing.example.com/v1/office-sessions');
 curl_setopt_array($ch, [
     CURLOPT_POST => true,
     CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT => 10,
     CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('SIGNING_API_KEY'), 'Content-Type: application/json'],
-    CURLOPT_POSTFIELDS => json_encode(['person' => ['id' => $user->id, 'name' => $user->name, 'email' => $user->email], 'role' => 'sender']),
+    CURLOPT_POSTFIELDS => json_encode(['person' => ['id' => (string) $user->id, 'name' => $user->name, 'email' => $user->email], 'role' => 'sender']),
 ]);
 $answer = curl_exec($ch);
 if (curl_getinfo($ch, CURLINFO_RESPONSE_CODE) !== 201) { http_response_code(502); exit; }
@@ -99,7 +102,7 @@ const screens = showSigning(document.querySelector('#signing'), async () => {
 If you write this part yourself:
 
 - A link works **once** and for one minute. Get a new one each time the screens open. Do not store it, and do not put it in the page when the page is made.
-- When a session ends, the frame sends your page the message `{ type: 'osedocsign:session-ended' }`. Check both `event.source` and `event.origin` before you act on it, then open a new link.
+- When a session ends, the frame sends your page the message `{ type: 'osedocsign:session-ended' }`. Check both `event.source` and `event.origin` before you act on it, then say so and offer a button that gets a new link.
 - If your page has a Content-Security-Policy, add the signing address **and `blob:`** to `frame-src`, for example
   `frame-src https://signing.example.com blob:`. Without `blob:` the screens open, but Firefox and Safari silently
   refuse to save the finished files. Chrome does not show the problem, so test a download in Firefox too.
@@ -110,8 +113,8 @@ You can also open the link in a new tab instead of a frame. `OFFICE_FRAME_ORIGIN
 ## 4. Get the results
 
 Register a [webhook](../README.md#webhooks) for `request.completed` to be told when everybody has signed, then
-download the files with a key that has `requests:read`. The request record holds your `metadata` and the
-person who sent it in `owner`.
+download the files with a key that has `requests:read`. The request record holds your `metadata`. The evidence
+list (`GET /v1/signature-requests/{requestId}/evidence`) names the `person` who made and sent it.
 
 To fill and send documents without anybody using the screens, call the [HTTP API](../README.md#http-api) directly.
 
@@ -121,8 +124,9 @@ To fill and send documents without anybody using the screens, call the [HTTP API
 - When somebody signs out of your software, leaves the company or changes role, end their sessions at once:
   `POST /v1/office-sessions/end` with `{"personId":"user-42"}`.
 - Revoking the key ends every session opened with it.
-- The frame uses no cookies and stores nothing in the browser, so it also works where browsers block
-  third-party cookies. Loading the page again needs a new link, which the browser file above asks for.
+- The frame uses no cookies, so it also works where browsers block third-party cookies. It keeps no names,
+  documents or passwords in the browser, only the positions of boxes that are not saved yet, until the tab is
+  closed. Loading the page again needs a new link, which the browser file above asks for.
 
 ## Before you go live
 

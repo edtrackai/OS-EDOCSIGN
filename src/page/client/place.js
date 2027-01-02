@@ -181,8 +181,9 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const timer=setInterval(keep,5*60*1000);
   function activity(){lastUse=Date.now();}
   document.addEventListener('pointerdown',activity);document.addEventListener('keydown',activity);
-  function cleanup(){clearInterval(timer);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
-  window.addEventListener('pagehide',()=>{if(!finished)confirmCoordinates();cleanup();},{once:true});
+  function gone(){if(!finished)confirmCoordinates();cleanup();}
+  function cleanup(){clearInterval(timer);window.removeEventListener('pagehide',gone);document.removeEventListener('pointerdown',activity);document.removeEventListener('keydown',activity);doc.dispose();}
+  window.addEventListener('pagehide',gone);
   let drag=null;
   const surface=doc.page;
   surface.addEventListener('pointerdown',event=>{

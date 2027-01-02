@@ -12,40 +12,46 @@
  *
  * A link works once and only for a minute, so a new one is fetched every time the screens open.
  */
-export function showSigning(container, getLink, { title = 'Documents to sign', failed = 'The signing screens could not be opened.', again = 'Open again' } = {}) {
-  let frame = null, origin = null, openedAt = 0, closed = false;
+const WORDS = {
+  title: 'Documents to sign',
+  failed: 'The signing screens could not be opened.',
+  ended: 'The signing screens were closed, because they were not used for a while or your access changed. Documents you saved or sent are safe.',
+  again: 'Open again',
+};
+export function showSigning(container, getLink, words = {}) {
+  const say = { ...WORDS, ...words };
+  let frame = null, origin = null, closed = false;
 
-  function notice() {
-    frame?.remove(); frame = null;
+  function notice(message) {
     const text = document.createElement('p'), button = document.createElement('button');
-    text.textContent = failed; text.setAttribute('role', 'alert');
-    button.type = 'button'; button.textContent = again;
+    text.textContent = message; text.setAttribute('role', 'alert');
+    button.type = 'button'; button.textContent = say.again;
     button.addEventListener('click', open);
+    frame = null;
     container.replaceChildren(text, button);
   }
   async function open() {
-    openedAt = Date.now();
+    frame = null;
+    container.replaceChildren();
     try {
       const { url } = await getLink();
       if (closed) return;
       origin = new URL(url).origin;
       // Always a new frame: giving the old one a link that only differs after the # would not load it again.
       frame = document.createElement('iframe');
-      frame.title = title;
+      frame.title = say.title;
       frame.referrerPolicy = 'no-referrer';
       Object.assign(frame.style, { display: 'block', width: '100%', height: '100%', minHeight: '40rem', border: '0' });
       frame.src = url;
       container.replaceChildren(frame);
-    } catch { if (!closed) notice(); }
+    } catch { if (!closed) notice(say.failed); }
   }
   function receive(event) {
-    // Listen only to our own frame at the address the link came from.
+    // Listen only to our own frame, and only at the address the link came from.
     if (!frame || event.source !== frame.contentWindow || event.origin !== origin) return;
-    if (event.data?.type !== 'osedocsign:session-ended') return;
-    // The session ran out while the person was working: open a new one. Stop if that fails at once.
-    if (Date.now() - openedAt > 30_000) void open(); else notice();
+    if (event.data?.type === 'osedocsign:session-ended') notice(say.ended);
   }
   window.addEventListener('message', receive);
   void open();
-  return { close() { closed = true; window.removeEventListener('message', receive); container.replaceChildren(); } };
+  return { close() { closed = true; frame = null; window.removeEventListener('message', receive); container.replaceChildren(); } };
 }

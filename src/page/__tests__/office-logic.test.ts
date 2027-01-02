@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { RequestStatusSchema } from '../../contract/index.js';
-import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, titleFrom } from '../client/office-logic.js';
+import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from '../client/office-logic.js';
 
 test('every status has a name people understand', () => {
   expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
@@ -21,10 +21,19 @@ test('boxes, people and history are described by name', () => {
   const field = { id: 'fld_1', signerId: 'sgn_1', type: 'signature' as const, page: 2, x: 0, y: 0, width: 100, height: 40 };
   expect(describeBoxes({ mode: 'fields', fields: [field] }, signers)).toEqual(['Box 1: Ada – signature, page 2']);
   expect(describeBoxes({ mode: 'signature_page' }, signers)).toEqual([]);
-  const at = '2027-01-02T03:04:05.000Z', none = { viewedAt: null, signedAt: null, declinedAt: null };
-  expect(describeSigner({ status: 'waiting', ...none }, 'draft')).toBe('not invited yet');
-  expect(describeSigner({ status: 'waiting', ...none }, 'in_progress')).toBe('not their turn yet');
-  expect(describeSigner({ status: 'signed', ...none, viewedAt: at, signedAt: at }, 'completed')).toBe('signed ' + localTime(at));
+  const at = '2027-01-02T03:04:05.000Z', none = { id: 'sgn_1', viewedAt: null, signedAt: null, declinedAt: null };
+  expect(describeSigner({ status: 'waiting', ...none }, { status: 'draft', sentAt: null })).toBe('not invited yet');
+  expect(describeSigner({ status: 'waiting', ...none }, { status: 'voided', sentAt: null })).toBe('was never invited');
+  const sent = { status: 'in_progress' as const, sentAt: at };
+  expect(describeSigner({ status: 'waiting', ...none }, sent)).toBe('not their turn yet');
+  expect(describeSigner({ status: 'signed', ...none, viewedAt: at, signedAt: at }, sent)).toBe('signed ' + localTime(at));
+  const failed = { type: 'invite_failed' as const, signerId: 'sgn_1' }, invited = { type: 'invited' as const, signerId: 'sgn_1' };
+  expect(describeSigner({ status: 'invited', ...none }, sent, [invited, { ...failed, signerId: 'sgn_2' }])).toBe('invited');
+  expect(describeSigner({ status: 'invited', ...none }, sent, [failed, invited])).toBe('invited');
+  expect(describeSigner({ status: 'invited', ...none }, sent, [invited, failed])).toContain('could not be sent');
+  expect(statusOf(sent)).toBe('Waiting for signatures');
+  expect(statusOf({ status: 'voided', sentAt: at })).toBe('Cancelled');
+  expect(statusOf({ status: 'voided', sentAt: null })).toBe('Deleted before it was sent');
   const person = { id: 'ann', name: 'Ann', email: 'ann@example.com' };
   expect(describeEvent({ type: 'sent', occurredAt: at, signerId: null, reason: null, person }, signers)).toBe(localTime(at) + ': Sent (Ann)');
   expect(describeEvent({ type: 'declined', occurredAt: at, signerId: 'sgn_1', reason: 'Wrong price' }, signers)).toBe(localTime(at) + ': Declined (Ada) – “Wrong price”');
@@ -34,6 +43,6 @@ test('problems name the person or field they belong to', () => {
     .toBe('Person 2, email: Invalid email address\nTitle: Too long\nOdd');
   expect(officeMessage({ code: 'document_encrypted', message: 'Password-protected PDFs cannot be signed.' })).toBe('Password-protected PDFs cannot be signed.');
   expect(officeMessage({ code: 'placement_changed', message: 'x' })).toContain('Check the document again');
-  expect(officeMessage(new TypeError('secret detail of the browser'))).not.toBe('');
+  expect(officeMessage(new TypeError('secret detail of the browser'))).toBe('Something went wrong. Please try again.');
   expect(officeMessage(undefined)).toBe('Something went wrong. Please try again.');
 });

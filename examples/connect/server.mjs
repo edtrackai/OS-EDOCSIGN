@@ -13,6 +13,7 @@ export async function officeLink({ signingUrl, apiKey, person, role = 'sender', 
     method: 'POST',
     headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
     body: JSON.stringify({ person, role, metadata }),
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error('The signing service answered ' + response.status);
   return response.json(); // { url, expiresAt }
@@ -20,13 +21,13 @@ export async function officeLink({ signingUrl, apiKey, person, role = 'sender', 
 
 /** `signedInUser` stands for your own login. It returns the person using your software, or null. */
 export function exampleSoftware({ signingUrl, apiKey, signedInUser }) {
-  const files = { '/': ['index.html', 'text/html'], '/osedocsign-frame.js': ['osedocsign-frame.js', 'text/javascript'] };
+  const files = { '/': ['index.html', 'text/html'], '/page.css': ['page.css', 'text/css'], '/page.js': ['page.js', 'text/javascript'], '/osedocsign-frame.js': ['osedocsign-frame.js', 'text/javascript'] };
   return createServer(async (req, res) => {
     const answer = (status, body, type = 'application/json') => {
       res.writeHead(status, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         // Your page must allow the frame, and should not let others frame it.
         // Without blob: Firefox and Safari silently refuse to save files from the frame.
-        'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src ${new URL(signingUrl).origin} blob:; frame-ancestors 'none'` });
+        'Content-Security-Policy': `default-src 'self'; img-src 'self' data:; frame-src ${new URL(signingUrl).origin} blob:; frame-ancestors 'none'` });
       res.end(body);
     };
     try {

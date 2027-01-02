@@ -481,6 +481,8 @@ export type OfficeRequest = SignatureRequest & {
   placementRevision: number;
   /** Who made it in the office screens, or null when other software made it. */
   ownerName: string | null;
+  /** Whether the person in this session made it. */
+  mine: boolean;
 };
 
 // --- detached proof and signed files ---------------------------------------

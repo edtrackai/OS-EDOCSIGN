@@ -2,14 +2,15 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, titleFrom } from './office-logic.js';
+import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from './office-logic.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
 // The token is kept here only. It is never written to storage, so closing the page forgets it.
-let token = null, me = null;
+let token = null, me = null, lastCall = 0;
 
 async function call(name, { requestId = '', file = '', query = '', body, key, progress } = {}) {
   const route = routes[name], pdf = body instanceof Blob;
+  lastCall = Date.now();
   try {
     const response = await fetch(route.path.replace(':requestId', encodeURIComponent(requestId)).replace(':file', encodeURIComponent(file)) + query, {
       method: route.method, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
@@ -47,16 +48,32 @@ function ended() {
   // Only the addresses listed by the operator can show this page, and the message carries nothing private.
   if (window.parent !== window) window.parent.postMessage({ type: 'osedocsign:session-ended' }, '*');
 }
-/** Runs one action at a time and shows what went wrong next to the button. */
+/**
+ * Runs one action at a time and shows what went wrong next to the button. `next` is what follows on the
+ * screen. It is skipped when the person went to another screen in the meantime.
+ */
 function action(parent) {
+  const mine = turn;
   const feedback = element('p', '', parent);
   feedback.className = 'transcript'; feedback.setAttribute('role', 'alert'); feedback.tabIndex = -1;
   const run = singleAction();
-  return { feedback, run: (busy, work) => run(async () => {
+  return { feedback, run: (busy, work, next) => run(async () => {
     feedback.textContent = busy;
-    try { await work(); if (feedback.textContent === busy) feedback.textContent = ''; }
-    catch (error) { if (error.code !== 'ended') { feedback.textContent = officeMessage(error); feedback.focus(); } }
+    let result;
+    try { result = await work(); }
+    catch (error) { if (mine === turn && error?.code !== 'ended') { feedback.textContent = officeMessage(error); feedback.focus(); } return; }
+    if (mine !== turn) return;
+    if (feedback.textContent === busy) feedback.textContent = '';
+    await next?.(result);
   }) };
+}
+/** Asks in the page. Browsers do not show their own question from inside a frame. */
+function askFirst(parent, label, question, yes, work) {
+  const first = button(label, parent, () => { first.hidden = true; box.hidden = false; no.focus(); });
+  const box = element('div', undefined, parent); box.className = 'actions'; box.hidden = true;
+  element('span', question, box);
+  button(yes, box, work);
+  const no = button('Keep it', box, () => { box.hidden = true; first.hidden = false; first.focus(); });
 }
 async function load(alive, work, again) {
   try { return await work(); }
@@ -83,24 +100,29 @@ async function documents() {
   const choose = control(tools, 'Show', 'select');
   for (const [value, name] of [['', 'All documents'], ...Object.entries(statusNames)]) element('option', name, choose).value = value;
   choose.value = filter;
-  choose.addEventListener('change', () => { filter = choose.value; documents(); });
+  choose.addEventListener('change', () => { filter = choose.value; page(); });
   button('Refresh', tools, documents);
   const list = element('ul', undefined, content); list.className = 'documents';
   const more = element('div', undefined, content);
+  let asked = 0;
   async function page(cursor) {
+    const mine = ++asked;
     const query = '?limit=25' + (filter ? '&status=' + filter : '') + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
     const found = await load(alive, () => call('listOfficeRequests', { query }), documents);
-    if (!found || !alive()) return;
+    if (!found || !alive() || mine !== asked) return;
     more.replaceChildren();
+    if (!cursor) list.replaceChildren();
+    const before = list.children.length;
     if (!cursor && !found.data.length) element('p', filter ? 'No documents with this status.' : 'No documents yet. Choose New document to send your first one.', more);
     for (const request of found.data) {
       const item = element('li', undefined, list);
       button(request.title, item, () => details(request.id));
       const signed = request.signers.filter(signer => signer.status === 'signed').length;
-      element('p', statusNames[request.status] + ' · ' + signed + ' of ' + request.signers.length + ' signed · ' + localTime(request.sentAt ?? request.createdAt) +
+      element('p', statusOf(request) + ' · ' + signed + ' of ' + request.signers.length + ' signed · ' + localTime(request.sentAt ?? request.createdAt) +
         (me.role === 'manager' ? ' · ' + (request.ownerName ?? 'made by other software') : ''), item);
     }
     if (found.nextCursor) button('Show more', more, event => { event.target.disabled = true; page(found.nextCursor); });
+    if (cursor) list.children[before]?.querySelector('button').focus();
   }
   await page();
 }
@@ -109,20 +131,21 @@ async function documents() {
 
 async function details(requestId, message = '') {
   const alive = enter('Document', 'Loading…');
-  const request = await load(alive, () => call('getOfficeRequest', { requestId }), () => details(requestId));
-  if (!request || !alive()) return;
-  if (request.status === 'draft') return check(requestId);
-  screen(request.title, message || statusNames[request.status]);
+  const loaded = await load(alive, () => Promise.all([call('getOfficeRequest', { requestId }), call('listOfficeEvidence', { requestId })]), () => details(requestId));
+  if (!loaded || !alive()) return;
+  const [request, history] = loaded;
+  if (request.status === 'draft') return check(requestId, message);
+  screen(request.title, message || statusOf(request));
   const about = element('section', undefined, content);
-  text(about, 'Status', statusNames[request.status] + (request.problem ? '. The signed files could not be made. Ask whoever runs this service.' : ''));
+  text(about, 'Status', statusOf(request) + (request.problem ? '. The signed files could not be made. Ask whoever runs this service.' : ''));
   text(about, 'Sender shown to the signers', request.senderName);
   if (me.role === 'manager') text(about, 'Made by', request.ownerName ?? 'other software');
-  text(about, 'Sent', localTime(request.sentAt ?? request.createdAt));
+  text(about, request.sentAt ? 'Sent' : 'Made', localTime(request.sentAt ?? request.createdAt));
   if (request.status === 'in_progress') text(about, 'Can be signed until', localTime(request.expiresAt));
   if (request.completedAt) text(about, 'Finished', localTime(request.completedAt));
   element('h2', 'People', about);
   const people = element('ol', undefined, about);
-  for (const signer of request.signers) element('li', signer.name + ' (' + signer.email + '): ' + describeSigner(signer, request.status), people);
+  for (const signer of request.signers) element('li', signer.name + ' (' + signer.email + '): ' + describeSigner(signer, request, history), people);
 
   const files = element('section', undefined, content);
   element('h2', 'Files', files);
@@ -144,25 +167,18 @@ async function details(requestId, message = '') {
     button('Send the links again', buttons, () => doing.run('Sending…', async () => {
       try { await call('resendOfficeRequest', { requestId }); }
       catch (error) { throw error.code === 'email_limit' ? { code: 'email_limit', message: 'Wait at least a minute between emails. If you see this again tomorrow morning too, the daily limit has been reached.' } : error; }
-      await details(requestId, 'New links are on their way. The earlier links no longer work.');
-    }));
+    }, () => details(requestId, 'New links are on their way. The earlier links no longer work.')));
     const reason = control(change, 'Reason for cancelling (the people you contacted are told that it was cancelled)');
     reason.maxLength = 500;
     button('Cancel this document', change, () => doing.run('Cancelling…', async () => {
       if (!reason.value.trim()) { reason.focus(); throw { code: 'reason', message: 'Write a short reason first.' }; }
       await call('voidOfficeRequest', { requestId, body: { reason: reason.value } });
-      await details(requestId, 'Cancelled. Nobody can sign it any more.');
-    }));
+    }, () => details(requestId, 'Cancelled. Nobody can sign it any more.')));
   }
   const past = element('details', undefined, content);
   element('summary', 'What happened so far', past);
-  past.addEventListener('toggle', async () => {
-    if (!past.open || past.dataset.loaded) return;
-    past.dataset.loaded = '1';
-    const events = element('ol', undefined, past);
-    try { for (const event of await call('listOfficeEvidence', { requestId })) element('li', describeEvent(event, request.signers), events); }
-    catch (error) { if (error.code !== 'ended') { events.remove(); delete past.dataset.loaded; past.open = false; status.textContent = officeMessage(error); } }
-  });
+  const events = element('ol', undefined, past);
+  for (const event of history) element('li', describeEvent(event, request.signers), events);
   const end = element('div', undefined, content); end.className = 'actions';
   button('Refresh', end, () => details(requestId));
   button('Back to documents', end, documents);
@@ -170,15 +186,30 @@ async function details(requestId, message = '') {
 
 // --- a new document ---------------------------------------------------------------------
 
-function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, file: null, title: '', message: '', senderName: me.accountName, days: 14 }) {
-  enter('New document', 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
+const blank = () => ({ rows: [{ name: '', email: '' }], together: true, file: null, title: '', message: '', senderName: me.accountName, days: 14 });
+const started = draft => Boolean(draft && (draft.file || draft.title.trim() || draft.message.trim() || draft.rows.some(row => row.name.trim() || row.email.trim())));
+/** A form that was left without finishing it. It is kept until the page closes. */
+let unfinished = null;
+
+/** With `replaces`, the form corrects a draft: it makes a new one and deletes the old one. */
+function newDocument(draft) {
+  // Leaving the screen before stores what was typed there, so this comes first.
+  enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
+  if (!draft) {
+    if (started(unfinished)) {
+      const note = element('div', undefined, content); note.className = 'actions';
+      element('span', 'The document you started is still here.', note);
+      button('Start with an empty form', note, () => { leave = null; unfinished = null; newDocument(); });
+    } else unfinished = blank();
+    draft = unfinished;
+  }
   const form = element('form', undefined, content);
   form.noValidate = true;
   const about = element('section', undefined, form);
   element('h2', '1. The document', about);
   const file = control(about, 'PDF file, up to 20 MB', 'input', 'file');
   file.accept = 'application/pdf,.pdf';
-  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : '', about);
+  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : '', about);
   const title = control(about, 'Title'); title.maxLength = 200; title.value = draft.title;
   file.addEventListener('change', () => {
     if (!file.files[0]) return;
@@ -191,7 +222,7 @@ function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, 
   element('h2', '2. The people who sign', group);
   const rows = element('div', undefined, group);
   const inputs = [];
-  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value })); }
+  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, from: row.from })); }
   function show() {
     rows.replaceChildren(); inputs.length = 0;
     draft.rows.forEach((row, index) => {
@@ -200,7 +231,7 @@ function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, 
       const grid = element('div', undefined, box); grid.className = 'grid';
       const name = control(grid, 'Full name'); name.maxLength = 200; name.value = row.name; name.autocomplete = 'off';
       const email = control(grid, 'Email address', 'input', 'email'); email.maxLength = 254; email.value = row.email; email.autocomplete = 'off';
-      inputs.push({ name, email });
+      inputs.push({ name, email, from: row.from });
       if (draft.rows.length > 1) {
         const change = element('div', undefined, box); change.className = 'actions';
         if (index) button('Move person ' + (index + 1) + ' up', change, () => { keep(); draft.rows.splice(index - 1, 0, ...draft.rows.splice(index, 1)); show(); inputs[index - 1].name.focus(); });
@@ -222,17 +253,47 @@ function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, 
   const message = control(extra, 'Message (you can leave this empty)', 'textarea'); message.maxLength = 2000; message.rows = 4; message.value = draft.message;
   const days = control(extra, 'Days to sign (1 to 90)', 'input', 'number'); days.min = '1'; days.max = '90'; days.step = '1'; days.value = String(draft.days);
 
+  function store() {
+    keep();
+    Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns.value === 'together', days: days.valueAsNumber });
+  }
+  leave = store;
+  let problem = null;
+  /** Puts a message beside the field it belongs to. */
+  function complain(field, words) {
+    problem?.();
+    const note = element('p', words); note.id = 'problem'; note.className = 'transcript'; note.setAttribute('role', 'alert');
+    field.closest('label').after(note);
+    field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', note.id);
+    problem = () => { note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); problem = null; };
+    field.focus();
+  }
+  function fieldOf(error) {
+    if (!Array.isArray(error?.issues)) return /^document_/.test(error?.code) ? file : undefined;
+    const fields = { title, message, senderName: sender, expiresInDays: days };
+    for (const { path = '' } of error.issues) {
+      const person = /^signers\.(\d+)\.(name|email)$/.exec(path), field = person ? inputs[Number(person[1])]?.[person[2]] : fields[path];
+      if (field) return field;
+    }
+    return undefined;
+  }
   const next = element('section', undefined, form);
   const doing = action(next);
   const go = button('Next: where they sign', next, () => form.requestSubmit(), true);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    keep();
-    Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns.value === 'together', days: days.valueAsNumber });
-    const problem = missing();
-    if (problem) { doing.feedback.textContent = problem[1]; problem[0].focus(); return; }
-    go.setAttribute('aria-disabled', 'true');
-    doing.run('Checking the PDF. This can take a moment…', async () => {
+    if (go.getAttribute('aria-disabled') === 'true') return;
+    store();
+    problem?.();
+    doing.feedback.textContent = '';
+    const first = missing();
+    if (first) { complain(...first); return; }
+    // What was checked is what gets sent, so nothing can be changed until the answer is here.
+    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra]) part.inert = on; };
+    lock(true);
+    let failed = null;
+    const attempt = work => async () => { try { return await work(); } catch (error) { failed = error; throw error; } };
+    doing.run('Checking the PDF. This can take a moment…', attempt(async () => {
       if (!draft.documentId)
         draft.documentId = (await call('uploadOfficeDocument', { query: '?filename=' + encodeURIComponent(draft.file.name.slice(0, 200)), body: new Blob([draft.file], { type: 'application/pdf' }), key: draft.uploadKey })).id;
       const body = { documentId: draft.documentId, title: draft.title, senderName: draft.senderName, expiresInDays: draft.days,
@@ -241,12 +302,20 @@ function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, 
       const shape = JSON.stringify(body);
       if (draft.shape !== shape) { draft.shape = shape; draft.key = crypto.randomUUID(); }
       const request = await call('createOfficeDraft', { body, key: draft.key });
-      await boxes(request.id);
-    }).finally(() => go.setAttribute('aria-disabled', 'false'));
+      if (!draft.replaces) { if (unfinished === draft) unfinished = null; return { request }; }
+      const placed = await keepBoxes(draft, request);
+      // An old draft that could not be deleted is still only a draft.
+      await call('voidOfficeRequest', { requestId: draft.replaces.id, body: { reason: 'Replaced by a corrected draft' } }).catch(error => { if (error.code === 'ended') throw error; });
+      return { request, placed };
+    }), ({ request, placed }) => placed ? check(request.id) : boxes(request.id)).finally(() => {
+      lock(false);
+      const field = failed && fieldOf(failed);
+      if (field && form.isConnected) { doing.feedback.textContent = ''; complain(field, officeMessage(failed)); }
+    });
   });
   function missing() {
-    if (!draft.file) return [file, 'Choose a PDF file first.'];
-    if (draft.file.size > 20 * 1024 * 1024) return [file, 'This file is larger than 20 MB. Choose a smaller PDF.'];
+    if (!draft.file && !draft.documentId) return [file, 'Choose a PDF file first.'];
+    if (draft.file?.size > 20 * 1024 * 1024) return [file, 'This file is larger than 20 MB. Choose a smaller PDF.'];
     if (!draft.title.trim()) return [title, 'Give the document a title.'];
     for (const [index, row] of inputs.entries()) {
       if (!row.name.value.trim()) return [row.name, 'Person ' + (index + 1) + ' needs a name.'];
@@ -256,6 +325,18 @@ function newDocument(draft = { rows: [{ name: '', email: '' }], together: true, 
     if (!Number.isInteger(draft.days) || draft.days < 1 || draft.days > 90) return [days, 'Choose between 1 and 90 days.'];
     return null;
   }
+}
+
+/** Puts the boxes of the old draft on the corrected one. Says false when they have to be placed again. */
+async function keepBoxes(draft, request) {
+  const { placement } = draft.replaces;
+  if (draft.file) return false;
+  if (placement.mode === 'signature_page') return true;
+  const key = id => 'person' + (draft.rows.findIndex(row => row.from === id) + 1);
+  const fields = placement.fields.filter(field => key(field.signerId) !== 'person0').map(({ id, signerId, ...box }) => ({ ...box, signer: key(signerId) }));
+  if (!draft.rows.every(row => row.from && fields.some(field => field.type === 'signature' && field.signer === key(row.from)))) return false;
+  try { await call('saveOfficePlacement', { requestId: request.id, body: { revision: request.placementRevision, placement: { mode: 'fields', fields } } }); return true; }
+  catch (error) { if (error.code === 'ended') throw error; return false; }
 }
 
 /** The placing page speaks in its own route names. */
@@ -274,14 +355,13 @@ function boxes(requestId) {
   button('Add a signature page at the end', choices, () => doing.run('Saving…', async () => {
     const view = await call('openOfficePlacement', { requestId });
     if (view.placement.mode !== 'signature_page') await call('saveOfficePlacement', { requestId, body: { revision: view.revision, placement: { mode: 'signature_page' } } });
-    await check(requestId);
-  }));
+  }, () => check(requestId)));
 }
 async function placeBoxes(requestId) {
   const alive = enter('Put boxes on the document', 'Loading the document…');
   const opened = await load(alive, async () => {
     const { placement } = await import('./place.js');
-    return placement(placing(requestId), { key: 'office:' + requestId, active: alive, saved: () => check(requestId) });
+    return placement(placing(requestId), { key: 'office:' + requestId, active: alive, saved: () => { if (alive()) return check(requestId); } });
   }, () => placeBoxes(requestId));
   if (!opened) return;
   if (!alive()) { opened.dispose(); return; }
@@ -290,7 +370,7 @@ async function placeBoxes(requestId) {
   button('Back without saving', back, () => check(requestId));
 }
 
-async function check(requestId) {
+async function check(requestId, message = '') {
   const alive = enter('Check and send', 'Loading the document…');
   let pdf, view;
   const ready = await load(alive, async () => {
@@ -303,12 +383,13 @@ async function check(requestId) {
   if (!alive()) { pdf.destroy(); return; }
   const { request, boxed } = ready;
   leave = () => { view?.dispose(); pdf.destroy(); };
-  status.textContent = 'This is exactly what the signers get. Nothing has been sent yet.';
+  status.textContent = message || 'This is exactly what the signers get. Nothing has been sent yet.';
   const about = element('section', undefined, content);
   text(about, 'Title', request.title);
   text(about, 'Sender shown to the signers', request.senderName);
   if (request.message) { const line = text(about, 'Message', request.message); line.className = 'transcript'; }
-  text(about, 'Days to sign', String(Math.round((Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 86_400_000)));
+  const days = Math.round((Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 86_400_000);
+  text(about, 'Days to sign', String(days));
   const ordered = new Set(request.signers.map(signer => signer.order)).size > 1;
   element('h2', ordered ? 'They sign one after another' : 'They sign in any order', about);
   const people = element('ol', undefined, about);
@@ -320,6 +401,9 @@ async function check(requestId) {
   else element('p', 'On a page that is added at the end of the document.', about);
   const change = element('div', undefined, about); change.className = 'actions';
   button('Change where they sign', change, () => boxes(requestId));
+  if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement }, documentId: request.documentId, file: null,
+    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together: !ordered,
+    rows: request.signers.map(signer => ({ name: signer.name, email: signer.email, from: signer.id })) }));
 
   let shown = false;
   view = ready.viewer(content, pdf, boxed.pages, () => boxed.placement.mode === 'fields' ? boxed.placement.fields : [], (_page, _unread, rendered) => { shown ||= rendered; update(); });
@@ -337,20 +421,21 @@ async function check(requestId) {
       return;
     }
     doing.run('Sending…', async () => {
+      // Always what the service says, never a guess: an answer can be lost, and a draft can be deleted elsewhere.
       try {
         await call('sendOfficeRequest', { requestId, body: { documentSha256: request.hashes.presented, placementRevision: boxed.revision, confirmation: { version: confirmation.version, accepted: true } } });
       } catch (error) {
-        // The answer may have been lost after the service sent it. Ask instead of guessing.
+        if (error.code === 'placement_changed') return () => check(requestId, officeMessage(error));
         if (error.code !== 'connection' && error.code !== 'invalid_state') throw error;
-        if ((await call('getOfficeRequest', { requestId })).status === 'draft') throw error;
+        const now = await call('getOfficeRequest', { requestId });
+        if (now.status === 'draft') throw error;
+        if (!now.sentAt) return () => details(requestId, 'This draft was deleted in the meantime. It was not sent.');
       }
-      await details(requestId, 'Sent. Each person gets an email with their own private link' + (ordered ? ' when it is their turn.' : '.'));
-    });
+      return () => details(requestId, 'Sent. Each person gets an email with their own private link' + (ordered ? ' when it is their turn.' : '.'));
+    }, go => go());
   }, true);
-  button('Delete this draft', sending, () => doing.run('Deleting…', async () => {
-    await call('voidOfficeRequest', { requestId, body: { reason: 'Draft cancelled before sending' } });
-    await documents();
-  }));
+  askFirst(element('div', undefined, last), 'Delete this draft', 'Delete it for good?', 'Yes, delete it',
+    () => doing.run('Deleting…', () => call('voidOfficeRequest', { requestId, body: { reason: 'Draft cancelled before sending' } }), documents));
   function update() { if (agree.checked) doing.feedback.textContent = ''; go.setAttribute('aria-disabled', String(!agree.checked || !shown || pdf.incomplete)); }
   agree.addEventListener('change', update);
   update();
@@ -379,6 +464,9 @@ async function open() {
   bar.hidden = false;
   await documents();
 }
+// Typing a long form makes no calls by itself, so working on the page keeps the session open.
+function working() { if (token && Date.now() - lastCall > 5 * 60_000) call('openOffice').catch(() => {}); }
+for (const name of ['input', 'keydown', 'pointerdown', 'wheel']) document.addEventListener(name, working, { passive: true });
 // Closing or leaving the page ends the session, so nobody can go back into it.
 window.addEventListener('pagehide', () => {
   if (!token) return;

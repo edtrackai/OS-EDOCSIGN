@@ -209,16 +209,18 @@ jobs:
         run: docker compose down
 
   office-browser:
-    name: office screens in ${{ matrix.browser }}
+    name: office screens in ${{ matrix.browser }}, ${{ matrix.file }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         browser: [firefox, webkit]
+        file: [browser, browser-faults]
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       OFFICE_BROWSER: ${{ matrix.browser }}
+      OFFICE_TEST: ${{ matrix.file }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -232,7 +234,7 @@ jobs:
         run: |
           sudo systemctl start postgresql
           sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
-      - run: pnpm exec vitest run src/office/__tests__/browser.test.ts
+      - run: pnpm exec vitest run "src/office/__tests__/$OFFICE_TEST.test.ts"
 
   office-container:
     name: office screens from the container

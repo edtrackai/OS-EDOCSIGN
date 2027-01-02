@@ -1,6 +1,8 @@
 import type { EvidenceEvent, Placement, RequestFile, RequestStatus, Signer } from '../../contract/index.js';
 export const statusNames: Record<RequestStatus, string>;
-export function describeSigner(signer: Pick<Signer, 'status' | 'viewedAt' | 'signedAt' | 'declinedAt'>, requestStatus: RequestStatus): string;
+type Progress = { status: RequestStatus; sentAt: string | null };
+export function statusOf(request: Progress): string;
+export function describeSigner(signer: Pick<Signer, 'id' | 'status' | 'viewedAt' | 'signedAt' | 'declinedAt'>, request: Progress, history?: Pick<EvidenceEvent, 'type' | 'signerId'>[]): string;
 export function localTime(instant: string): string;
 export function describeEvent(event: Pick<EvidenceEvent, 'type' | 'occurredAt' | 'signerId' | 'reason' | 'person'>, signers: Pick<Signer, 'id' | 'name'>[]): string;
 export function signersFrom(rows: { name: string; email: string }[], together: boolean): { key: string; name: string; email: string; order: number }[];

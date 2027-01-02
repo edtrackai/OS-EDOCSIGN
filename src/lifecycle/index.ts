@@ -91,7 +91,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,email:c.person.email};
   const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...o});
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
-  const officeRequest = (r: StoredRequest): OfficeRequest => ({...r.request,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
+  const officeRequest = (c: Caller,r: StoredRequest): OfficeRequest => ({...r.request,mine:r.owner!==undefined&&r.owner.id===c.person?.id,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
   const secret = (r: StoredRequest,s: Signer) => r.signerSecrets.find(x=>x.signerId===s.id)! as ContactRecord;
   const outcomeId=(r:StoredRequest,s:Signer)=>r.request.id+'.'+s.id+'.'+r.request.status+
     (r.request.status==='completed'&&secret(r,s).filesTokenHash?'.'+secret(r,s).filesTokenHash!.slice(0,16):'');
@@ -341,14 +341,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     createOfficeDraft(c,input,metadata,o,existingTx){
       office(c);
       const draft=parse(OfficeDraftSchema,input);
-      const create=async(tx:AccountTx)=>officeRequest(await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
+      const create=async(tx:AccountTx)=>officeRequest(c,await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
       return existingTx?create(existingTx):store.forAccount(c.accountId,create);
     },
-    getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officeRequest(await request(tx,c,id));}),
+    getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officeRequest(c,await request(tx,c,id));}),
     listOfficeRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
       const person=office(c);
       const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),person.role==='manager'?null:person.id);
-      return {data:page.data.map(officeRequest),nextCursor:page.nextCursor};
+      return {data:page.data.map(r=>officeRequest(c,r)),nextCursor:page.nextCursor};
     }),
     openOfficePlacement: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officePlacement(tx,await request(tx,c,id));}),
     saveOfficePlacement: (c,id,input,o)=>store.forAccount(c.accountId,async tx=>{
@@ -367,7 +367,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       state(r.request.status==='draft');
       if(seen.documentSha256!==r.request.hashes.presented||seen.placementRevision!==(r.placementRevision??0))throw new EsignError('placement_changed');
       await send(tx,r,c,o,{confirmedBy:person.name});
-      return officeRequest(r);
+      return officeRequest(c,r);
     }),
     replacePlacement: (c,id,p)=>store.forAccount(c.accountId,async tx=>changePlacement(tx,await lock(tx,c,id),p,c.person?{...actor(c,{ip:null,userAgent:null}),reason:'Office screens'}:{apiKeyId:c.apiKeyId,reason:'API key'})),
     sendRequest: (c,id,o)=>store.forAccount(c.accountId,async tx=>send(tx,await lock(tx,c,id),c,o)),
