@@ -317,3 +317,39 @@ check('a template keeps what signers are asked for, and its form offers nothing 
   await press(office, 'Keep the boxes as they are');
   await office.getByText('Tenant fills in “Garden”').waitFor();
 });
+
+check('boxes that touch each other stay apart on the signer’s page', async () => {
+  const document = await b.client.uploadPdf(await lease(), 'lease.pdf');
+  await b.client.createRequest({ documentId: document.id, title: 'Touching', senderName: 'S', signers: [{ ...people[0]!, email: 'boxes-touch@example.com' }], senderConfirmation, placement: { mode: 'fields',
+    fields: [sign('a', 600), { signer: 'a', type: 'initials', page: 1, x: 380, y: 340, width: 60, height: 20 }],
+    inputs: [{ signer: 'a', key: 'pets', label: 'Pets', kind: 'text', required: true, size: 11, boxes: [{ page: 1, x: 180, y: 340, width: 200, height: 20 }] }] } } as never);
+  const page = await signer(await until(() => b.f.mailbox('boxes-touch@example.com')), 1000);
+  const pets = page.getByRole('textbox', { name: 'Pets' });
+  await pets.fill('Two cats');
+  await field(page, 'Your initials').fill('AF'); await field(page, 'Your initials').press('Tab');
+  await until(async () => (await printed(page)).length === 2 || undefined);
+  expect(await page.getByText('Printed as').count()).toBe(0);
+  // Only the text that is being changed goes away.
+  await pets.pressSequentially('!');
+  expect(await printed(page)).toEqual(['AF']);
+});
+
+check('boxes that were not saved are still there after the session ran out', async () => {
+  b.state.user = { person: { id: 'zoe', name: 'Zoe Sender', email: 'zoe@example.com' } };
+  const page = await b.software(), office = await b.screens(page);
+  await b.draft(office, 'Kept boxes', 'boxes-kept@example.com');
+  await press(office, 'Change where they sign');
+  await press(office, 'Put boxes on the document');
+  await place(office, 'Signature', { Left: 40, Top: 300 });
+  await place(office, 'Tick box', { Left: 77, Top: 88 }, { [question]: 'Still here' });
+  await b.client.endOfficeSessions('zoe');
+  await press(office, 'Save boxes');
+  await page.getByRole('button', { name: 'Open again' }).click();
+  const again = await b.screens(page);
+  await press(again, 'Kept boxes');
+  await press(again, 'Change where they sign');
+  await press(again, 'Put boxes on the document');
+  await until(async () => await again.getByLabel('Choose a box to edit').locator('option').count() > 1 || undefined);
+  await again.getByLabel('Choose a box to edit').selectOption('1');
+  expect([await again.getByLabel(question).inputValue(), await again.getByLabel('Left (points)').inputValue()]).toEqual(['Still here', '77']);
+}, [/status of 401/]);

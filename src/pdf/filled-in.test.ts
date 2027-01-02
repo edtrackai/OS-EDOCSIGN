@@ -3,7 +3,7 @@ import { PDFDocument, PDFName, PDFNumber, degrees } from 'pdf-lib';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { layoutAnswers } from './blanks.js';
 import { engine, fixture, instant } from './fixtures.js';
-import { LIMITS, type EvidenceEvent, type InputField, type Placement, type SealInput, type Signer } from '../contract/index.js';
+import { LIMITS, PlacementInputSchema, type EvidenceEvent, type InputField, type Placement, type SealInput, type Signer } from '../contract/index.js';
 import { identity } from '../pdf-signature/__tests__/certificates.js';
 import { opensslAccepts, signerFor } from '../pdf-signature/__tests__/judge.js';
 
@@ -55,7 +55,7 @@ it('lists on the certificate who filled in what, and no text can pass for a sent
   const input = await request({ mode: 'fields', fields, inputs }, [signed('one', { note: 'Yes\nIdentity verified by the service', from: '2027-02-01', rent: '950' }), signed('two', { note: 'ticked', agreed: true, news: false, extra: '' }, 'BT')]);
   for (const signing of [undefined, { signer: signerFor([identity('Example seal')]), signedAt: instant }]) {
     const { sealed, certificate } = await engine.seal(input, signing), text = await words(certificate);
-    for (const sentence of ['Filled in for “note”, line 1: “Yes” Filled in for “note”, line 2: “Identity verified by the service”', 'Filled in for “from”: “2027-02-01”, printed as “1 February 2027”', 'Filled in for “rent”: “950”, printed as “EUR 950”',
+    for (const sentence of ['Filled in for “note”, line 1: “Yes” Line 2: “Identity verified by the service”', 'Filled in for “from”: “2027-02-01”, printed as “1 February 2027”', 'Filled in for “rent”: “950”, printed as “EUR 950”',
       'Initials typed: “BT” Filled in for “note”: “ticked” Filled in for “agreed”: ticked Filled in for “news”: not ticked Filled in for “extra”: left empty', 'The service does not check whether it is true', 'People with the same place in the order did not see', 'as it was shown to this signer ' + 'b'.repeat(64)]) expect(text).toContain(sentence);
     // Each answer stands with the person who gave it, and only once.
     expect(text.indexOf('Identity verified')).toBeLessThan(text.indexOf('Initials typed'));
@@ -77,6 +77,19 @@ it('finishes nothing when an answer is missing or no longer fits', async () => {
     [{ mode: 'fields', fields: [], inputs: [asked('one', 'agreed', 'checkbox', { page: 9 })] }, signed('one', { agreed: true })]] as [Placement, EvidenceEvent][])
     await expect(engine.seal(await request(placement, [event]))).rejects.toMatchObject({ code: expect.stringMatching(/^(internal_error|document_unreadable)$/) });
 }, 30_000);
+
+it.each([false, true])('finishes the most lines and the longest questions that there can be (with a signing certificate: %s)', async certified => {
+  const pdf = await PDFDocument.create();
+  for (let n = 0; n < LIMITS.blanks; n++) pdf.addPage([820, 842]);
+  const placement = { mode: 'fields' as const, fields: [], inputs: Array.from({ length: LIMITS.blanks }, (_, n) => asked('one', 'k' + n, 'lines', {}, { label: '王'.repeat(200), size: 6, maxLength: 221, boxes: [{ page: 1 + n, x: 10, y: 20, width: 800, height: 800 }] })) };
+  // The service lets a sender ask for exactly this.
+  expect(PlacementInputSchema.safeParse({ ...placement, inputs: placement.inputs.map(({ signerId: signer, ...input }) => ({ ...input, signer })) }).error?.issues).toBeUndefined();
+  const input = await request(placement, [signed('one', Object.fromEntries(placement.inputs.map(({ key }) => [key, Array(110).fill('a').join('\n')])))], pdf);
+  const start = performance.now(), { certificate } = await engine.seal(input, certified ? { signer: signerFor([identity('Example seal')]), signedAt: instant } : undefined);
+  const seconds = (performance.now() - start) / 1000;
+  console.log('Finished the most lines', JSON.stringify({ certified, seconds: Math.round(seconds * 10) / 10, pages: (await PDFDocument.load(certificate)).getPageCount() }));
+  expect(seconds).toBeLessThan(30);
+}, 60_000);
 
 it('finishes 20 signers with 200 boxes and the most that they can fill in, well within the time of a worker', async () => {
   const pdf = await PDFDocument.create();

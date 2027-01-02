@@ -173,7 +173,8 @@ export function filledIn({ placement, signers, evidence }: SealInput): FilledIn 
       if (typeof answer === 'boolean' || !answer) { sentences.push(`Filled in for ${asked}: ${answer === true ? 'ticked' : answer === false ? 'not ticked' : 'left empty'}`); continue; }
       const printed = input.kind === 'date' ? dateText(answer) : input.kind === 'money' ? moneyText(answer, input.symbol) : undefined;
       const typed = answer.split('\n');
-      typed.forEach((line, index) => sentences.push(`Filled in for ${asked}${typed.length > 1 ? `, line ${index + 1}` : ''}: “${line}”${printed ? `, printed as “${printed}”` : ''}`));
+      // The question stands there once. Repeated for every line of a long answer, it could make a certificate that is never finished.
+      typed.forEach((line, index) => sentences.push(`${index ? `Line ${index + 1}` : `Filled in for ${asked}${typed.length > 1 ? ', line 1' : ''}`}: “${line}”${printed ? `, printed as “${printed}”` : ''}`));
     }
     all.sentences[signerId] = sentences;
   }

@@ -116,7 +116,7 @@ it.skipIf(!databaseUrl).each([false, true])('prints everything into the finished
     const [sealed, certificate] = await Promise.all((['sealed', 'certificate'] as const).map(file => t.client.download(made.id, file)));
     const printed = await words(sealed!), listed = await words(certificate!);
     for (const text of ['Findme one', 'Findme two', 'Three cats', '28 February 2027', 'AS', 'CS']) expect(printed).toContain(text);
-    for (const text of ['Initials typed: “AS” Filled in for “ann note”, line 1: “Findme one”', 'Filled in for “ann news”: ticked', 'Filled in for “bea note”: “Three cats”', 'Filled in for “col from”: “2027-02-28”, printed as “28 February 2027”']) expect(listed).toContain(text);
+    for (const text of ['Initials typed: “AS” Filled in for “ann note”, line 1: “Findme one” Line 2: “Findme two”', 'Filled in for “ann news”: ticked', 'Filled in for “bea note”: “Three cats”', 'Filled in for “col from”: “2027-02-28”, printed as “28 February 2027”']) expect(listed).toContain(text);
     expect(done.signers[0]!.answers).toEqual({ note: 'Findme one\nFindme two', news: true });
     // What was read and signed never changes, and still has empty boxes.
     expect(await words(await t.client.download(made.id, 'presented'))).not.toContain('Findme');

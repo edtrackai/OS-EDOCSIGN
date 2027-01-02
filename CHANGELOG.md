@@ -4,6 +4,8 @@
 
 - **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 6 to 7. Everything that exists is kept. Earlier versions do not start with it any more, because they would let somebody sign without what they were asked for.
 - Signers can fill something in: a tick, a text, a date, an amount, and their initials on every page that needs them. They see on the document exactly what will be printed before they sign.
+- The finished PDF has all of it in its place. The certificate lists for each signer what they filled in, in quotation marks, and says what was not ticked or left empty.
+- On the signing page, more than three boxes are in a closed list that opens on a press. What earlier signers filled in always stays in sight.
 - Both screens where boxes are placed offer the new boxes, ask for the question next to the chosen box, and can copy a box to every page.
 - In the API, `placement` can have `inputs` and boxes of the type `initials`, also in templates and in the `start` of an office session. `signers[].answers` has what was filled in, only when one request is read.
 - "Change the details" keeps what signers are asked for. When a name no longer fits its box in such a draft, the correction is refused instead of moving the signatures to a page at the end.
