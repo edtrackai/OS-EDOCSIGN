@@ -11,7 +11,8 @@ it.skipIf(!databaseUrl)('includes a clickable link, visible address and escaped 
     const url=message.text.split('\n').at(-1)!;
     expect(new URL(url).hash).toMatch(/^#t=/);
     expect(message.html).toContain('<a href="'+url+'">Open the document to sign</a>');
-    expect(message.html).toContain('<p>'+url+'</p>');
+    expect(message.html).toMatch(/<p style="[^"]*break-all[^"]*">https:[^<]+<\/p>$/);
+    expect(message.html.endsWith('>'+url+'</p>')).toBe(true);
     expect(message.html).toContain('Agreement &lt;&amp;&gt;');
     expect(message.html).toContain('Sender &quot;&amp;&quot;');
     expect(message.html).toContain('&lt;script&gt; &amp; text');
