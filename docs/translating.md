@@ -3,6 +3,9 @@
 People who sign can read the page and the emails in their own language. This guide is for everybody who wants to translate
 or check a language. You need no programming, and you can do all of it on GitHub in the browser.
 
+**What you need:** the language is your mother tongue. For the sentence that people agree to when they sign, we also need somebody who
+knows the law where the language is spoken.
+
 Polish (`pl`) and Romanian (`ro`) are there as **drafts**. A machine wrote them and nobody has confirmed them, so the service does
 not use them for real signatures. Corrections are very welcome.
 
