@@ -392,7 +392,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     if(!filled){
       if(made.blanks?.length)throw new EsignError('internal_error');
       pdf.layoutValues([],wanted.values??{});
-    }else await tx.insertFilledDocument(filled,accountStorageBytes);
+    }else await tx.insertFilledDocument(filled);
     const signers=[...made.roles.map(({key,order})=>{const {name,email}=people.find(({role})=>role===key)!;return {key,name,email,order};}),...extraPeople];
     return insertDraft(tx,c,o,{documentId:filled?.document.id??made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
       placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,metadata},statement,filled?.document.filled??use);
@@ -465,7 +465,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         state(old.request.status==='draft');
         // The same texts need no new PDF.
         if(values&&!filled&&!isDeepStrictEqual(pdf.layoutValues((await correctable(tx,old,draft)).blanks??[],values).values,old.request.template?.values))throw new EsignError('internal_error');
-        if(filled){await correctable(tx,old,draft);await tx.insertFilledDocument(filled,accountStorageBytes);}
+        if(filled){await correctable(tx,old,draft);await tx.insertFilledDocument(filled);}
         // With another PDF it is no longer the template's document.
         const template=filled?.document.filled??(draft.documentId===old.request.documentId?old.request.template:undefined);
         const r=await insertDraft(tx,c,o,{...draft,documentId:filled?.document.id??draft.documentId,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template);

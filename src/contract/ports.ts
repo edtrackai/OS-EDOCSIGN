@@ -330,8 +330,8 @@ export interface AccountTx {
   revokeApiKey(apiKeyId: string, revokedAt: string): Promise<boolean>;
 
   insertDocument(document: StoredDocument): Promise<void>;
-  /** With its file, in this transaction. Counts against the storage of the account; zero disables that limit. Lock a request before this, never after. */
-  insertFilledDocument(filled: FilledDocument, limitBytes: number): Promise<void>;
+  /** With its file, in this transaction. Follow it with `assertRequestCapacity`, which then counts the file too. */
+  insertFilledDocument(filled: FilledDocument): Promise<void>;
   getDocument(documentId: string): Promise<StoredDocument | null>;
 
   /** Checks stored bytes and reservations for sent, unfinished requests, plus this presented file and 1 MiB. Holds the account's admission lock until commit. Zero disables the limit. */

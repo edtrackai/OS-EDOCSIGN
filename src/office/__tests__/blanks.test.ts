@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { request } from 'node:http';
 import pg from 'pg';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { expect, test } from 'vitest';
@@ -182,6 +183,9 @@ test.skipIf(!databaseUrl)('a correction fills the same version in again and keep
 
     const newer = { ...values, address: '5 High Street', extras: 'No pets' };
     await refused(bob.call('createOfficeDraft', {}, correct(first, { values: newer })), 404, 'not_found');
+    // Refused before the texts are read, so that the answer says nothing about somebody else's draft.
+    await refused(bob.call('createOfficeDraft', {}, correct(first, { values: { rent: 'x' } })), 404, 'not_found');
+    await refused(ann.call('createOfficeTemplate', {}, { ...content, blanks: [{ ...blanks[1], boxes: [{ ...blanks[1]!.boxes[0], page: 9 }] }] }), 403, 'insufficient_scope');
     await refused(boss.call('createOfficeDraft', {}, correct(first, { values: newer })), 404, 'not_found');
     const other = await ann.ok('uploadOfficeDocument', {}, t.f.bytes);
     for (const body of [correct(first, { values: { ...newer, start: '' } }), correct(first, { values: newer, documentId: other.id }), correct(first, { values: newer, replaces: undefined })]) {
@@ -223,7 +227,7 @@ test.skipIf(!databaseUrl)('a correction fills the same version in again and keep
 }, 120_000);
 
 test.skipIf(!databaseUrl)('what changes while the PDF is made counts, and a failure leaves nothing behind', async () => {
-  const { t, boss, ann, template, content, use, correct, count, close } = await setup();
+  const { t, admin, boss, ann, template, content, use, correct, count, close } = await setup();
   const blobs = await createPostgresBlobStore({ connectionString: t.f.db.serviceUrl });
   try {
     const engine = createPdfEngine();
@@ -240,14 +244,19 @@ test.skipIf(!databaseUrl)('what changes while the PDF is made counts, and a fail
       expect(before).toMatchObject(after);
     };
     // Somebody saves a version without blanks: the PDF still belongs to the version that it was made from.
-    meanwhile = async () => { await boss.ok('saveOfficeTemplate', { templateId: template.id }, { ...content, baseVersion: 1, blanks: undefined }); };
-    expect(((await signing().createRequestFromTemplate(caller, { ...input, send: false }, nobody)) as SignatureRequest).template).toEqual({ id: template.id, version: 1, values });
+    meanwhile = async () => { await boss.ok('saveOfficeTemplate', { templateId: template.id }, { ...content, baseVersion: 1, blanks: undefined, placement: { mode: 'signature_page' } }); };
+    const pinned: SignatureRequest = await signing().createRequestFromTemplate(caller, { ...input, send: false }, nobody);
+    expect([pinned.template, pinned.placement.mode]).toEqual([{ id: template.id, version: 1, values }, 'fields']);
     await boss.ok('saveOfficeTemplate', { templateId: template.id }, { ...content, baseVersion: 2 });
     meanwhile = async () => { await boss.ok('archiveOfficeTemplate', { templateId: template.id }); };
     await nothing(() => signing().createRequestFromTemplate(caller, input, nobody), 'template_archived');
     await boss.ok('restoreOfficeTemplate', { templateId: template.id });
     meanwhile = async () => {};
-    await nothing(() => signing({ accountStorageBytes: 1000 }).createRequestFromTemplate(caller, { ...input, send: false }, nobody), 'storage_limit');
+    // The new file counts as well as the room that its request needs.
+    const { size } = await signing().readFile(caller, pinned.id, 'presented'), { used } = (await admin.query('SELECT sum(octet_length(bytes))::int AS used FROM esign.blobs')).rows[0];
+    const room = used + 1572864 + 1048576 + 2 * size;
+    await nothing(() => signing({ accountStorageBytes: room - 1000 }).createRequestFromTemplate(caller, { ...input, send: false }, nobody), 'storage_limit');
+    await signing({ accountStorageBytes: room + 1000 }).createRequestFromTemplate(caller, { ...input, send: false }, nobody);
     await nothing(() => signing({ accountEmailsPerDay: 1 }).createRequestFromTemplate(caller, { ...input, extraPeople: [{ key: 'two', name: 'Two', email: 'two@example.com', order: 1 }], signaturePage: true }, nobody), 'email_limit');
     // Without the PDF that it needs, nothing is made from the template's own one.
     await nothing(() => t.service.store.forAccount(caller.accountId, tx => signing().createRequestFromTemplate(caller, input, nobody, tx)), 'internal_error');
@@ -266,3 +275,31 @@ test.skipIf(!databaseUrl)('what changes while the PDF is made counts, and a fail
     expect(await count()).toMatchObject({ documents: before.documents + 1, requests: before.requests + 1, answers: before.answers + 1 });
   } finally { await blobs.close(); await close(); }
 }, 120_000);
+
+test.skipIf(!databaseUrl)('making a PDF takes an upload place, and a call that got none can be repeated with its key', async () => {
+  const { t, admin, boss, ann, bob, content, use, count, close } = await setup();
+  const slow: ReturnType<typeof request>[] = [];
+  try {
+    const { blanks: _blanks, ...plain } = content;
+    const old = await boss.ok('createOfficeTemplate', {}, plain) as Template;
+    // Two people of the company send a file that never ends.
+    for (const { token, call } of [boss, bob]) {
+      const upload = request(t.base + '/office/documents?filename=slow.pdf', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'idempotency-key': randomUUID(), 'content-length': 1000 } });
+      upload.on('error', () => {});
+      upload.write('%PDF');
+      slow.push(upload);
+      await new Promise(resolve => upload.once('socket', socket => socket.once('connect', resolve)));
+      // Nobody can send two files at once, so this is refused as soon as the first has its place.
+      await until(async () => { const second = await call('uploadOfficeDocument', {}, t.f.bytes); await second.arrayBuffer(); return second.status === 503 || undefined; });
+    }
+    const before = await count();
+    await refused(ann.call('createOfficeDraftFromTemplate', {}, use(), 'again'), 503, 'unavailable');
+    expect(await count()).toEqual(before);
+    // Nothing is drawn without blanks, so that needs no place.
+    await ann.ok('createOfficeDraftFromTemplate', {}, use({ template: { id: old.id, version: 1 }, values: undefined }));
+    for (const upload of slow) upload.destroy();
+    const made = await until(async () => { const response = await ann.call('createOfficeDraftFromTemplate', {}, use(), 'again'); return response.status === 201 ? await response.json() as OfficeRequest : undefined; });
+    expect(made.template!.values).toEqual(values);
+    expect((await admin.query("SELECT count(*)::int AS n FROM esign.idempotency WHERE data->'response'='null'::jsonb")).rows[0].n).toBe(0);
+  } finally { for (const upload of slow) upload.destroy(); await close(); }
+}, 60_000);

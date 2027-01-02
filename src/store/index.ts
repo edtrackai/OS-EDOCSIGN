@@ -366,16 +366,10 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       return !!(await q("UPDATE esign.keys SET data=jsonb_set(data,'{revokedAt}',to_jsonb($2::text)) WHERE id=$1", [id,at])).rowCount;
     },
     insertDocument: d => insert('documents',d.id,d),
-    async insertFilledDocument({document,bytes},limitBytes) {
+    async insertFilledDocument({document,bytes}) {
       // As long as for an upload, because the file can be as large.
-      const timeout=35_000;
-      await query(client,"SET LOCAL statement_timeout='30s'");
-      await query(client,storageLockSql,[account],timeout);
-      if(limitBytes){
-        const used=BigInt((await query(client,storageUsageSql,[account],timeout)).rows[0].used);
-        if(used+BigInt(bytes.byteLength)>BigInt(limitBytes))throw new EsignError('storage_limit');
-      }
-      await query(client,'INSERT INTO esign.blobs VALUES($1,$2,$3)',[account,document.presentedBlobKey,Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)],timeout);
+      await q("SET LOCAL statement_timeout='30s'");
+      await query(client,'INSERT INTO esign.blobs VALUES($1,$2,$3)',[account,document.presentedBlobKey,Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)],35_000);
       await insert('documents',document.id,document);
     },
     getDocument: id => get('documents',id),
