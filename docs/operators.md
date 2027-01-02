@@ -196,6 +196,9 @@ Stop all old instances, make and test a backup, then obtain the new release.
 Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
+Version 0.1.0 uses database version 3 and version 0.2.0 uses version 4. The
+migration keeps all documents, requests, signatures and evidence, and runs as one
+step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.

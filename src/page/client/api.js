@@ -2,6 +2,29 @@ import { routes } from './routes.js';
 import { retryDocument } from './retry-document.js';
 import { captureLink } from './session.js';
 
+/** @param {Response} response @param {(message:string)=>void} progress */
+export async function readBytes(response, progress = () => {}) {
+  const total = Number(response.headers.get('Content-Length'));
+  const reader = response.body?.getReader();
+  if (!reader) return await response.arrayBuffer();
+  const chunks = [];
+  let size = 0;
+  progress('Downloading…');
+  try {
+    for (;;) {
+      const {done,value} = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+      progress(total ? 'Downloading ' + Math.min(100,Math.floor(100*size/total)) + '%' : 'Downloaded ' + Math.ceil(size/1024) + ' KiB');
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
+    return bytes.buffer;
+  } finally { reader.releaseLock(); }
+}
+
 export function linkClient(location, busy = () => {}) {
   return async (name, body, options = {}) => {
     const token = captureLink(location);
@@ -22,25 +45,7 @@ export function linkClient(location, busy = () => {}) {
         throw { code: problem.error?.code ?? 'unknown', issues: problem.error?.issues };
       }
       if (binary) {
-        const total = Number(response.headers.get('Content-Length'));
-        const reader = response.body?.getReader();
-        if (!reader) return await response.arrayBuffer();
-        const chunks = [];
-        let size = 0;
-        progress('Downloading…');
-        try {
-          for (;;) {
-            const {done,value} = await reader.read();
-            if (done) break;
-            chunks.push(value);
-            size += value.byteLength;
-            progress(total ? 'Downloading ' + Math.min(100,Math.floor(100*size/total)) + '%' : 'Downloaded ' + Math.ceil(size/1024) + ' KiB');
-          }
-          const bytes = new Uint8Array(size);
-          let offset = 0;
-          for (const chunk of chunks) { bytes.set(chunk,offset); offset += chunk.byteLength; }
-          return bytes.buffer;
-        } finally { reader.releaseLock(); }
+        return await readBytes(response, progress);
       }
       return response.status === 204 ? null : await response.json();
     } catch (error) {

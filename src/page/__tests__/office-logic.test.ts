@@ -1,0 +1,39 @@
+import { expect, test } from 'vitest';
+import { RequestStatusSchema } from '../../contract/index.js';
+import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, titleFrom } from '../client/office-logic.js';
+
+test('every status has a name people understand', () => {
+  expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
+});
+test('people get one turn together or one each, in the order typed', () => {
+  const rows = [{ name: ' Ada ', email: ' ada@example.com ' }, { name: 'Ben', email: 'ben@example.com' }];
+  expect(signersFrom(rows, true)).toEqual([{ key: 'person1', name: 'Ada', email: 'ada@example.com', order: 1 }, { key: 'person2', name: 'Ben', email: 'ben@example.com', order: 1 }]);
+  expect(signersFrom(rows, false).map(signer => signer.order)).toEqual([1, 2]);
+});
+test('titles and file names are safe to use', () => {
+  expect(titleFrom('Supply_agreement  2027.PDF')).toBe('Supply agreement 2027');
+  expect(fileName('Lease: 4/5 "Main" St', 'sealed')).toBe('Lease 4 5 Main St (signed).pdf');
+  expect(fileName('??', 'proof')).toBe('document (proof).json');
+  expect(fileName('a'.repeat(200), 'original')).toBe('a'.repeat(80) + ' (original).pdf');
+});
+test('boxes, people and history are described by name', () => {
+  const signers = [{ id: 'sgn_1', name: 'Ada' }];
+  const field = { id: 'fld_1', signerId: 'sgn_1', type: 'signature' as const, page: 2, x: 0, y: 0, width: 100, height: 40 };
+  expect(describeBoxes({ mode: 'fields', fields: [field] }, signers)).toEqual(['Box 1: Ada – signature, page 2']);
+  expect(describeBoxes({ mode: 'signature_page' }, signers)).toEqual([]);
+  const at = '2027-01-02T03:04:05.000Z', none = { viewedAt: null, signedAt: null, declinedAt: null };
+  expect(describeSigner({ status: 'waiting', ...none }, 'draft')).toBe('not invited yet');
+  expect(describeSigner({ status: 'waiting', ...none }, 'in_progress')).toBe('not their turn yet');
+  expect(describeSigner({ status: 'signed', ...none, viewedAt: at, signedAt: at }, 'completed')).toBe('signed ' + localTime(at));
+  const person = { id: 'ann', name: 'Ann', email: 'ann@example.com' };
+  expect(describeEvent({ type: 'sent', occurredAt: at, signerId: null, reason: null, person }, signers)).toBe(localTime(at) + ': Sent (Ann)');
+  expect(describeEvent({ type: 'declined', occurredAt: at, signerId: 'sgn_1', reason: 'Wrong price' }, signers)).toBe(localTime(at) + ': Declined (Ada) – “Wrong price”');
+});
+test('problems name the person or field they belong to', () => {
+  expect(officeMessage({ code: 'invalid_request', issues: [{ path: 'signers.1.email', message: 'Invalid email address' }, { path: 'title', message: 'Too long' }, { path: '', message: 'Odd' }] }))
+    .toBe('Person 2, email: Invalid email address\nTitle: Too long\nOdd');
+  expect(officeMessage({ code: 'document_encrypted', message: 'Password-protected PDFs cannot be signed.' })).toBe('Password-protected PDFs cannot be signed.');
+  expect(officeMessage({ code: 'placement_changed', message: 'x' })).toContain('Check the document again');
+  expect(officeMessage(new TypeError('secret detail of the browser'))).not.toBe('');
+  expect(officeMessage(undefined)).toBe('Something went wrong. Please try again.');
+});

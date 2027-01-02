@@ -13,6 +13,8 @@ export function createClient(options: { baseUrl: string; apiKey: string }): {
   resendRequest(id: string): Promise<SignatureRequest>;
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
+  createOfficeLink(person: { id: string; name: string; email: string }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
+  endOfficeSessions(personId: string): Promise<unknown>;
   addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
   listWebhooks(): Promise<WebhookEndpoint[]>;
   deleteWebhook(id: string): Promise<null>;

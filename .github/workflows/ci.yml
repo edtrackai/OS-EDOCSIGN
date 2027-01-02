@@ -215,7 +215,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [api, link]
+        kind: [api, link, office]
         seed: [2, 17, 31, 43, 59, 71, 89, 103, 127, 149]
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres

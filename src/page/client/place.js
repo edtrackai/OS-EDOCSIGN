@@ -4,18 +4,23 @@ import { fitBox,boxMinimum,point,dragBox,errorMessage,singleAction,overlappingBo
 import { readTab,writeTab } from './session.js';
 import { placementIssues } from './form-issues.js';
 
-export async function placement(call){
+/**
+ * The private placing link opens this on its own. The office screens pass `key` (where the unsaved
+ * boxes are kept), `active` (false once the person went elsewhere) and `saved` (what to do next).
+ */
+export async function placement(call,{key=location.pathname,active=()=>true,saved}={}){
   const view=await call('openPlacement'),{pages}=view;
   let signers=view.signers,revision=view.revision,conflict=null;
   // PlacementView intentionally carries no document hash. Signing verifies the
   // exact presented bytes against its own view's hash.
   const pdf=await verifiedDocument(await call('readPlacementDocument'));
   if(pdf.numPages!==pages.length){await pdf.destroy();throw {code:'hash'};}
+  if(!active())return {dispose:()=>pdf.destroy()};
   screen(view.title,'Choose where each person will sign. Check the presented copy before sending.');
   const deadline=element('p','',content);deadline.setAttribute('role','status');
-  function expiry(instant){deadline.textContent='Placing link ends '+printableTime(instant)+'. It is extended while you use this page, up to 12 hours.';}
+  function expiry(instant){if(!saved)deadline.textContent='Placing link ends '+printableTime(instant)+'. It is extended while you use this page, up to 12 hours.';}
   expiry(view.expiresAt);
-  const draftKey='placement:'+location.pathname;
+  const draftKey='placement:'+key;
   let fingerprint=JSON.stringify([pages,signers.map(p=>p.key)]);
   const draft=readTab(draftKey);
   function savedFields(value){return value.placement.mode==='fields'?value.placement.fields.map(({signerId,id,...box})=>({...box,signer:value.signers.find(p=>p.id===signerId)?.key})):[];}
@@ -115,6 +120,7 @@ export async function placement(call){
       const result=await call('savePlacement',{revision,placement:{mode:'fields',fields}});
       expiry(result.expiresAt);
       finished=true;writeTab(draftKey,null);cleanup();
+      if(saved){await pdf.destroy();await saved();return;}
       screen('Boxes saved','The signature boxes have been saved. The request is still a draft.');
       await pdf.destroy();
     }catch(error){
@@ -128,9 +134,9 @@ export async function placement(call){
         if(first){selected=fields[first.index];refresh(true);await doc.show(selected.page);}
         feedback.focus();return;
       }
-      feedback.textContent=error.code==='connection'?'The connection was lost while saving boxes. They may have been saved. Your draft is still in this tab; retry or ask the sender.':errorMessage(error.code)+' Your draft is still in this tab. Open a new placing link here to continue.';
+      feedback.textContent=error.code==='connection'?'The connection was lost while saving boxes. They may have been saved. Your draft is still in this tab; '+(saved?'try again.':'retry or ask the sender.'):errorMessage(error.code)+(saved?' Your boxes are still in this tab.':' Your draft is still in this tab. Open a new placing link here to continue.');
       feedback.focus();
-    }finally{busy=false;if(!finished)refresh();}
+    }finally{busy=false;if(!finished&&active())refresh();}
   });
   const save=button('Save boxes',panel,saveBoxes,true);
   // Commit on click, before a blur can shift the button by changing the feedback.
@@ -195,4 +201,5 @@ export async function placement(call){
   });
   for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,()=>{drag=null;});
   refresh();await doc.show(1);if(restored&&revision!==view.revision){showComparison(view);refresh();}
+  return {dispose(){if(finished)return;finished=true;cleanup();void pdf.destroy();}};
 }

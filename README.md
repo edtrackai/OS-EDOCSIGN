@@ -17,7 +17,7 @@ signatures in the order you choose, and gives you back:
 Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
-- An administration screen or single sign-on. Operators use the command line.
+- Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
 - Templates, automatic reminders or bulk sending. The caller can resend individual requests.
 - Languages other than English.
 - A PDF digital signature that Adobe Reader recognises as valid. The service supplies a separate Ed25519 proof file.
@@ -33,6 +33,11 @@ Not tested on physical phones, with screen readers, with a commercial email prov
    positions, let a person pick them on a hosted page, or have a signature page added at the end.
 3. Each signer can open their link, download and read the presented document, see where other signatures will be placed, and draw or type a signature.
 4. Your software can receive signed webhooks and download the finished files.
+
+Or let people do it themselves: show the ready-made **office screens** inside your own software, for
+example behind a sidebar item. They upload a PDF, name the people who sign, put the boxes on the pages,
+check, send, follow progress and download the signed files. [Connect your software](docs/connect.md)
+explains it in about twenty lines of code, with a [working example](examples/connect).
 
 [`examples/outside-client/client.mjs`](examples/outside-client/client.mjs) shows the whole
 conversation using nothing but HTTP. The exact formats are in [`src/contract`](src/contract).
@@ -294,8 +299,8 @@ The newest signing link can retrieve its recorded outcome even after signing or 
 
 HTTP HEAD requests to link routes are refused without recording evidence. Use the listed GET operations for link access.
 
-The hosted browser pages are `/sign/{requestId}` and `/place/{requestId}`, and `/files/{requestId}`. Their
-HTML and static assets under `/assets/` are for the hosted UI, not machine endpoints.
+The hosted browser pages are `/sign/{requestId}`, `/place/{requestId}`, `/files/{requestId}` and `/office`. Their
+HTML, the `/office/` addresses the office screens call and static assets under `/assets/` are for the hosted UI, not machine endpoints.
 
 Upload PDF bytes with Content-Type application/pdf and an optional `filename`
 query parameter. Uploading and creating a signature request both require an
@@ -365,7 +370,7 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 
 - Typed signatures support Latin, Greek and Cyrillic letters, with supported common punctuation and precomposed accents in the bundled font. Other scripts, unsupported characters and combining marks without precomposed glyphs require drawing a signature. Names written in scripts without an available font are printed as character codes.
 - On completion the service queues an email for each named signer with a private link to the signed files, certificate and proof and both final file hashes. Mail acceptance does not establish receipt. For requests that end without completion, notices go only to people whose invitation was sent or may have been sent, except the person who declined. Completed-file links expire 90 days after completion. The service checks their expiry before sending the notice and an expired link is replaced by instructions to ask the sender for a copy.
-- There is no administration screen. Operators use the command line.
+- The office screens have no sign-in of their own, and there are no screens for operators. Operators use the command line.
 - Simple electronic signatures and evidence records. The sender must confirm that each document
   can legally be signed this way. The service gives no legal advice or identity verification.
 - PDFs must be readable, no more than 20 MiB and at most 200 pages. Adobe usage rights alone are accepted and removed from the presented copy. Filled forms and notes become plain page content; attachments and form fields are not kept in the signed copy. PDF inspection checks stored field values against the available appearance text before making the presented copy. It refuses a filled field when it cannot establish that the text is completely visible, and a list when its highlighted entries cannot be matched with the stored selection. It cannot reliably detect text obscured by later drawing operations, text in the same colour as its background or hidden by a mask, or glyph shapes when a font's character map is misleading. Review the presented PDF before sending it to signers.
@@ -422,9 +427,10 @@ of importance for your own use case:
    retention policy, legal hold, per-person export or self-service erasure
    workflow. Operators must arrange these processes and meet applicable
    privacy and retention obligations.
-4. Administration and access controls. There is no administration screen, single sign-on,
-   human user/role directory, or self-service account recovery. Operators
-   provision and revoke scoped API keys with the CLI.
+4. Administration and access controls. The service trusts the connected software to say who
+   is using the office screens and whether they are a sender or a manager. It has no sign-in,
+   user directory or account recovery of its own. Operators provision and revoke scoped API
+   keys with the CLI.
 5. Production operations. There is no bundled high-availability deployment,
    backup/restore automation, monitoring dashboard, or independent availability
    guarantee. Operators must configure TLS, database backups, monitoring,

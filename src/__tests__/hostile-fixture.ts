@@ -179,7 +179,7 @@ export async function hostileService() {
     const logs = f.logs.join('\n');
     for (const secret of secrets) expect(logs.includes(secret), 'a secret is in the log').toBe(false);
   }
-  return { f, service, own, other, prepare, addWebhook,
+  return { f, service, own, other, prepare, addWebhook, keepPrivate: (secret: string) => { secrets.push(secret); },
     clearWebhooks: async () => { for (const side of [own, other]) for (const { id } of (await listWebhooks(side.apiKey))) await call('DELETE', '/v1/webhook-endpoints/' + id, { authorization: 'Bearer ' + side.apiKey }); },
     call, check, seen, forgetLimits, stillWorks, marker: MARKER,
     async close() { agent.destroy(); await admin.end(); await f.close(); } };
@@ -195,6 +195,8 @@ function validBody(name: string, side: Prepared): unknown {
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
     case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
+    case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' } };
+    case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
     case 'voidRequest': return { reason: 'No longer needed' };
     case 'createWebhookEndpoint': return { url: 'https://example.com/hook', events: ['request.completed'] };
@@ -226,7 +228,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       signers:[{key:'one',name:'Signer',email:'void@example.com',order:1}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},
     });
-    for(const name of ['uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
+    for(const name of ['uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
       const route=routes.find(r=>r.name===name)!;
       const requestId=name==='voidRequest'?draft.id:name==='readFile'?own.completed:own.draft;
       const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint);

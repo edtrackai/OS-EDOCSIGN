@@ -55,6 +55,8 @@ export function createClient({ baseUrl, apiKey }) {
     voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
     evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
     download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),
+    createOfficeLink: (person, options = {}) => call('POST', '/v1/office-sessions', { json: { person, ...options } }),
+    endOfficeSessions: (personId) => call('POST', '/v1/office-sessions/end', { json: { personId } }),
     addWebhook: (url, events) => call('POST', '/v1/webhook-endpoints', { json: { url, events } }),
     listWebhooks: () => call('GET', '/v1/webhook-endpoints'),
     deleteWebhook: (id) => call('DELETE', `/v1/webhook-endpoints/${id}`),
