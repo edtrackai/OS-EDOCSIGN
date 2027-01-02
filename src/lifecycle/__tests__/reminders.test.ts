@@ -154,7 +154,7 @@ test('goes again without a logo that the mail server refuses, and that is one tr
     await f.turn();
     expect(pictures()).toEqual(twice);
     expect(await budget(id)).toEqual({ sent: 1, tries: 1, nextAt: at(6) });
-    expect(await used('2026-01-04')).toEqual([{ account: true, hits: 1 }, { account: false, hits: 1 }]);
+    expect(await used('2026-01-04')).toEqual([{ account: true, hits: 1 }, { account: false, hits: 1 }, { account: false, hits: 1 }]);
     expect(await f.events(id)).toHaveLength(1);
 
     // The service stops between the two: the first was refused, and nobody knows what happened to the second.
@@ -302,14 +302,12 @@ test('leaves room for invitations, waits a day for it and counts nothing in the 
     const admin = async (sql: string) => { const c = new pg.Client({ connectionString: f.db.adminUrl }); await c.connect(); try { return await c.query(sql); } finally { await c.end(); } };
     const { id } = await f.ask([1]);
     f.advance(3 * DAY);
-    // 18 of 20 emails is nine tenths of the account, and this address got none of them.
     const others = (count: number, name: string) => f.db.store.forAccount(f.caller.accountId, tx => (tx as import('../../store/index.js').EmailAccountTx).reserveEmails(Array.from({ length: count }, (_, i) => name + i + '@example.com'), at(3), 20));
-    await others(18, 'other');
+    await others(20, 'other');
     expect(await f.turn()).toBe(0);
     expect(f.failures).toEqual([]);
     expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: at(4) });
-    expect((await used()).filter(row => !row.account)).toHaveLength(18);
-    await others(2, 'invited');
+    expect((await used()).filter(row => !row.account)).toHaveLength(20);
     // The next day there is room, until this address has 16.
     f.advance(DAY);
     const address = (count: number) => f.db.store.forAccount(f.caller.accountId, tx => (tx as import('../../store/index.js').EmailAccountTx).reserveEmails(Array(count).fill('signer0@example.com'), at(4), 1000));
@@ -319,6 +317,21 @@ test('leaves room for invitations, waits a day for it and counts nothing in the 
     f.advance(DAY);
     expect(await f.turn()).toBe(1);
     expect((await used()).at(-1)).toMatchObject({ day: '2026-01-06', hits: 1 });
+  } finally { await f.db.close(); }
+});
+
+test('reminders use at most half of the daily allowance, and the other half is there for invitations', async () => {
+  const f = await setup(20);
+  try {
+    for (let n = 0; n < 9; n++) await f.create([1, 1], true, undefined, { remindEveryDays: 2 });
+    await f.invite();
+    f.advance(2 * DAY);
+    expect(await f.turn()).toBe(10);
+    for (let n = 0; n < 5; n++) await f.create([1, 1]);
+    await expect(f.create([1])).rejects.toMatchObject({ code: 'email_limit' });
+    // The others wait for the next day.
+    f.advance(DAY);
+    expect(await f.turn()).toBe(8);
   } finally { await f.db.close(); }
 });
 

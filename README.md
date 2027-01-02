@@ -305,7 +305,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `DATABASE_ALLOW_INSECURE` | false; true explicitly permits remote `sslmode=disable` or `sslmode=no-verify` |
 | `PORT` | 3000 |
 | `ACCOUNT_STORAGE_MB` | 5120 MiB; zero disables the limit |
-| `ACCOUNT_EMAILS_PER_DAY` | 1000 invitation emails per account per UTC day; zero prevents sending invitations. Reminders use at most nine tenths of it |
+| `ACCOUNT_EMAILS_PER_DAY` | 1000 invitation emails per account per UTC day; zero prevents sending invitations. Reminders use at most half of it |
 
 Invalid required settings fail at startup. Remote SMTP uses TLS with certificate verification (implicit TLS on port 465, STARTTLS otherwise). An unreachable, empty or outdated database fails
 startup too. DATABASE_URL diagnostics distinguish an unreachable database, refused sign-in, missing initial setup and an older schema. For missing or older schemas, run the migration with the admin role. SMTP
@@ -397,7 +397,7 @@ Without the field nobody is reminded. The office screens suggest every 3 days fo
 - The request then has `reminders`: `everyDays`, how many were `sent` to all people together, and `nextAt`, the next one that is planned. `undelivered` is the number of people who get no more because the mail server refused too many of them. It is `null` after you stopped them. A request that never had reminders does not have the field.
 - A resend makes new links and starts the days again, but not the 5. A reminder never makes a new link.
 - When the service was off, a reminder that is late is sent once, and the next one is counted from then.
-- Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. When the mail server refuses one, it is tried again a day later, and after further failures at the usual interval.
+- Reminders use at most half of the account's daily email allowance, so the other half is always there for invitations. A reminder waits until the next day begins (midnight UTC) when that half or the whole allowance is used up, or when its address already got 16 emails on that day. The log then has `reminder_waits_for_email_allowance`. When the mail server refuses one, it is tried again a day later, and after further failures at the usual interval.
 - A reminder that the mail server accepted is in the evidence and on the certificate. It can be missing there when somebody sent new links, cancelled, signed last or declined at the moment it was on its way, or when the service stopped at that moment. What is recorded did happen. There is no webhook for it.
 - A mail server can send an email and still fail to say so, or the service can stop at that moment. So each person is tried at most 6 times in total, and never twice on one day.
 

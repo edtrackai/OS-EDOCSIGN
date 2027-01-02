@@ -279,7 +279,7 @@ const storageUsageSql = `SELECT
 const storageLockSql = "SELECT pg_advisory_xact_lock(hashtextextended('esign.blob:' || $1,0))";
 
 export interface EmailAccountTx extends AccountTx {
-  /** A reminder leaves room for invitations: a quarter of what one address may get, and a tenth of the account's. */
+  /** All reminders together get at most half of the account's allowance, so the other half is there for invitations. A quarter of what one address may get is left too. */
   reserveEmails(recipients:readonly string[],now:string,accountLimit:number,reminder?:boolean):Promise<void>;
   lastEvidenceAt(id:string):Promise<string|null>;
   putRecordBlob(key:string,bytes:Uint8Array):Promise<void>;
@@ -375,9 +375,11 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
         counts.set(recipient,(counts.get(recipient)??0)+1);
       }
       counts.set('',recipients.length);
+      // Their own count. All other names here are empty or 64 figures long.
+      if(reminder)counts.set('reminders',recipients.length);
       // Everything is checked before anything is counted, because a reminder that has to wait goes on with this transaction.
       for(const [recipient,count] of counts){
-        const limit=recipient?LIMITS.emailsPerRecipientPerDay-(reminder?4:0):Math.floor(accountLimit*(reminder?0.9:1));
+        const limit=recipient==='reminders'?Math.floor(accountLimit/2):recipient?LIMITS.emailsPerRecipientPerDay-(reminder?4:0):accountLimit;
         const used=Number((await q('SELECT hits FROM esign.email_allowances WHERE day=$1 AND recipient=$2',[day,recipient])).rows[0]?.hits??0);
         if(used+count>limit)throw new EsignError('email_limit');
       }
