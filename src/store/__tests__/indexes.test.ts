@@ -32,3 +32,19 @@ it.skipIf(!databaseUrl)('uses indexes for the principal account and system queri
     await explain(db.sql,"SELECT data FROM esign.requests WHERE data->'request'->>'status'='in_progress' ORDER BY data->'request'->>'createdAt' DESC,id DESC LIMIT 10",'requests_expiry_idx');
   }finally{await admin.end();await db.close();}
 });
+
+it.skipIf(!databaseUrl)('finds due reminders next to a large number that one customer already has in the queue',async()=>{
+  const db=await database();
+  const admin=new pg.Client({connectionString:db.adminUrl});
+  await admin.connect();
+  try {
+    // The planner knows nothing about these rows yet, as right after a rush.
+    await admin.query(`
+      INSERT INTO esign.requests SELECT 'busy','r'||i,jsonb_build_object('request',jsonb_build_object('status','in_progress'),'remindAt','2026-01-01T00:00:00.000Z') FROM generate_series(1,10000) i;
+      INSERT INTO esign.jobs(account_id,id,data,due) SELECT 'busy','j'||i,jsonb_build_object('kind','remind_signer','requestId','r'||i),timestamp '2026-01-01' FROM generate_series(1,10000) i;
+      INSERT INTO esign.requests VALUES('other','mine',jsonb_build_object('request',jsonb_build_object('status','in_progress'),'remindAt','2026-01-02T00:00:00.000Z'));
+      SET statement_timeout=3000;
+    `);
+    expect((await admin.query("SELECT * FROM esign.reminders_due('2026-01-03T00:00:00.000Z',100)")).rows).toEqual([{account_id:'other',request_id:'mine'}]);
+  }finally{await admin.end();await db.close();}
+},60_000);

@@ -118,7 +118,8 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
       ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n
         AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='remind_signer' AND j.account_id=q.account_id AND j.data->>'requestId'=q.id)
-        ORDER BY q.data->>'remindAt' LIMIT l`],
+        -- Reads the queue once. In a loop it would read it again for each request, which took longer than allowed after a rush of thousands.
+        ORDER BY q.data->>'remindAt' LIMIT l`,'SET enable_nestloop=off'],
       // Seek past each account in the index, then lock only its first few claimable jobs.
       ['claim_jobs', 'l integer, s integer, kinds text[]', 'TABLE(id text,job jsonb,attempt integer,tries integer,exhausted boolean)', `
         WITH RECURSIVE timepoint(n) AS (SELECT statement_timestamp()), requested(kind) AS (
@@ -204,8 +205,8 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ['clean_up', 'n timestamptz', 'void', "DELETE FROM esign.rate_limits WHERE started < n - interval '1 day'; DELETE FROM esign.idempotency WHERE started < n - interval '30 days'; DELETE FROM esign.email_allowances WHERE day < (n AT TIME ZONE 'UTC')::date - 1; DELETE FROM esign.office_sessions WHERE (data->>'createdAt')::timestamptz < n - interval '1 day'"],
       ['rate', 'k text, l integer, w integer, n timestamptz', 'boolean', 'INSERT INTO esign.rate_limits VALUES(k,n,1) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN 1 ELSE rate_limits.hits+1 END, started=CASE WHEN rate_limits.started+make_interval(secs=>w)<=n THEN n ELSE rate_limits.started END RETURNING hits<=l'],
     ];
-    for (const [name, args, returns, body] of defs) {
-      await admin.query(`CREATE OR REPLACE FUNCTION esign.${name}(${args}) RETURNS ${returns} LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,esign AS $body$${body}$body$;
+    for (const [name, args, returns, body, setting = ''] of defs) {
+      await admin.query(`CREATE OR REPLACE FUNCTION esign.${name}(${args}) RETURNS ${returns} LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,esign ${setting} AS $body$${body}$body$;
         REVOKE ALL ON FUNCTION esign.${name} FROM PUBLIC;
         GRANT EXECUTE ON FUNCTION esign.${name} TO ${role};`);
     }
