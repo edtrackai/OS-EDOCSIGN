@@ -18,7 +18,7 @@ without anything behind it, it lists what it can do. With another folder, or if 
 | In the folder | What it is |
 |---|---|
 | `settings/service.env` | The address, the mail account and the keys of the service. One `KEY=value` on a line; everything after the first `=` is the value, without quotes. |
-| `settings/admin.env` | The administrator of the database. The running service does not get it. |
+| `settings/admin.env`, `settings/owner.env` | The administrator of the database, and the owner of its tables. The running service does not get them. |
 | `backups/` | The daily backups of the last 14 days, and the ones you made. |
 | `exports/` | Backups for another computer, until you move them. |
 | `versions/` | The program of this version and of the ones before. |

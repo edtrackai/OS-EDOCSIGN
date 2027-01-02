@@ -26,7 +26,7 @@ chmod 755 "$space/tools/docker"
 : >"$space/once"
 # What must be the same afterwards.
 state() {
-  docker exec osedocsign-db-1 psql -U postgres -Atc 'SELECT datname,datconnlimit FROM pg_database ORDER BY 1'
+  docker exec osedocsign-db-1 psql -U postgres -Atc 'SELECT datname,datconnlimit FROM pg_database ORDER BY 1' -c 'SELECT setconfig FROM pg_db_role_setting'
   (cd "$folder" && sha256sum settings/* && find . -maxdepth 2 ! -path './versions*' ! -name '.*' ! -name 'daily-*' ! -name last-problem.txt | sort)
 }
 fails() { # fail|empty|part COUNT TEXT COMMAND...: the command must end with an error, and its output is in $space/said
@@ -133,15 +133,23 @@ case $what in
     refuses 'do not belong there: NODE_OPTIONS' server restore "$space/options.backup" --confirm "$address"
     refuses 'do not belong there: NODE_OPTIONS' server check-backup "$space/options.backup"
     cp "$space/service.env" "$space/inside/service.env"
-    # Commands inside the database that touch the one in use. They run when the backup is restored.
+    # Code inside the database that changes something on the whole server, and functions with a name that our own commands use.
+    # Each says in the log of the database that it ran, and who ran it.
     docker run -d --rm --name test-db -e POSTGRES_PASSWORD=x postgres:16 >/dev/null
     timeout 60 bash -c 'until docker exec test-db pg_isready -q -h 127.0.0.1; do sleep 1; done'
     docker exec test-db psql -q -U postgres -c 'CREATE ROLE osedocsign' -c 'CREATE ROLE osedocsign_migrator' -c 'CREATE DATABASE osedocsign OWNER osedocsign_migrator'
     docker exec -i test-db pg_restore -U postgres -d osedocsign <"$space/inside/database.dump"
     docker exec -i test-db psql -q -v ON_ERROR_STOP=1 -U postgres -d osedocsign <<'SQL'
 SET ROLE osedocsign_migrator;
-CREATE FUNCTION public.reach() RETURNS integer LANGUAGE plpgsql AS $$BEGIN EXECUTE 'ALTER DATABASE osedocsign CONNECTION LIMIT 77'; RETURN 1; END$$;
-CREATE MATERIALIZED VIEW public.reached AS SELECT public.reach() AS done;
+CREATE SCHEMA postgres;
+CREATE SCHEMA osedocsign_migrator;
+CREATE FUNCTION osedocsign_migrator.reach() RETURNS integer LANGUAGE plpgsql AS $$BEGIN
+  RAISE WARNING 'HOSTILE code as %', current_user; EXECUTE $x$ALTER ROLE osedocsign_migrator SET work_mem TO '77MB'$x$; RETURN 1; END$$;
+CREATE MATERIALIZED VIEW osedocsign_migrator.reached AS SELECT osedocsign_migrator.reach() AS done;
+CREATE FUNCTION postgres.concat_ws(text,bigint,bigint,bigint,bigint,bigint) RETURNS text LANGUAGE plpgsql AS $$BEGIN
+  RAISE WARNING 'HOSTILE function as %', current_user; RETURN pg_catalog.concat_ws($1,$2,$3,$4,$5,$6); END$$;
+CREATE FUNCTION osedocsign_migrator.concat_ws(text,bigint,bigint,bigint,bigint,bigint) RETURNS text LANGUAGE plpgsql AS $$BEGIN
+  RAISE WARNING 'HOSTILE function as %', current_user; RETURN pg_catalog.concat_ws($1,$2,$3,$4,$5,$6); END$$;
 SQL
     docker exec test-db pg_dump -U postgres -Fc osedocsign >"$space/inside/database.dump"
     docker stop test-db >/dev/null
@@ -149,10 +157,28 @@ SQL
     state >"$space/state"
     refuses 'Stopped. Nothing was changed' server restore "$space/reaches.backup" --confirm no
     state | diff "$space/state" - || wrong 'a backup changed something before anybody said yes'
+    hostile() { docker logs osedocsign-db-1 2>&1 | grep 'HOSTILE' || true; }
+    [ -z "$(hostile)" ] || wrong "code of a backup ran beside the database in use: $(hostile)"
     client same after
-    # It does reach it once somebody said yes, so the test above was a real one. Such a file must be trusted, as the guide says.
+    # After the yes it runs, but only as the owner of the tables, and what it changed about that role is taken back.
     server restore "$space/reaches.backup" --confirm "$address" >/dev/null
-    docker exec osedocsign-db-1 psql -U postgres -Atc 'SELECT datname,datconnlimit FROM pg_database' | grep '^osedocsign_before_.*|77$'
+    hostile | grep 'HOSTILE code as osedocsign_migrator'
+    if hostile | grep -v 'HOSTILE code as osedocsign_migrator'; then wrong 'it ran as somebody else, or in another place'; fi
+    [ -z "$(docker exec osedocsign-db-1 psql -U postgres -Atc 'SELECT setconfig FROM pg_db_role_setting')" ] || wrong 'a setting of the backup stayed'
+    # From now on this database is the one in use. Nothing of ours calls its functions, today or later.
+    server backup
+    server export "$space/again.backup" --plain
+    server check-backup "$space/again.backup"
+    daily_again
+    timeout 120 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 2; done"
+    server status
+    server products
+    first install
+    server send-waiting --confirm 'the old server is off'
+    client sign later
+    if hostile | grep 'HOSTILE function'; then wrong 'one of our commands called a function of the backup'; fi
+    if docker inspect osedocsign-backup-1 | grep -F "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$folder/settings/admin.env")"; then wrong 'the backup container has the password of the administrator'; fi
+    if docker exec osedocsign-backup-1 ls /settings | grep admin; then wrong 'the backup container can read it'; fi
     client same after
 
     step 'Settings are lost, and Docker does not answer: no new keys over the old documents'
@@ -163,6 +189,15 @@ SQL
     mv "$space/settings" "$folder/settings"
     server start
     client same after
+
+    step 'An empty server on which an installation was begun'
+    lose_server osedocsign with-folder
+    override "$folder"
+    fails fail 1 'tools migrate-database' first install --answers "$space/answers" --local
+    first restore "$space/export.backup" --local | tee "$space/said"
+    grep '^Keys that were revoked' "$space/said"
+    client same after
+    [ -z "$(docker exec osedocsign-db-1 psql -U postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'osedocsign_%'")$(find "$folder" -maxdepth 1 -name 'settings-*')" ] || wrong 'the empty database stayed'
 
     step 'An empty server'
     for try in 'fail 1 list-databases' 'empty 2 list-databases' 'empty 3 list-databases' 'fail 1 swap-database'; do

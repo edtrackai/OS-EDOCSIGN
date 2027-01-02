@@ -9,6 +9,15 @@ import { verifyProof } from '../../../examples/outside-client/proof.mjs';
 const baseUrl = process.env.BASE_URL;
 // The links name the public address. A server behind a proxy that is not there is reached on its own port.
 const publicUrl = 'https://signing.example.com';
+// Some checks ask more in a minute than the service allows one key.
+const plainFetch = globalThis.fetch;
+globalThis.fetch = async (...call) => {
+  for (let attempt = 0; ; attempt++) {
+    const answer = await plainFetch(...call);
+    if (answer.status !== 429 || attempt === 20) return answer;
+    await delay(5000);
+  }
+};
 const [command, name, more] = process.argv.slice(2);
 const file = `${process.env.SPACE}/${name}.json`;
 const apiKey = (await readFile(`${process.env.SPACE}/key`, 'utf8')).trim();

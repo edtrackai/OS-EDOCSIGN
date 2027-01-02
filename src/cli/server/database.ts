@@ -25,7 +25,8 @@ export function checkName(name: string): string {
 }
 
 async function using<T>(connectionString: string, work: (client: pg.Client) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
+  // A restored database can have functions of its own with the names of PostgreSQL's. With this path they are never the ones that are called.
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000, options: '-c search_path=pg_catalog' });
   // A connection that ends later must not end the process: the next query reports it.
   client.on('error', () => {});
   await client.connect();
@@ -35,6 +36,7 @@ async function using<T>(connectionString: string, work: (client: pg.Client) => P
 /** The migration role sees every account, because it may bypass row security. */
 export const withAdmin = <T>(work: (client: pg.Client) => Promise<T>, database?: string) => using(address('ADMIN_DATABASE_URL', database).toString(), work);
 
+/** Only ever in the database `postgres`. The superuser must never work inside a database that came out of a backup: code in it would run with all rights. */
 function withSuperuser<T>(work: (client: pg.Client) => Promise<T>) {
   const password = process.env.POSTGRES_PASSWORD;
   if (!password) throw new CommandError('POSTGRES_PASSWORD is required');
@@ -58,9 +60,17 @@ export async function prepareDatabase(name = live(), empty = false) {
       const command = (await client.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role])).rowCount ? 'ALTER' : 'CREATE';
       await client.query(`${command} ROLE ${client.escapeIdentifier(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE ${rights} PASSWORD ${client.escapeLiteral(password)}`);
     }
+    // What code in a restored database could have changed about its own role, for every database here.
+    const roles = [service, owner].map(url => decodeURIComponent(url.username));
+    for (const role of roles) await client.query(`ALTER ROLE ${client.escapeIdentifier(role)} RESET ALL`);
+    const changed = await client.query<{ role: string; name: string }>(`SELECT r.rolname AS role,d.datname AS name FROM pg_db_role_setting s
+      JOIN pg_roles r ON r.oid=s.setrole JOIN pg_database d ON d.oid=s.setdatabase WHERE r.rolname=ANY($1)`, [roles]);
+    for (const row of changed.rows) await client.query(`ALTER ROLE ${client.escapeIdentifier(row.role)} IN DATABASE ${client.escapeIdentifier(row.name)} RESET ALL`);
     const database = client.escapeIdentifier(name);
     if (empty) await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-    if (!await exists(client, name)) await client.query(`CREATE DATABASE ${database} OWNER ${client.escapeIdentifier(decodeURIComponent(owner.username))}`);
+    if (!await exists(client, name)) await client.query(`CREATE DATABASE ${database}`);
+    // The role that owns the tables does not own the database, so nothing that runs as this role can delete, rename or change one.
+    await client.query(`GRANT CONNECT,CREATE,TEMPORARY ON DATABASE ${database} TO ${client.escapeIdentifier(roles[1]!)}`);
   });
 }
 

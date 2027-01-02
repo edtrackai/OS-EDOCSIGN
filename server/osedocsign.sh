@@ -98,6 +98,7 @@ clean_up() {
   if [ -n "$half_restored" ]; then
     use_settings "$settings"
     tools delete-database osedocsign_incoming >/dev/null 2>&1 || true
+    tools prepare-database >/dev/null 2>&1 || true
   fi
   if ((${#containers[@]})); then docker rm --force --volumes "${containers[@]}" >/dev/null 2>&1 || true; fi
   if [ -n "$network" ]; then docker network rm "$network" >/dev/null 2>&1 || true; fi
@@ -195,6 +196,8 @@ use_settings() {
   if [ "$OSEDOCSIGN_CERTIFICATES" = local ]; then OSEDOCSIGN_CADDY_CERTIFICATES=local_certs; fi
   export OSEDOCSIGN_CADDY_CERTIFICATES OSEDOCSIGN_SETTINGS=$1 OSEDOCSIGN_FOLDER=$folder OSEDOCSIGN_SOURCE=$source OSEDOCSIGN_IMAGE=$image
   export OSEDOCSIGN_DATA_VERSION=${data_version:-$version}
+  OSEDOCSIGN_SETTINGS_STATE=$(stat -c %i-%Y "$1/service.env" "$1/server.env" | tr '\n' -)
+  export OSEDOCSIGN_SETTINGS_STATE
   compose_files=(-f "$source/server/compose.yaml" -f "$source/server/compose.$OSEDOCSIGN_WAY.yaml")
   if [ -f "$folder/compose.override.yaml" ]; then compose_files+=(-f "$folder/compose.override.yaml"); fi
 }
@@ -344,13 +347,13 @@ split_settings() { # Reads "file KEY=value" lines and writes them into FOLDER/fi
   while IFS= read -r line; do
     file=${line%% *}
     case $file in
-      service | admin | server) printf '%s\n' "${line#* }" >>"$to/$file.env" || return 1 ;;
+      service | admin | owner | server) printf '%s\n' "${line#* }" >>"$to/$file.env" || return 1 ;;
       complete) complete=yes ;;
       *) return 1 ;;
     esac
   done
   [ "$complete" = yes ] || return 1
-  for file in service admin server; do [ -s "$to/$file.env" ] || return 1; done
+  for file in service admin owner server; do [ -s "$to/$file.env" ] || return 1; done
   sync "$to"/*
 }
 
@@ -889,6 +892,8 @@ command_restore() {
   use_settings "$folder/settings.next"
   tools migrate-database osedocsign_incoming
   tools check-database osedocsign_incoming || die 'The backup is not good. What was in use has not changed.'
+  # Code in the backup ran as the owner of the tables. Its password and settings become ours again before anything goes on with them.
+  tools prepare-database osedocsign_incoming
   use_settings "$settings"
   stop_service
   # Before the next line but one: the command that finishes a restore has to be the one of this version.

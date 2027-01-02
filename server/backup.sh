@@ -6,6 +6,7 @@
 set -Eeuo pipefail
 umask 077
 cd /backups
+[ "$PGUSER" != postgres ] && [ "$PGOPTIONS" = "-c search_path=pg_catalog" ] || { echo 'This must work as the owner of the tables' >&2; exit 1; }
 keep=14
 hour=2
 

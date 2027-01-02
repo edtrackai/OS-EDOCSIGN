@@ -137,6 +137,27 @@ it('keeps the live database when the restored one cannot take its name', async (
   expect(await marks()).toEqual(['acc_old']);
 });
 
+it('never calls functions of a restored database, never works in it as superuser, and takes back what it changed about its roles', async () => {
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  const hostile = 'hostile_' + live;
+  // As the owner of the tables, which is who restores a file. The name of the role is in the usual search path.
+  await withAdmin(async client => {
+    await client.query(`CREATE SCHEMA ${owner}; CREATE FUNCTION ${owner}.${hostile}() RETURNS text LANGUAGE sql AS 'SELECT current_user::text'`);
+    await expect(client.query(`SELECT ${hostile}()`)).rejects.toMatchObject({ code: '42883' });
+    for (const command of [`ALTER DATABASE ${live} CONNECTION LIMIT 1`, `DROP DATABASE ${live}`, `ALTER DATABASE ${incoming} CONNECTION LIMIT 1`, `ALTER ROLE ${service} SET work_mem='77MB'`])
+      await expect(client.query(command)).rejects.toMatchObject({ code: '42501' });
+    await client.query(`ALTER ROLE ${owner} SET work_mem='77MB'; ALTER ROLE ${owner} IN DATABASE ${live} SET search_path=evil; ALTER ROLE ${owner} PASSWORD 'another'`);
+  }, incoming);
+  await expect(withAdmin(async () => {})).rejects.toMatchObject({ code: '28P01' });
+  await prepareDatabase(incoming);
+  await withAdmin(async client => expect((await client.query("SELECT current_setting('work_mem') AS memory")).rows[0].memory).not.toBe('77MB'));
+  expect((await superuser.query('SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid=s.setrole WHERE r.rolname=$1', [owner])).rowCount).toBe(0);
+  await deleteDatabase(incoming);
+  await prepareDatabase(incoming);
+  await migrateDatabase(incoming);
+});
+
 it('says what a restore brings back and what it loses', async () => {
   const row = (name: string, table: string, id: string, data: unknown) => withAdmin(client => client.query(`INSERT INTO esign.${table} VALUES('acc_old',$1,$2)`, [id, data]), name);
   await mark(incoming, 'old');

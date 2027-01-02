@@ -27,7 +27,7 @@ it('keeps every character of a value on its way through the files', () => {
   const lines = formatFiles(made).split('\n');
   // The script takes nothing that does not end like this.
   expect(lines.pop()).toBe('complete');
-  const again = parseFiles(lines.join('\n'), ['service', 'admin', 'server']);
+  const again = parseFiles(lines.join('\n'), ['service', 'admin', 'owner', 'server']);
   expect(again.service).toEqual(made.service);
   expect(again.service!.get('SMTP_PASSWORD')).toBe(password);
 });
@@ -87,6 +87,19 @@ it('takes only the names of the service from a backup, and says which others the
   expect(() => restoredSettings(`${backup}${server}backup-server COMPOSE_FILE=/tmp/x\n`)).toThrow('COMPOSE_FILE');
   for (const values of [new Map([['NODE_OPTIONS', 'x']]), new Map([['OSEDOCSIGN_PROJECT', 'x']])]) expect(() => onlyKnown(values, 'service.env')).toThrow('service.env has settings');
   expect(() => allowFrame('NODE_OPTIONS=x\n', 'https://app.example.com')).toThrow('NODE_OPTIONS');
+});
+
+it('gives a backup only the owner of the tables, with a password that is written in an address as it is', () => {
+  const made = newSettings(answers()), { username, password } = new URL(made.admin.get('ADMIN_DATABASE_URL')!);
+  expect(Object.fromEntries(made.owner)).toEqual({ PGUSER: username, PGPASSWORD: password });
+  expect(username).toBe('osedocsign_migrator');
+  expect(password).toMatch(/^[0-9a-f]{48}$/);
+  expect(formatFiles(made)).not.toMatch(/^(?:owner|service|server) .*POSTGRES_PASSWORD/m);
+  expect([...made.owner.values(), ...made.service.values()]).not.toContain(made.admin.get('POSTGRES_PASSWORD'));
+  const admin = new Map(made.admin).set('ADMIN_DATABASE_URL', 'postgres://osedocsign_migrator:a%40b@db:5432/osedocsign');
+  const input = files('backup', made.service) + files('service', made.service) + files('server', made.server);
+  expect(restoredSettings(input + files('admin', made.admin)).owner).toEqual(made.owner);
+  expect(() => restoredSettings(input + files('admin', admin))).toThrow('only have letters and digits');
 });
 
 it('adds an address for the screens, keeps the rest of the file, and refuses a wrong one', () => {

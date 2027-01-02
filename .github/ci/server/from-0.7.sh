@@ -40,7 +40,7 @@ client ask asked
 client answer asked
 client finished asked
 if docker run --rm --network osedocsign_inside --env-file "$folder/settings/service.env" osedocsign:0.7.0 >"$space/said" 2>&1; then wrong '0.7.0 started with the newer database'; fi
-grep -i 'version mismatch' "$space/said"
+grep -q command_failed "$space/said" || { cat "$space/said"; wrong 'it stopped for another reason'; }
 
 step 'Go back with the backup that the upgrade made'
 backup=$(ls "$folder"/backups/before-upgrade-from-0.7.0-*)

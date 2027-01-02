@@ -40,15 +40,20 @@ services:
     init: true
     entrypoint: ["bash", "/backup.sh"]
     command: ["daily"]
-    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }]
+    # Only the owner of the tables. What is in a restored database came out of a file, so the superuser never works in there.
+    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/owner.env", format: raw }]
     environment:
       PGHOST: db
-      PGUSER: postgres
       PGDATABASE: osedocsign
+      # Functions in that database cannot take the place of those of PostgreSQL.
+      PGOPTIONS: "-c search_path=pg_catalog"
+      # Another value when these files are new, so that the container is made again and sees them.
+      SETTINGS_STATE: ${OSEDOCSIGN_SETTINGS_STATE:?}
       SERVICE_VERSION: ${OSEDOCSIGN_DATA_VERSION:?}
     volumes:
       - "${OSEDOCSIGN_SOURCE:?}/server/backup.sh:/backup.sh:ro,z"
-      - "${OSEDOCSIGN_SETTINGS:?}:/settings:ro,z"
+      - "${OSEDOCSIGN_SETTINGS:?}/service.env:/settings/service.env:ro,z"
+      - "${OSEDOCSIGN_SETTINGS:?}/server.env:/settings/server.env:ro,z"
       - "${OSEDOCSIGN_FOLDER:?}/backups:/backups:z"
     # The image wants a volume there, and nothing is kept in it.
     tmpfs: ["/var/lib/postgresql/data"]

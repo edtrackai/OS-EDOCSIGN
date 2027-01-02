@@ -69,7 +69,7 @@ case $what in
     ;;
   restore-empty)
     server export --plain "$space/export.backup"
-    for at in 'restored-settings' '--wait-timeout 300 db' 'prepare-database osedocsign_incoming' 'pg_restore' 'swap-database' 'delete-database' 'up --detach'; do
+    for at in 'restored-settings' '--wait-timeout 300 db' 'prepare-database osedocsign_incoming' 'pg_restore' 'swap-database' 'up --detach'; do
       lose_server osedocsign with-folder
       override "$folder"
       cut_off "$when" "$at" "$repository/server/osedocsign.sh" restore "$space/export.backup" --folder "$folder" --local

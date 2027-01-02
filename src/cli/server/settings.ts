@@ -5,10 +5,12 @@ import { CommandError } from '../index.js';
 
 /**
  * The settings of a server that `server/osedocsign.sh` looks after. Each file has one KEY=value on a line, and everything
- * after the first = is the value, without quotes, as Docker reads it with `format: raw`. Three files, because the running
- * service must not get the administrator of the database, and the script reads only the one without secrets.
+ * after the first = is the value, without quotes, as Docker reads it with `format: raw`. Four files: the running service must
+ * not get the administrator of the database, a backup works only as the owner of the tables, and the script reads only `server`, without secrets.
  */
-export const FILES = ['service', 'admin', 'server'] as const;
+export const FILES = ['service', 'admin', 'owner', 'server'] as const;
+/** What a server in use says about itself. `owner` is made again from `admin`. */
+const INSTALLED = ['service', 'admin', 'server'] as const;
 export type SettingsFile = typeof FILES[number];
 export type Values = Map<string, string>;
 export type ServerSettings = Record<SettingsFile, Values>;
@@ -86,6 +88,10 @@ function databaseSettings(current?: { service: Values; admin: Values }) {
 function complete(service: Values, server: { project: string; way: string; port: string; certificates: string; outgoing: string },
   database: ReturnType<typeof databaseSettings>): ServerSettings {
   service.set('DATABASE_URL', database.url);
+  // This file makes them from 0-9 and a-f, so they are written in an address as they are. Others would need to be read in another way.
+  const owner = /^postgres:\/\/([a-z_]+):([A-Za-z0-9]+)@[a-z0-9.-]+:[0-9]+\/[a-z]+$/.exec(database.adminUrl);
+  if (!owner || !/^postgres:\/\/[a-z_]+:[A-Za-z0-9]+@/.test(database.url) || !/^[A-Za-z0-9]+$/.test(database.password))
+    throw new CommandError('The passwords of the database can only have letters and digits');
   // The database is on a network of its own that has no way out, and the proxy is always the only one in front.
   for (const [key, value] of [['DATABASE_ALLOW_INSECURE', 'true'], ['LISTEN_HOST', '0.0.0.0'], ['PORT', '3000'], ['TRUST_PROXY', '1']] as const) service.set(key, value);
   const address = new URL(checkService(service).baseUrl);
@@ -102,7 +108,8 @@ function complete(service: Values, server: { project: string; way: string; port:
   }
   return {
     service,
-    admin: new Map([['POSTGRES_PASSWORD', database.password], ['PGPASSWORD', database.password], ['ADMIN_DATABASE_URL', database.adminUrl]]),
+    owner: new Map([['PGUSER', owner[1]!], ['PGPASSWORD', owner[2]!]]),
+    admin: new Map([['POSTGRES_PASSWORD', database.password], ['ADMIN_DATABASE_URL', database.adminUrl]]),
     server: new Map([['OSEDOCSIGN_PROJECT', project], ['OSEDOCSIGN_WAY', way], ['OSEDOCSIGN_HOST', address.hostname], ['OSEDOCSIGN_ADDRESS', address.origin],
       ['OSEDOCSIGN_PORT', port], ['OSEDOCSIGN_CERTIFICATES', certificates], ['OSEDOCSIGN_OUTGOING', outgoing]]),
   };
@@ -131,7 +138,7 @@ export function newSettings(answers: Values): ServerSettings {
  * server. On an empty server the answers win over what the backup says about the old one. Outgoing work is always held.
  */
 export function restoredSettings(input: string): ServerSettings {
-  const files = parseFiles(input, ['backup', 'backup-server', 'answer', ...FILES]) as Record<'backup' | 'backup-server' | 'answer' | SettingsFile, Values>;
+  const files = parseFiles(input, ['backup', 'backup-server', 'answer', ...INSTALLED]) as Record<'backup' | 'backup-server' | 'answer' | typeof INSTALLED[number], Values>;
   if (!files.backup.size) throw new CommandError('The backup has no settings');
   onlyKnown(files.backup, 'This backup');
   onlyKnown(files['backup-server'], 'This backup', key => SERVER.includes(key));
