@@ -33,5 +33,10 @@ it.skipIf(!databaseUrl)('operator deletion removes ended request files and perso
     await operator(f,'delete-document',accountId,doc.id,'Test document erasure');
     await expect(client.getDocument(doc.id)).rejects.toMatchObject({status:404});
     expect(await used()).toBe(0);
+    // A PDF that a template uses stays, and the operator reads why.
+    const kept=await client.uploadPdf(f.bytes,'template.pdf');
+    await client.createTemplate({name:'Kept',documentId:kept.id,title:'Kept',roles:[{key:'one',label:'Signer',order:1}]});
+    await expect(operator(f,'delete-document',accountId,kept.id,'Test document erasure')).rejects.toThrow('A template uses this PDF.');
+    expect((await client.getDocument(kept.id)).id).toBe(kept.id);
   }finally{await admin.end();await f.close();}
 },55_000);

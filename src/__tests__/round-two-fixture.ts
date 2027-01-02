@@ -66,8 +66,8 @@ export async function operator(f:Trial,...args:string[]) {
   if(args[0]!=='delete-request'&&args[0]!=='delete-document')return run(process.execPath,[entry,...args],{env});
   return new Promise<void>((resolve,reject)=>{
     const child=spawn(process.execPath,[entry,...args],{env,stdio:['pipe','pipe','pipe']});
-    child.stdout.resume();child.stderr.resume();child.once('error',reject);
-    child.once('exit',code=>code===0?resolve():reject(new Error('Deletion command failed with exit '+code)));
+    child.stdout.resume();let said='';child.stderr.on('data',chunk=>{said+=chunk;});child.once('error',reject);
+    child.once('close',code=>code===0?resolve():reject(new Error('Deletion command failed with exit '+code+': '+said)));
     child.stdin.end(args[2]+'\n');
   });
 }
