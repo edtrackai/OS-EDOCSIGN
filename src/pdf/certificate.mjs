@@ -208,7 +208,7 @@ function compare(group) {
   if (reasons.length) details.push([reasons.length > 1 ? 'Reasons' : 'Reason', some(reasons.map(reason => quoted(oneSpace(reason))))]);
   return { from, missing: ips.length ? missing : 0, differences, details, person: people.length === 1 && !without('person') ? people[0] : undefined, apiKeyId: keys.length === 1 && !without('apiKeyId') ? keys[0] : null, signedInWith: ways.length === 1 && !without('signedInWith') ? ways[0] : undefined, software, anyActor: keys.length + people.length > 0 };
 }
-const notPrinted = more => `${more} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service.`;
+const notPrinted = more => `${more} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service for as long as the service keeps this document.`;
 /** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
 const agentLetters = 400;
 

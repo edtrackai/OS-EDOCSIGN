@@ -265,7 +265,7 @@ it('shortens what was recorded again and again, and never what somebody accepted
   expect(seconds).toBeLessThan(15);
   expect(certificate.length).toBeLessThan(100_000);
   const { lines } = await read(certificate), text = joined(lines), has = (fact: string) => expect(text, fact).toContain(bare(fact));
-  has(`${spoken(hour(1))} to ${spoken(hour(29_998))} Placement changed, 29998 more times All 30000 times without a recorded IP address 29998 of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service.`);
+  has(`${spoken(hour(1))} to ${spoken(hour(29_998))} Placement changed, 29998 more times All 30000 times without a recorded IP address 29998 of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service for as long as the service keeps this document.`);
   has(`29998 more events: placement changed First of them: ${hour(1)} UTC Last of them: ${hour(29_998)} UTC Actor identifier: Unavailable`);
   for (const id of ['more_0', 'more_29999', `resent_${first}_0`, `resent_${first}_5`, ...[0, 1, 2, 3, 4].map(n => `resent_${input.signers[1]!.signerId}_${n}`), ...statements.map(({ id }) => id)]) has('Event ID: ' + id + 'Time:');
   for (const id of ['more_1', 'more_29998', `resent_${first}_1`, `resent_${first}_4`]) expect(text).not.toContain(bare(`Event ID: ${id}Time:`));
@@ -339,7 +339,7 @@ it('prints every opening from another address after many new links, and says wha
       expect(text).toContain(bare('IP address recorded: 203.0.113.99 Reason: “Link generation 152” User-agent reported by the client: “Strange browser”'));
       expect(text.match(/EventID:visit_/g)).toHaveLength(different ? count : 3);
     // The signer's first visit, which every request here has, counts too.
-    } else expect(text).toContain(bare(`Signing link used, ${count - 1} more times Signer 1: “Maya Example” All ${count + 1} times from ${count + 1} different IP addresses Different browsers or programs reported: 3 ${count - 1} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service.`));
+    } else expect(text).toContain(bare(`Signing link used, ${count - 1} more times Signer 1: “Maya Example” All ${count + 1} times from ${count + 1} different IP addresses Different browsers or programs reported: 3 ${count - 1} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service for as long as the service keeps this document.`));
   }
 }, 120_000);
 
