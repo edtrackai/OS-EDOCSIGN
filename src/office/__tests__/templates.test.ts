@@ -264,6 +264,8 @@ test.skipIf(!databaseUrl)('a template that is put away while somebody uses it ma
     expect((await archiving).status).toBe(200);
     expect(await seen()).toBe(0);
     expect(await boss.ok('listOfficeTemplates')).toMatchObject([{ id: templateId, archived: true, version: 1 }]);
+    await refused(ann.call('getOfficeTemplate', { templateId }), 404, 'not_found');
+    expect(await boss.ok('getOfficeTemplate', { templateId })).toMatchObject({ archived: true });
     await refused(ann.call('createOfficeDraftFromTemplate', {}, use()), 409, 'template_archived');
     await refused(boss.call('saveOfficeTemplate', { templateId }, { ...content, baseVersion: 1 }), 409, 'template_archived');
     await expect(t.account.client.createRequestFromTemplate({ template: { id: templateId }, people: pair, senderName: 'X', senderConfirmation })).rejects.toMatchObject({ code: 'template_archived' });

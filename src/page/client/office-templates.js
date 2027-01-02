@@ -51,7 +51,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     const alive = enter('Template', 'Loading…');
     const t = await load(alive, () => call('getOfficeTemplate', { templateId }), () => details(templateId, message));
     if (!t || !alive()) return;
-    status.textContent = message || (t.archived ? 'This template was put away. Nobody can use it until you take it back.' : 'Changing it makes a new version. Documents that were already made from it stay as they are.');
+    status.textContent = message || (t.archived ? 'This template was put away. Nobody can use it until you take it back.' : 'Changing it makes a new version, and everybody gets that one. Documents that were already made from it stay as they are. If nobody may use it any more, put it away.');
     const about = element('section', undefined, content);
     element('h2', t.name, about);
     text(about, 'Version', t.version + ', saved ' + localTime(t.savedAt));
@@ -237,6 +237,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     button('Change the details', change, () => form(draft));
     button('Change where they sign', change, () => where(draft));
     const last = element('section', undefined, content);
+    element('p', 'The PDF, the title and the message are kept for good, also when the template is put away. Check that there are no personal details in them that may have to be deleted one day.', last);
     const doing = action(last);
     button('Save the template', last, () => {
       if (change.inert) return;

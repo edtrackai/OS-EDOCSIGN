@@ -43,7 +43,8 @@ never give two products the same one. The customers belong to that account and n
 account reaches the same customers. **If such a key leaks,** revoke it at once. That ends every open office session
 it opened, for all customers, and refuses calls that are still being sent. Then make a new key in the same account,
 and check the webhooks and the recent requests of every customer: delete a webhook that you do not know, because it
-stays when the key is gone, and cancel requests that nobody in the company made. Commands that need a customer's own account
+stays when the key is gone, and cancel requests that nobody in the company made. If the key had `templates:write`,
+also open the templates that were saved since then and look at their PDF: put away or correct what nobody in the company changed. Commands that need a customer's own account
 ID, such as `delete-request`, take the `id` that `PUT /v1/accounts/{accountReference}` returns. It is also on each certificate.
 
 The optional final argument to create-key is an expiry date in YYYY-MM-DD format.
