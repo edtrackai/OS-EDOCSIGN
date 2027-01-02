@@ -51,7 +51,7 @@ Your provider also has a limit of emails for each day. Ask for it before you sen
 ### A backup in another place
 
 The daily backups are on the disk of the service. When the server is lost, they are lost too. In this example the server makes one more every night with a password, and another computer of yours
-fetches it. That way the server knows nothing about the place where the copies are, and somebody who breaks into the server cannot delete them there.
+fetches it. That way the server knows nothing about the place where the copies are, and somebody who breaks into the server cannot delete or change the copies that are there already.
 It is for Ubuntu and Debian. First on the server, a user who can only read this one folder, and a password for the files:
 
 ```sh
@@ -117,20 +117,45 @@ END
 sudo sshd -t && sudo systemctl reload ssh
 ```
 
-And on the other computer again. The first time `sftp` asks whether it is the right server:
+And on the other computer again. The first time it asks whether it is the right server. Answer `yes`, look around with `ls`, and leave with `bye`:
 
 ```sh
-mkdir -p ~/signing-copies && cd ~/signing-copies
-sftp -a -i ~/.ssh/signing-fetch signing-fetch@signing.example.com:'signing-*.backup' .
+sftp -i ~/.ssh/signing-fetch signing-fetch@signing.example.com
 ```
 
-When this works, let it run by itself. Type `crontab -e` and add this line, which fetches what is new each morning at six, deletes copies that are older than 60 days, and writes into `problems.txt` what went wrong:
+Then the command that fetches what is new. It never opens a copy again that is there already, so nobody can change one from the server:
+
+```sh
+mkdir -p ~/signing-copies
+cat >~/signing-copies/fetch.sh <<'END'
+#!/bin/sh
+set -eu
+cd ~/signing-copies
+server=signing-fetch@signing.example.com
+offered=$(echo 'ls -1' | sftp -q -b - -i ~/.ssh/signing-fetch "$server")
+new=''
+for name in $(printf '%s\n' "$offered" | grep -E -x 'signing-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]backup'); do
+  if [ -e "$name" ]; then continue; fi
+  rm -f arriving
+  sftp -q -o BatchMode=yes -i ~/.ssh/signing-fetch "$server:$name" arriving
+  mv -n arriving "$name"
+  new=yes
+done
+# Old copies go only when a new one has come.
+if [ -n "$new" ]; then find . -name 'signing-*.backup' -mtime +60 -delete; fi
+END
+chmod 700 ~/signing-copies/fetch.sh
+~/signing-copies/fetch.sh && ls -l ~/signing-copies
+```
+
+When this works, let it run by itself. Type `crontab -e` and add this line, which does it each morning at six and writes into `problems.txt` what went wrong:
 
 ```text
-0 6 * * * cd ~/signing-copies && { sftp -q -a -i ~/.ssh/signing-fetch signing-fetch@signing.example.com:'signing-*.backup' . && find . -name 'signing-*.backup' -mtime +60 -delete; } >>problems.txt 2>&1
+0 6 * * * ~/signing-copies/fetch.sh >>~/signing-copies/problems.txt 2>&1
 ```
 
-Look there once a week whether the newest file has a date of today or yesterday. The server keeps four days, so a computer that was off for a night misses nothing. Each copy needs as much space as all your documents together.
+Look there once a week whether the newest file has a date of today or yesterday. The server keeps four days, so a computer that was off for a night misses nothing. Each copy needs as much space as all your documents together,
+and it keeps them for 60 days. Somebody who has broken into the server cannot change or delete these copies. But everything that comes after that can be wrong, so do not wait long with looking.
 
 **Try one of these copies now. A backup that nobody has tried is none.** On a computer with Docker, which must not be the server, [download the program](../README.md#put-it-on-a-server) without installing it, and run:
 

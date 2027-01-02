@@ -79,7 +79,9 @@ sudo systemctl start ssh
 bash -e <(block "$guide" "$off" 'ssh-keygen')
 block "$guide" "$off" 'PUBLIC_KEY' | sed "s#PUBLIC_KEY#$(cat ~/.ssh/signing-fetch.pub)#" >"$space/allow"
 bash -e "$space/allow"
-ssh-keyscan signing.example.com >>~/.ssh/known_hosts 2>/dev/null
+block "$guide" "$off" 'sftp -i' >"$space/first"
+printf 'continue connecting\tyes\nsftp>\tls\nsftp>\tbye\n' >"$space/typed"
+python3 -I "$here/type.py" "$space/typed" bash -e "$space/first" | grep "$today" || wrong 'the first look does not work'
 bash -e <(block "$guide" "$off" 'mkdir -p ~/signing-copies')
 sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today"
 
@@ -110,13 +112,36 @@ sudo touch -d yesterday "/srv/signing-exports/$yesterday"
 sudo chown root:signing-fetch "/srv/signing-exports/$yesterday"
 sudo systemctl start signing-export.service
 [ "$(sudo ls /srv/signing-exports | tr '\n' ' ')" = "$yesterday $today " ] || { sudo ls -l /srv/signing-exports; wrong 'the old one is still there, or too much is gone'; }
-rm ~/signing-copies/"$today"
+before=$(sha256sum <~/signing-copies/"$today")
+mv ~/signing-copies/"$today" ~/signing-copies/"$old"
 touch -d '61 days ago' ~/signing-copies/signing-2026-01-01.backup
 line=$(grep -F '0 6 * * * ' "$repository/$guide")
-# As cron does it: a small shell, and the home folder.
-(cd && env -i HOME="$HOME" PATH=/usr/bin:/bin sh -c "${line#0 6 \* \* \* }") || { cat ~/signing-copies/problems.txt; wrong 'the line for cron does not work'; }
+cron() { (cd && env -i HOME="$HOME" PATH=/usr/bin:/bin sh -c "${line#0 6 \* \* \* }"); } # A small shell, and the home folder.
+cron || { cat ~/signing-copies/problems.txt; wrong 'the line for cron does not work'; }
 [ ! -s ~/signing-copies/problems.txt ] || { cat ~/signing-copies/problems.txt; wrong 'there was a problem'; }
-[ "$(ls ~/signing-copies | tr '\n' ' ')" = "problems.txt $yesterday $today " ] || { ls -l ~/signing-copies; wrong 'not the right copies'; }
+[ "$(ls ~/signing-copies | tr '\n' ' ')" = "fetch.sh problems.txt $old $yesterday $today " ] || { ls -l ~/signing-copies; wrong 'not the right copies'; }
+[ "$(sha256sum <~/signing-copies/"$old")" = "$before" ]
+
+step 'Somebody has broken into the server'
+(cd ~/signing-copies && sha256sum signing-*) >"$space/copies"
+for name in "$old" "$yesterday" "$today"; do
+  sudo cp ~/signing-copies/"$name" "/srv/signing-exports/$name"
+  echo 'more at the end' | sudo tee -a "/srv/signing-exports/$name" >/dev/null
+  sudo chown root:signing-fetch "/srv/signing-exports/$name"
+  sudo chmod 640 "/srv/signing-exports/$name"
+done
+echo 'what=$(touch here)' | sudo tee '/srv/signing-exports/signing-$(touch here).backup' >/dev/null
+touch -d '61 days ago' ~/signing-copies/signing-2026-01-01.backup
+cron
+(cd ~/signing-copies && sha256sum --check --quiet "$space/copies" && [ -e signing-2026-01-01.backup ] && [ ! -e here ]) || wrong 'a copy was changed or deleted'
+rm ~/signing-copies/signing-2026-01-01.backup
+echo 'short' | sudo tee "/srv/signing-exports/$yesterday" >/dev/null
+cron
+(cd ~/signing-copies && sha256sum --check --quiet "$space/copies") || wrong 'a copy was changed'
+sudo systemctl stop ssh ssh.socket
+if cron; then wrong 'it does not say that the server cannot be reached'; fi
+[ -s ~/signing-copies/problems.txt ] || wrong 'nothing was written down'
+sudo systemctl start ssh
 
 step 'Try the copy'
 cd "$space"
