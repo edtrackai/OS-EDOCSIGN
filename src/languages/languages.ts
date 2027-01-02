@@ -74,6 +74,8 @@ export function createLanguages(codes: readonly string[], drafts: boolean, logge
     return [];
   }));
 }
+/** What is said about a language that is off. Nobody gets English without a word instead. */
+export const notSwitchedOn = (languages: Languages) => 'This language is not switched on. Available: ' + [ENGLISH, ...languages.keys()].join(', ');
 /** What a signer agrees to, in one of the languages that are switched on, and otherwise in English. */
 export const statementIn = (language: Language | undefined, kind: StatementKind, signerName: string): AgreedWords => language?.statement(kind, signerName)
   ?? (kind === 'name' ? { version: NAME_DIFFERENCE_VERSION, text: nameDifferenceStatement(signerName) } : signerConsent(signerName, kind === 'answers'));

@@ -2,6 +2,8 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 import { z } from 'zod';
 import { canonical } from '../canonical.js';
 import { CreateRequestFromTemplateSchema, EsignError, LIMITS } from '../contract/index.js';
+import { ENGLISH } from '../languages/index.js';
+import { noLanguages, notSwitchedOn, type Languages } from '../languages/languages.js';
 import type { EmailsUsed, ErrorIssue, PageInfo, PdfEngine, StoredTemplateVersion } from '../contract/index.js';
 
 /** One template to many people. A batch is one table, and each of its rows becomes one document. */
@@ -37,17 +39,17 @@ export interface RowCheck {
   repeated: { email: string; rows: number }[];
 }
 
-/** What people would get, without what only the connected software sees. */
+/** What people would get, without what only the connected software sees. The same letter in another language is no other letter. */
 export const rowContent = ({ metadata: _metadata, ...row }: BatchRow) =>
-  canonical({ ...row, people: row.people.map((person) => ({ ...person, email: person.email.toLowerCase() })).sort((a, b) => a.role < b.role ? -1 : 1) });
+  canonical({ ...row, people: row.people.map(({ language: _language, ...person }) => ({ ...person, email: person.email.toLowerCase() })).sort((a, b) => a.role < b.role ? -1 : 1) });
 
 /**
  * Checks every row as it would be checked when its document is made, and stores nothing. Other calls are answered in
  * between. The same row twice is a mistake, because nobody wants the same letter twice.
  */
-export async function checkRows({ made, pages, rows, pdf }: {
+export async function checkRows({ made, pages, rows, pdf, languages = noLanguages }: {
   made: Pick<StoredTemplateVersion, 'roles' | 'blanks' | 'placement'>; pages: PageInfo[]; rows: readonly unknown[];
-  pdf: Pick<PdfEngine, 'layoutValues' | 'assertPlacement'>;
+  pdf: Pick<PdfEngine, 'layoutValues' | 'assertPlacement'>; languages?: Languages;
 }): Promise<RowCheck> {
   if (!rows.length || rows.length > BATCH_LIMITS.rows)
     throw new EsignError('invalid_request', { issues: [{ path: 'rows', message: `A batch needs 1 to ${BATCH_LIMITS.rows} rows` }] });
@@ -66,8 +68,9 @@ export async function checkRows({ made, pages, rows, pdf }: {
         issues.push(...error.issues.map((issue) => path === undefined ? issue : { ...issue, path }));
       }
     };
-    for (const [at, { role, name }] of row.people.entries()) {
+    for (const [at, { role, name, language }] of row.people.entries()) {
       const boxes = nameBoxes.get(role), path = `people.${at}.`;
+      if (language !== undefined && language !== ENGLISH && !languages.has(language)) issues.push({ path: path + 'language', message: notSwitchedOn(languages) });
       if (!boxes) { issues.push({ path: path + 'role', message: 'The template has no role with this key' }); continue; }
       if (row.people.findIndex((other) => other.role === role) !== at) issues.push({ path: path + 'role', message: 'Each role can have only one person' });
       if (placement.mode === 'signature_page') collect(() => pdf.assertPlacement(pages, placement, [{ key: role, name }]), path + 'name');

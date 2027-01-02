@@ -457,12 +457,13 @@ There are two languages so far, Polish (`pl`) and Romanian (`ro`), both as **dra
 it writes `signing_language_not_confirmed` to its log and goes on in English. With `BASE_URL` on your own computer a draft can be tried, and every page says that it
 is one. [Translating for people who sign](docs/translating.md) says how a language is corrected, confirmed or added.
 
-- `signers[].language` when a request is made, for example `"language":"pl"`. With a template, it stands with the person in `people` or `extraPeople`.
+- `signers[].language` when a request is made, for example `"language":"pl"`. With a template, it stands with the person in `people` or `extraPeople`. So does it in the rows of a batch.
+- A table under **Send to many** can have a column for the language of each person, with the code or the name of it: `pl`, `Polski` or `Polish`. Without one, or where it is empty, the language of the account counts. The office screens show this only when a language is switched on.
 - `PUT /v1/account/language` with `{"language":"pl"}` sets it for every new request that does not say another one. The key needs the scope `look:manage`. `GET /v1/account/language` also lists the languages that are switched on. `en-GB` is English.
 - The signer has the last word and can choose another language on the page. Requests show the one that is in use as `signers[].language`, and nothing for English.
 - A language that is not switched on is refused. When the operator switches one off, its signers see English from then on.
 - The person signs the statement in the language of the page. The evidence and the certificate have exactly those words and, marked as not shown, the English ones that they were translated from. The certificate itself is in English.
-- The office screens are in English, and a person there cannot choose a language for a signer yet. The language of the account counts there too.
+- The office screens, and the pages and emails for people who sign in here, are in English. For a single document somebody there cannot choose a language for a signer yet, and the language of the account counts.
 
 ### Logo and colour
 

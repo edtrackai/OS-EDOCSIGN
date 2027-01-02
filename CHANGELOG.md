@@ -6,6 +6,7 @@
 - **No language can be used for real signatures yet.** Polish and Romanian are there as drafts that nobody has confirmed. They can be tried on your own computer, where every page says so. On a real address the service writes a warning to its log and uses English. `docs/translating.md` says how to correct, confirm or add a language.
 - The signer agrees to one statement, in the language of the page. The evidence and the certificate have exactly those words, their version, and the English ones that they were translated from, marked as not shown. The certificate of an English signature is the same as before.
 - In the API, `signers[].language` when a request is made, and also for each person of a template. `GET` and `PUT /v1/account/language` are for the default of a customer, with the scope `look:manage`. The signing view has `language` and `notes`, and a signature gives the language back in `consent.language`. Left out means English.
+- When one template goes to many people, each row can name the language of its signers: in the API as `language` beside the name, and in a table as a column.
 - Where people write amounts with a comma, the page takes `1250,50`. The API still takes `1250.50` only.
 - A screen reader no longer reads the title, the message and the questions of the sender as if they were in the language of the page.
 - The database does not change. Finish or cancel requests in other languages before you go back to an older version, because it would print the words without the English ones.

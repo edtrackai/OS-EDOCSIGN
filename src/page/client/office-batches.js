@@ -3,6 +3,7 @@ import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes } from './logic.js';
 import { localTime, officeMessage } from './office-logic.js';
 import { openBoxes } from './inputs.js';
+import { languages } from './languages.js';
 import { decodeTable, readTable, TableProblem } from './table.js';
 import { batchText, countStates, daysText, documentsText, emailsText, emptyTable, failedTable, fieldsOf, findColumns, listTable, missingChoice, printed, problemsOf, readCell, rowsFor, sendAgain, shortText, stateName, stateOf, wayOf, ways, whyNot } from './batch-logic.js';
 
@@ -59,7 +60,7 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
   // --- the table and its columns --------------------------------------------------------
 
   function begin(template) {
-    work = { template, fields: fieldsOf(template), table: null, pasted: '', choices: {}, leftOut: new Set(), title: template.title, message: template.message ?? '', senderName: me().accountName, days: template.expiresInDays, remind: template.remindEveryDays };
+    work = { template, fields: fieldsOf(template, languages), table: null, pasted: '', choices: {}, leftOut: new Set(), title: template.title, message: template.message ?? '', senderName: me().accountName, days: template.expiresInDays, remind: template.remindEveryDays };
     form();
   }
   function form() {
@@ -149,12 +150,13 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
         wayLabel.hidden = proof !== 'either'; way.value = now.way ?? '';
         const first = fixed ? { cells: [now.same] } : now.column === undefined ? undefined : table.rows.find(({ cells }) => cells[now.column].trim());
         example.textContent = '';
-        if (fixed ? field.kind !== 'money' || !now.same.trim() : now.column === undefined) return;
+        if (field.kind === 'language' && now.empty) { example.textContent = 'Everybody starts with the usual language of your account, and can choose another one on the page.'; return; }
+        if (fixed ? !['money', 'language'].includes(field.kind) || !now.same.trim() : now.column === undefined) return;
         if (!first) { example.textContent = 'This column is empty.'; return; }
         if (proof === 'mixed') { example.textContent = missingChoice([field], mine.choices, table.rows).message; return; }
         if (proof === 'either' && !now.way) return;
         const cell = first.cells[fixed ? 0 : now.column], read = readCell(field, cell, proof === 'either' ? now.way : proof === 'same' ? Object.keys(ways[field.kind])[0] : proof);
-        example.textContent = (fixed ? '' : 'Row ' + first.row + ': ') + (read.problem ? '“' + cell.trim().slice(0, 60) + '”. ' + read.problem + '.' : field.kind === 'date' || field.kind === 'money' ? '“' + cell.trim() + '” is printed as ' + printed(field, read.value) + '.' : read.value.slice(0, 200));
+        example.textContent = (fixed ? '' : 'Row ' + first.row + ': ') + (read.problem ? '“' + cell.trim().slice(0, 60) + '”. ' + read.problem + '.' : field.kind === 'date' || field.kind === 'money' ? '“' + cell.trim() + '” is printed as ' + printed(field, read.value) + '.' : field.kind === 'language' ? languages.find(({ code }) => code === read.value).name : read.value.slice(0, 200));
       };
       choose.addEventListener('change', () => { mine.choices[field.id] = choose.value === 'same' ? { same: same.value } : choose.value === 'empty' ? { empty: true } : choose.value === '' ? {} : named({ column: Number(choose.value) }); problem.clear(); update(); });
       same.addEventListener('input', () => { mine.choices[field.id] = { ...choice(), same: same.value }; update(); });
@@ -305,7 +307,7 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
     button('Save this list as a table', end, () => saveTable(listTable(now.rows, now.batch.status === 'running'), now.batch.templateName + ' list'));
     const failed = button('Save the rows that did not go out', end, async () => {
       const template = await load(alive, () => call('getOfficeTemplate', { templateId: now.batch.template.id }), () => follow(batchId));
-      if (template) saveTable(failedTable(now.rows, fieldsOf(template)), now.batch.templateName + ' to correct');
+      if (template) saveTable(failedTable(now.rows, fieldsOf(template, languages)), now.batch.templateName + ' to correct');
     });
     button('Back to the list', end, () => list());
     const stop = button('Stop', tools, () => { stop.hidden = true; sure.hidden = false; no.focus(); }), sure = actions(tools);

@@ -4,7 +4,7 @@ import { english, named, readTexts, sayEnglish } from '../index.js';
 
 const client = new URL('../../page/client/', import.meta.url);
 /** The pages for people who sign. The screens of the office and the page for placing boxes have their own words. */
-const pages = readdirSync(client).filter(name => name.endsWith('.js') && !/^(office|place|pdf-warnings)/.test(name));
+const pages = readdirSync(client).filter(name => name.endsWith('.js') && !/^(office|place|pdf-warnings|sign-in(?!puts)|batch-|table)/.test(name));
 const code = (file: string) => file.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$|(?<=[;{}),]\s*)\/\/ .*$/gm, '');
 const sources = Object.fromEntries(pages.map(name => [name, code(readFileSync(new URL(name, client), 'utf8'))]));
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');

@@ -2,6 +2,7 @@ import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { EsignError } from '../contract/index.js';
 import type { AccountTx, Batch, BatchActor, BatchService, BatchStopReason, BlobStore, Caller, Clock, ErrorCode, IdGenerator, Job, Logger, OfficeBatch, PdfEngine, PrepareBatchInput, RequestOrigin, SigningService, Store, StoredBatch, StoredBatchRow } from '../contract/index.js';
+import type { Languages } from '../languages/languages.js';
 import { BATCH_LIMITS, checkRows, planEmails, rowContent, storageNeeded, type BatchRow } from './check.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -10,11 +11,13 @@ const waits: Partial<Record<ErrorCode, number>> = { storage_limit: HOUR, signing
 /** A row that ended the process or failed without a reason this often is left out, and the batch goes on. */
 const ROW_TRIES = 3;
 
-export function createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey, accountStorageBytes, accountEmailsPerDay }: {
+export function createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey, accountStorageBytes, accountEmailsPerDay, languages }: {
   store: Store; blobs: Pick<BlobStore, 'size' | 'get'>; pdf: Pick<PdfEngine, 'layoutValues' | 'assertPlacement'>; signing: Pick<SigningService, 'planBatchRow' | 'sendBatchRow' | 'resendBatchRow'>;
   clock: Clock; ids: IdGenerator; logger: Logger; linkKey: Uint8Array;
   /** Zero means no limit. */
   accountStorageBytes: number; accountEmailsPerDay: number;
+  /** Those that a row may name. */
+  languages?: Languages;
 }): BatchService {
   const time = () => clock.now().getTime(), now = () => clock.now().toISOString();
   const refuse = (message: string, path = 'rows', code: ErrorCode = 'invalid_request') => new EsignError(code, { issues: [{ path, message }] });
@@ -81,7 +84,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
   };
   type Loaded = Awaited<ReturnType<typeof load>>;
   const check = async ({ accountId }: Caller, { use, made, pages }: Loaded, rows: readonly unknown[]) => {
-    const result = await checkRows({ made, pages, rows, pdf }), contents = result.right.map(({ row }) => row);
+    const result = await checkRows({ made, pages, rows, pdf, languages }), contents = result.right.map(({ row }) => row);
     return { ...result, contents, fingerprints: contents.map(row => fingerprint(accountId, use.id, row)) };
   };
   type Checked = Awaited<ReturnType<typeof check>>;

@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import pg from 'pg';
 import { PDFDocument } from 'pdf-lib';
 import type { Caller, EmailMessage, Job, OfficePerson } from '../../contract/index.js';
+import type { Languages } from '../../languages/languages.js';
 import { createSigningService, realIds } from '../../lifecycle/index.js';
 import { createPdfEngine } from '../../pdf/index.js';
 import { createPostgresBlobStore, createPostgresStore } from '../../store/index.js';
@@ -14,8 +15,8 @@ export const origin = { ip: '192.0.2.7', userAgent: 'Office browser' };
 const sha256 = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');
 
 /** The parts that work on batches, on a database that is there already. A process of its own uses it too. */
-export async function services({ serviceUrl, linkKey, now, emails = 1000, storage = 0, gate = async () => {}, leaseSeconds = 60 }: {
-  serviceUrl: string; linkKey: Uint8Array; now: () => Date; emails?: number; storage?: number; leaseSeconds?: number;
+export async function services({ serviceUrl, linkKey, now, emails = 1000, storage = 0, gate = async () => {}, leaseSeconds = 60, languages }: {
+  serviceUrl: string; linkKey: Uint8Array; now: () => Date; emails?: number; storage?: number; leaseSeconds?: number; languages?: Languages;
   /** Called at each step of a row, so that a test can hold or end it there. */
   gate?: (step: 'planned' | 'filled' | 'saved' | 'committed') => Promise<void>;
 }) {
@@ -29,17 +30,17 @@ export async function services({ serviceUrl, linkKey, now, emails = 1000, storag
     const presented = Buffer.from(JSON.stringify([sha256(bytes), lines]));
     return { pages: [{ widthPt: 595, heightPt: 842 }], presented, presentedSha256: sha256(presented) };
   } } as typeof engine;
-  const signing = createSigningService({ store: real, blobs, pdf, clock, ids: realIds, logger, linkKey, baseUrl: 'https://example.com', accountStorageBytes: storage, accountEmailsPerDay: emails,
+  const signing = createSigningService({ languages, store: real, blobs, pdf, clock, ids: realIds, logger, linkKey, baseUrl: 'https://example.com', accountStorageBytes: storage, accountEmailsPerDay: emails,
     proofSigner: { keys: () => [], sign: payload => sign(null, payload, key.privateKey).toString('base64url') },
     mailer: { async send(message) { if (refuseMail) throw Object.assign(new Error('Refused'), { responseCode: 550, code: 'EENVELOPE' }); mail.push(message); } } });
   const held = { ...signing, async sendBatchRow(...args: Parameters<typeof signing.sendBatchRow>) { await gate('filled'); const id = await signing.sendBatchRow(...args); await gate('saved'); return id; } };
-  const batches = createBatchService({ store: real, blobs, pdf, signing: held, clock, ids: realIds, logger, linkKey, accountStorageBytes: storage, accountEmailsPerDay: emails });
+  const batches = createBatchService({ languages, store: real, blobs, pdf, signing: held, clock, ids: realIds, logger, linkKey, accountStorageBytes: storage, accountEmailsPerDay: emails });
   const worker = createWorker({ system: real.system, signing, batches: { wakeIdle: batches.wakeIdle, async runRow(...args) { await batches.runRow(...args); calls++; await gate('committed'); } },
     webhooks: { async runFanOut() {}, async runDelivery() {} }, clock, logger, retryDelaySeconds: () => null, leaseSeconds });
   return { store: real, blobs, signing, batches, worker, mail, errors, clock, calls: () => calls, refuseMail: (on: boolean) => { refuseMail = on; }, close: async () => { await real.close(); await blobs.close(); } };
 }
 
-export async function batchFixture(options: { emails?: number; storage?: number; blanks?: boolean; gate?: Parameters<typeof services>[0]['gate'] } = {}) {
+export async function batchFixture(options: { emails?: number; storage?: number; blanks?: boolean; languages?: Languages; gate?: Parameters<typeof services>[0]['gate'] } = {}) {
   const db = await database(), admin = new pg.Client({ connectionString: db.adminUrl }), linkKey = randomBytes(32);
   await admin.connect();
   let instant = Date.parse('2027-01-04T09:00:00Z');

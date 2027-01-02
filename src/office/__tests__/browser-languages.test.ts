@@ -206,8 +206,14 @@ check('an amount with a comma is taken where people write it like that, and nowh
   const { id, link } = await invite('pl', false, true), page = await visit(link);
   await read(page, 'ż-pl '); await fillIn(page, 'ż-pl ');
   const field = page.getByLabel(/Miete", in £|Miete, in £/), next = page.locator('#sign-requirements'), wrong = page.locator('.ask .issue').filter({ hasText: 'Write the amount' });
+  // What the page sends, and what the service says to the same text when it comes from anywhere.
+  const sent: string[] = [], answers = new URL(link).origin + `/link/sign/${id}/answers`, token = new URL(link).hash.slice(3);
+  page.on('request', request => { if (request.url() === answers) sent.push(request.postDataJSON().answers.rent); });
+  const ask = async (rent: string) => (await (await fetch(answers, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ answers: { rent } }) })).json() as { issues: { path: string; message: string }[] }).issues.filter(({ path }) => path === 'answers.rent').map(({ message }) => message);
+  for (const text of ['1250,500', '1.250,50', '1250.500', '1250,50']) expect([text, await ask(text)]).toEqual([text, [expect.stringContaining('for example 1250.50')]]);
+  expect(await ask('1250.50')).toEqual([]);
   const type = async (text: string) => { await field.fill(text); await field.press('Tab'); await until(async () => !(await next.textContent())!.includes('Wait until') || undefined); };
-  for (const text of ['1,250', '1.250', '1,250,50', '1250,505', '1.250,50', ',5']) { await type(text); expect([text, await wrong.isVisible(), await field.inputValue()]).toEqual([text, true, text]); }
+  for (const text of ['1,250', '1.250', '1,250,50', '1250,500', '1250,505', '1.250,50', ',5']) { await type(text); expect([text, await wrong.isVisible(), await field.inputValue(), sent.at(-1)]).toEqual([text, true, text, text]); }
   for (const text of ['1250.5', ' 1250,50 ']) { await type(text); expect([text, await wrong.isVisible(), await field.inputValue()]).toEqual([text, false, text]); }
   // Before signing everybody sees how it will be printed.
   expect([await page.locator('.ask').filter({ has: field }).textContent(), await page.locator('.printed').textContent()]).toEqual([expect.stringContaining('ż-pl Printed as: £1,250.50'), expect.stringContaining('£1,250.50')]);
@@ -222,4 +228,30 @@ check('an amount with a comma is taken where people write it like that, and nowh
   await page.getByRole('button', { name: 'Sign document' }).click();
   await until(async () => (await signer(id)).answers?.rent === '1250.50' || undefined);
   await page.context().close();
+});
+
+check('a table can name the language of each signer', async () => {
+  const document = await b.client.uploadPdf(b.f.bytes, 'Letter.pdf');
+  await b.client.createTemplate({ name: 'Letter', documentId: document.id, title: 'Letter', roles: [{ key: 'tenant', label: 'Tenant', order: 1 }], placement: { mode: 'fields', fields: [{ signer: 'tenant', type: 'signature', ...box(50, 600, 180, 50) }] } } as never);
+  const page = await b.software({ width: 320 }), office = await b.screens(page), press = (name: string) => office.getByRole('button', { name, exact: true }).click();
+  const begin = async (rows: string) => {
+    await press('Send to many'); await office.getByLabel('Template').selectOption({ label: 'Letter' }); await press('Use this template');
+    await office.getByLabel('Or paste the rows here').fill(rows); await press('Use the pasted rows');
+  };
+  await begin('Name\tEmail\tLanguage\nAda\tada@example.com\tpolish\nBen\tben@example.com\t\nCem\tcem@example.com\tKlingon');
+  const field = office.getByRole('group', { name: 'Tenant: language (can stay empty)', exact: true });
+  await field.getByText('Row 2: Polski').waitFor();
+  expect(await office.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')).toBe(true);
+  await field.getByLabel('Comes from').selectOption({ label: 'Leave it empty' }); await field.getByText('usual language of your account').waitFor();
+  await field.getByLabel('Comes from').selectOption({ label: 'The same for everybody' }); await field.getByRole('textbox', { name: 'For everybody' }).fill('romana'); await field.getByText('Română').waitFor();
+  await field.getByLabel('Comes from').selectOption({ label: 'Column: Language' });
+  await press('Check all rows');
+  await office.getByText('Row 4, Tenant: language: Write one of English, Polish, Romanian (“Klingon”)').waitFor();
+  await press('Leave this row out and check again');
+  await office.getByText('This is document 1, from row 2 of your table.').waitFor();
+  await office.getByRole('checkbox').check(); await press('Send 2 documents');
+  await office.getByText('All documents were sent.').waitFor({ timeout: 30_000 });
+  expect((await b.client.listRequests()).data.filter(({ title }) => title === 'Letter').map(({ signers }) => [signers[0]!.name, signers[0]!.language]).sort()).toEqual([['Ada', 'pl'], ['Ben', undefined]]);
+  const first = await visit(await until(() => b.f.mailbox('ada@example.com'))); await read(first, 'ż-pl ');
+  await first.context().close(); await page.close();
 });

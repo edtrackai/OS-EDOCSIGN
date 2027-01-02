@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
 import { ENGLISH, sayEnglish } from '../languages/index.js';
 import type { Say } from '../languages/say.mjs';
-import { noLanguages, statementIn, type Languages } from '../languages/languages.js';
+import { noLanguages, notSwitchedOn, statementIn, type Languages } from '../languages/languages.js';
 import { lookColours } from '../look/colours.js';
 import { logoCid, mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
@@ -57,7 +57,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   /** What is stored for a language that somebody asked for: nothing for English. One that is off is refused, because people would get English without a word. */
   const switchedOn=(language:string,path:string)=>{
     if(language===ENGLISH)return undefined;
-    if(!languages.has(language))throw new EsignError('invalid_request',{issues:[{path,message:'This language is not switched on. Available: '+[ENGLISH,...languages.keys()].join(', ')}]});
+    if(!languages.has(language))throw new EsignError('invalid_request',{issues:[{path,message:notSwitchedOn(languages)}]});
     return language;
   };
   const accountLanguage=async(tx:AccountTx)=>{
@@ -535,7 +535,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return insertDraft(tx,c,o,{documentId:filled?.document.id??made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
       placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,remindEveryDays:remindEveryDays===undefined?made.remindEveryDays:remindEveryDays,metadata},statement,filled?.document.filled??from,use);
   };
-  const batchRow=({template,senderName,expiresInDays,remindEveryDays}:StoredBatch,content:BatchRowContent):FromTemplate=>({template,extraPeople:[],signaturePage:false,senderName,expiresInDays,remindEveryDays,...content});
+  const batchRow=({template,senderName,expiresInDays,remindEveryDays}:StoredBatch,content:BatchRowContent):FromTemplate=>({template,extraPeople:[],signaturePage:false,senderName,expiresInDays,remindEveryDays,...content,
+    // It was switched on when the table was checked. Whoever has one that is off by now gets English, as everywhere.
+    people:content.people.map(person=>person.language===undefined||languages.has(person.language)?person:{...person,language:ENGLISH})});
   /** The version that a draft was filled in from, which also counts when the template was put away since. */
   const correctable=async(tx:AccountTx,old:StoredRequest,draft:{documentId:string}):Promise<StoredTemplateVersion>=>{
     const {template,documentId}=old.request;

@@ -87,3 +87,16 @@ it('says in words when everything goes out and where it stands', () => {
   expect(batchText({ status: 'stopped', waiting: null, stoppedFor: 'key_ended' }, String)).toMatch(/^Stopped by the service\. The connection/);
   expect(batchText({ status: 'running', waiting: { reason: 'email_limit', since: 'a', until: 'b' }, stoppedFor: null }, String)).toBe('The emails for the day are used up. It is tried again after b.');
 });
+
+it('has a column for the language only when there is more than one, and takes its code or its name', () => {
+  const languages = [{ code: 'en-GB', name: 'English' }, { code: 'pl', name: 'Polski' }, { code: 'ro', name: 'Română' }], one = { roles: [template.roles[1]!] }, more = fieldsOf(one, languages);
+  expect([fieldsOf(one).length, fieldsOf(template, languages).filter(({ kind }) => kind === 'language').map(({ label }) => label)]).toEqual([2, ['Tenant: language', 'Landlord: language']]);
+  const cells = ['pl', ' POLSKI ', 'Polish', 'Romana', 'română', 'English', 'en-gb', '', 'Klingon'], { columns, rows } = readTable('Name,Email,Language\n' + cells.map((cell, n) => `Ada ${n},a${n}@example.com,${cell}`).join('\n')), found = findColumns(more, columns);
+  expect(found).toMatchObject({ 'language:tenant': { column: 2 } });
+  expect(findColumns(more, ['Name', 'Email'])).toMatchObject({ 'language:tenant': { empty: true } });
+  const made = rowsFor(more, found, rows);
+  expect(made.rows.slice(0, 8).map(({ people }) => people[0]!.language)).toEqual(['pl', 'pl', 'pl', 'ro', 'ro', 'en-GB', 'en-GB', undefined]);
+  expect(problemsOf([{ path: 'rows.8.people.0.language', message: 'No such language' }], made.numbers, more, made.problems)).toEqual([{ row: 10, text: 'Tenant: language: Write one of English, Polish, Romanian (“Klingon”)' }]);
+  expect(problemsOf([{ path: 'rows.0.people.0.language', message: 'This language is not switched on' }], made.numbers, more)).toEqual([{ row: 2, text: 'Tenant: language: This language is not switched on' }]);
+  expect(failedTable([{ status: 'failed', content: made.rows[0] }] as never, more)).toContain('"a0@example.com","pl"');
+});

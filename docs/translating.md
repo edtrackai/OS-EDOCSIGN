@@ -15,7 +15,7 @@ not use them for real signatures. Corrections are very welcome.
 
 Not translated: the document, its title, the message of the sender and the questions in the boxes, because those are the sender's
 words. The certificate is in English and has the exact words that somebody agreed to. The office screens, the page for placing boxes
-and the pages where senders and staff sign in are in English too: they are for people who send, not for people who sign.
+and the pages and emails for signing in to the service are in English too: they are for people who send, not for people who sign.
 
 ## How a file looks
 

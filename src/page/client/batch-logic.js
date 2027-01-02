@@ -2,17 +2,18 @@
 import { amountStyle, dateOrder, readAmount, readDate, writeTable } from './table.js';
 import { orderOf, statusNames } from './office-logic.js';
 
-/** Everything that a row of the table can say: the name and the address of each person, and the text of each blank. */
-export function fieldsOf({ roles, blanks = [] }) {
+/** Everything that a row of the table can say: the name and the address of each person, the language when the service has more than one, and the text of each blank. */
+export function fieldsOf({ roles, blanks = [] }, languages = []) {
   return [...orderOf(roles).flatMap(({ key, label }) => [{ id: 'name:' + key, role: key, part: 'name', kind: 'name', label: label + ': full name', required: true },
-    { id: 'email:' + key, role: key, part: 'email', kind: 'email', label: label + ': email address', required: true }]),
+    { id: 'email:' + key, role: key, part: 'email', kind: 'email', label: label + ': email address', required: true },
+    ...(languages.length ? [{ id: 'language:' + key, role: key, part: 'language', kind: 'language', label: label + ': language', languages }] : [])]),
   ...blanks.map(({ key, label, kind, required, symbol }) => ({ id: 'blank:' + key, blank: key, kind, label, required, symbol }))];
 }
 /** A table with only the names of the columns. When it is filled in and given back, every column is found by itself. */
 export const emptyTable = fields => writeTable([fields.map(field => field.label)]);
 
-const plain = text => text.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const usual = { name: ['full name', 'name'], email: ['email address', 'email', 'e mail', 'e mail address'] };
+const plain = text => text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const usual = { name: ['full name', 'name'], email: ['email address', 'email', 'e mail', 'e mail address'], language: ['language'] };
 /** The columns whose name leaves no doubt. Every other choice is made by the person. */
 export function findColumns(fields, columns) {
   const names = columns.map(plain), alone = fields.filter(field => field.part === 'name').length === 1;
@@ -34,10 +35,17 @@ export function wayOf({ kind }, choice, rows) {
 }
 const written = { date: { dmy: 'The day comes first, as in 31/01/2027', mdy: 'The month comes first, as in 01/31/2027' }, money: { point: 'A point before the pennies, as in 1,250.50', comma: 'A comma before the pennies, as in 1.250,50' } };
 export { written as ways };
+/** The code of a language that somebody wrote as its code, by its own name or by its English one. */
+function readLanguage(text, languages) {
+  const named = new Intl.DisplayNames('en', { type: 'language' }), wanted = plain(text);
+  const found = languages.find(({ code, name }) => [code, name, named.of(code)].some(each => plain(each) === wanted));
+  return !text || found ? { value: found?.code ?? '' } : { problem: 'Write one of ' + languages.map(({ code }) => named.of(code.split('-')[0])).join(', ') };
+}
 /** How one cell is read, as the text that goes into the document or as a `problem`. An empty cell is an empty text. */
-export function readCell({ kind, symbol }, cell, way) {
+export function readCell({ kind, symbol, languages }, cell, way) {
   if (kind === 'lines') return { value: cell };
   const text = cell.replace(/\s+/g, ' ').trim();
+  if (kind === 'language') return readLanguage(text, languages);
   if (!text || (kind !== 'date' && kind !== 'money')) return { value: text };
   return kind === 'date' ? readDate(text, way) : readAmount(text, way, symbol);
 }
@@ -75,6 +83,7 @@ export function rowsFor(fields, choices, rows, leftOut = new Set()) {
       const fixed = choice.same !== undefined, cell = fixed ? choice.same : cells[choice.column];
       const { value = cell, problem } = fixed && field.kind === 'date' ? { value: cell } : readCell(field, cell, ways.get(field.id));
       if (problem) problems.push({ row, field: field.id, text: field.label + ': ' + problem + (cell.trim() ? ' (“' + cell.trim().slice(0, 60) + '”)' : '') });
+      if (field.part === 'language' && !value) continue;
       if (field.part) people.set(field.role, { ...people.get(field.role), role: field.role, [field.part]: value });
       else if (value) values[field.blank] = value;
     }
@@ -92,7 +101,7 @@ export function problemsOf(issues, numbers, fields, problems = []) {
     const row = numbers[Number(index)];
     const earlier = /^The same row is there already, as rows\.(\d+)$/.exec(message);
     if (earlier) return [{ row, text: 'This is the same as row ' + numbers[Number(earlier[1])] + '. Nobody gets the same document twice.' }];
-    const [, person, part] = /^people\.(\d+)\.(name|email)/.exec(rest) ?? [], id = person === undefined ? rest.startsWith('values.') ? 'blank:' + rest.slice(7) : '' : part + ':' + people[Number(person)];
+    const [, person, part] = /^people\.(\d+)\.(name|email|language)/.exec(rest) ?? [], id = person === undefined ? rest.startsWith('values.') ? 'blank:' + rest.slice(7) : '' : part + ':' + people[Number(person)];
     if (own.has(row + ' ' + id)) return [];
     const field = fields.find(each => each.id === id);
     return [{ row, text: field && !message.startsWith(field.label) ? field.label + ': ' + (field.part && /^(Invalid|Too small)/i.test(message) ? part === 'email' ? 'This is not a complete email address' : 'There is no name' : message) : message }];

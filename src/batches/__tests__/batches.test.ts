@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { SENDER_CONFIRMATION_MANY } from '../../contract/index.js';
 import { realIds } from '../../lifecycle/index.js';
+import { madeLanguages } from '../../languages/__tests__/made.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { batchFixture, origin } from './fixture.js';
 
@@ -347,3 +348,18 @@ test.skipIf(!databaseUrl)('a document whose email could not be delivered is not 
     expect(await f.made(first.id)).toEqual([1, 2]);
   } finally { await f.close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('a row can name the language of each person, and everybody else has the one of the customer', async () => {
+  const languages = new Map(madeLanguages('pl', 'ro')), f = await batchFixture({ languages });
+  try {
+    await f.signing.saveAccountLanguage(f.caller, { language: 'ro' });
+    const say = (n: number, language?: string) => { const made = f.row(n); return { ...made, people: made.people.map(person => person.role === 'tenant' && language ? { ...person, language } : person) }; };
+    const batch = await f.run(f.person('olga'), [say(1, 'pl'), say(2), say(3, 'en-GB')]);
+    await f.work();
+    const spoken = async (id: string) => (await f.query("SELECT data->'request'->'signers' AS signers FROM esign.requests WHERE data->'batch'->>'id'=$1 ORDER BY (data->'batch'->>'row')::int", [id])).map(({ signers }) => signers.map((each: { language?: string }) => each.language ?? 'English'));
+    expect([await f.made(batch.id), await spoken(batch.id)]).toEqual([[1, 2, 3], [['pl', 'ro'], ['ro', 'ro'], ['English', 'ro']]]);
+    // Switched off after somebody confirmed: nobody is left out, and nobody gets the language of somebody else.
+    const later = await f.run(f.person('olga'), [say(4, 'pl')]); languages.delete('pl'); await f.work();
+    expect(await spoken(later.id)).toEqual([['English', 'ro']]);
+  } finally { await f.close(); }
+});

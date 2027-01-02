@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { madeLanguages } from '../../languages/__tests__/made.js';
 import { createPdfEngine } from '../../pdf/index.js';
 import { LIMITS, OfficeTemplateSchema, type EmailsUsed } from '../../contract/index.js';
 import { BATCH_LIMITS, checkRows, emailShares, planEmails, rowContent, storageNeeded } from '../check.js';
@@ -42,6 +43,14 @@ it('refuses the same row twice, also when it is written a little differently', a
   expect(right.map(({ index }) => index)).toEqual([0, 1, 3]);
   expect(rowContent(right[0]!.row)).toBe(rowContent(right[2]!.row));
   expect(rowContent(right[0]!.row)).not.toBe(rowContent(right[1]!.row));
+});
+
+it('takes the languages that are switched on, and sees the same letter in another language as the same', async () => {
+  const say = (n: number, language: unknown) => row(n, {}, { language }), rows = [say(1, 'pl'), say(2, 'en-GB'), say(3, 'ro'), say(4, 'Polish'), say(1, 'en-GB')];
+  const found = await checkRows({ made: made as never, pages, rows, pdf, languages: madeLanguages('pl') });
+  expect(found.issues).toEqual([{ path: 'rows.2.people.0.language', message: 'This language is not switched on. Available: en-GB, pl' }, { path: 'rows.3.people.0.language', message: expect.stringContaining('code of a language') }, { path: 'rows.4', message: 'The same row is there already, as rows.0' }]);
+  expect(found.right.map(({ row }) => row.people[0]!.language)).toEqual(['pl', 'en-GB']);
+  expect((await check([say(1, 'pl')])).issues).toEqual([{ path: 'rows.0.people.0.language', message: 'This language is not switched on. Available: en-GB' }]);
 });
 
 it('works for a template without boxes and blanks, and for one page at the end', async () => {
