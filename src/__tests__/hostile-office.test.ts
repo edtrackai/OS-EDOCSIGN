@@ -47,7 +47,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     const formed = await boss.make('Own template', true);
     let template = await boss.make('Own template'), filled = await own.fill(formed.id);
     // What a session was opened with is there once, so this one is opened again and again.
-    const ready = () => session(s.own, 'ann', undefined, { template: { id: formed.id }, people: [{ role: 'one', name: g.pick(['Signer', '', 'x'.repeat(900)]), email: 'signer@example.com' }], values: { ...values, note: 'Note ' + g.int(1000) }, title: 'Own title' });
+    const ready = () => session(s.own, 'ann', undefined, { template: { id: formed.id }, people: [{ role: 'one', name: g.pick(['Signer', '', 'x'.repeat(300)]), email: 'signer@example.com' }], values: { ...values, note: 'Note ' + g.int(1000) }, title: 'Own title' });
     let starter = await ready();
     const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {

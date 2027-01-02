@@ -1,7 +1,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { CreateRequestFromTemplateSchema, CreateSignatureRequestSchema, CreateTemplateSchema, EsignError, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type OfficeSessionService } from '../../contract/index.js';
+import { CreateOfficeSessionSchema, CreateRequestFromTemplateSchema, CreateSignatureRequestSchema, CreateTemplateSchema, EsignError, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type OfficeSessionService } from '../../contract/index.js';
 import { apiKey, fixture, id, token } from './fixture.js';
 
 // A body is read and checked while everybody else waits. So nobody can send one that takes long, with or without a login.
@@ -32,7 +32,12 @@ it('takes the largest request and template that the rules allow', async () => {
     const values = Object.fromEntries(blanks.map(({ key }) => [key, '王'.repeat(LIMITS.valueChars / LIMITS.blanks)]));
     const use = { ...whole, template: { id: tpl, version: 1 }, people, extraPeople: [], signaturePage: true, values, metadata, senderConfirmation };
     expect(CreateRequestFromTemplateSchema.safeParse(use).error?.issues).toBeUndefined();
-    for (const body of [request, template, use]) {
+    // What the software knows can be longer than a name, and the person puts it right on the screen.
+    const session = { person: { id: 'i'.repeat(128), name: '王'.repeat(200), email: signers[0]!.email }, role: 'sender', metadata };
+    const ready = { ...session, start: { ...whole, template: { id: tpl, version: 1 }, people: signers.map(({ key }) => ({ role: key, name: '王'.repeat(300), email: '王'.repeat(300) })), values } };
+    const own = { ...session, start: { ...whole, documentId: doc, signers, placement: request.placement } };
+    for (const body of [ready, own]) expect(CreateOfficeSessionSchema.safeParse(body).error?.issues).toBeUndefined();
+    for (const body of [request, template, use, ready, own]) {
       const sent = await f.call('/v1/signature-requests', post(escaped(body), key));
       // This address takes only the first. The others are refused for their fields, and not for their size.
       if (body === request) expect(sent.status).toBe(201);

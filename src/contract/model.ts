@@ -606,7 +606,7 @@ const StartShape = {
 const TemplateStartSchema = z
   .object({
     template: TemplateChoiceSchema,
-    people: z.array(z.object({ role: SignerKeySchema, name: looseText(1000).nullish(), email: looseText(1000).nullish() }).strict()).max(LIMITS.signers).optional(),
+    people: z.array(z.object({ role: SignerKeySchema, name: looseText(300).nullish(), email: looseText(300).nullish() }).strict()).max(LIMITS.signers).optional(),
     /** `null` is the same as leaving it out. */
     values: withoutReservedKeys(z.record(SignerKeySchema, looseText(LIMITS.valueChars).nullable()), 'The key', LIMITS.blanks)
       .refine((values) => Object.values(values).reduce((sum, value) => sum + (value?.length ?? 0), 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`)

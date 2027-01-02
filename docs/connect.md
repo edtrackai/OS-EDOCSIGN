@@ -213,7 +213,7 @@ Add `start` when your server asks for the link. It names one document, in one of
 | Field of `start` | Meaning |
 |---|---|
 | `template` | `id` or `reference`. The newest version, unless you name a `version`. |
-| `people` | One for each `role`, with `name` and `email`. Leave out what you do not know. |
+| `people` | One for each `role`, with `name` and `email`. Leave out what you do not know. Each can have up to 300 characters. |
 | `values` | The texts for the blanks, by their key. A date is `2027-01-31`, an amount is `1250.50`. |
 | `documentId` | A PDF that your server uploaded, or one that this same person uploaded in the screens. |
 | `signers` | Everybody who signs, complete, or nobody at all: then the person says who signs. |

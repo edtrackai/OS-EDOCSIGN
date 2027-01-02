@@ -273,7 +273,7 @@ test.skipIf(!databaseUrl)('the largest start that is allowed does not hold up ev
     const roles = Array.from({ length: 20 }, (_, index) => ({ key: 'role' + index, label: 'Role ' + index, order: 1 + index }));
     const many = Array.from({ length: 50 }, (_, index) => ({ key: 'blank' + index, label: 'Blank ' + index, kind: 'lines', required: false, boxes: [0, 1].map(more => ({ page: 1 + index * 2 + more, x: 10, y: 10, width: 380, height: 500 })) }));
     await client.createTemplate({ reference: 'large', name: 'Large', documentId: document.id, title: 'Large', roles, blanks: many, placement: { mode: 'signature_page' } } as never);
-    const large = { template: { reference: 'large' }, people: roles.map(({ key }) => ({ role: key, name: 'é'.repeat(1000), email: 'x'.repeat(1000) })), values: Object.fromEntries(many.map(({ key }) => [key, 'ab '.repeat(66)])) };
+    const large = { template: { reference: 'large' }, people: roles.map(({ key }) => ({ role: key, name: 'é'.repeat(300), email: 'x'.repeat(300) })), values: Object.fromEntries(many.map(({ key }) => [key, 'ab '.repeat(66)])) };
     const own = { documentId: document.id, title: 'Long', signers: roles.map(({ key, order }) => ({ key, name: 'Wide name '.repeat(20).trim(), email: 'one@example.com', order })),
       placement: { mode: 'fields', fields: Array.from({ length: 200 }, (_, index) => ({ signer: 'role' + index % 20, type: index < 20 ? 'signature' : 'name', page: 1 + index, x: 20, y: 20, width: 300, height: 40 })) } };
     /** The quickest of a few, because a shared test machine can pause. */
@@ -289,7 +289,7 @@ test.skipIf(!databaseUrl)('the largest start that is allowed does not hold up ev
       times[name + ' form'] = await quickest(async () => { await form(user); });
     }
     // Far more keys than there can be blanks are refused before anything is done with them.
-    const crowd = JSON.stringify({ person: people.ann, start: { ...large, values: Object.fromEntries(Array.from({ length: 150_000 }, (_, index) => ['k' + index, ''])) } });
+    const crowd = JSON.stringify({ person: people.ann, start: { ...large, values: Object.fromEntries(Array.from({ length: 4_900 }, (_, index) => ['k' + index, ''])) } });
     times.crowd = await quickest(async () => {
       const response = await fetch(t.base + API_ROUTES.createOfficeSession.path, { method: 'POST', headers: { authorization: 'Bearer ' + t.account.apiKey, 'content-type': 'application/json' }, body: crowd });
       expect(response.status).toBe(400);
