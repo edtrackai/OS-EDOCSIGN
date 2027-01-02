@@ -24,6 +24,8 @@ export function control(parent, label, tag = 'input', type = 'text') {
 }
 /** Puts the focus on a field and the field in the middle of the screen, clear of the bar at the bottom. */
 export function goTo(node) { node.focus({ preventScroll: true }); node.scrollIntoView({ block: 'center' }); }
+/** Takes away what was said about an earlier try, also in other parts of the page. */
+export function forgetMessages() { for (const node of content.querySelectorAll('[role=alert]')) node.textContent = ''; }
 export function screen(title, message) {
   content.replaceChildren();
   heading.textContent = title;

@@ -104,6 +104,9 @@ test.skipIf(!databaseUrl)('a manager looks after the people with the keyboard on
   expect((await b.service.members.list(b.accountId)).find(({ name }) => name === 'Ola Sender')!.role).toBe('sender');
   await device.verified(true);
   await row('Ola Sender').getByRole('button', { name: 'Yes, make manager' }).press('Enter');
+  await page.getByRole('button', { name: 'Confirm with this device' }).waitFor();
+  // Only the question is there: nothing about the try before, and nothing that says to wait.
+  expect((await page.getByRole('alert').allTextContents()).join('')).toBe('');
   await b.shot(page, 'people-confirm-360');
   await page.getByRole('button', { name: 'Confirm with this device' }).press('Enter');
   await page.getByRole('heading', { name: 'Setup code for Ola Sender' }).waitFor();

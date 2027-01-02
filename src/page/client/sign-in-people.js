@@ -1,5 +1,5 @@
 import { people as routes } from './sign-in-routes.js';
-import { button, content, control, element } from './dom.js';
+import { button, content, control, element, forgetMessages } from './dom.js';
 import { addDevice, useDevice } from './sign-in-device.js';
 import { localTime } from './office-logic.js';
 
@@ -8,8 +8,10 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
   const ask = (name, memberId = '', body = {}) => call({ ...routes[name], path: routes[name].path.replace(':memberId', encodeURIComponent(memberId)) }, { body });
 
   /** Does the work, and when the service wants to know who is there, asks for the device and does it again. The person presses a button for it, because some browsers open their own window only then. */
-  const confirmed = (parent, work) => async () => {
+  const confirmed = (parent, feedback, work) => async () => {
+    const busy = feedback.textContent;
     try { return await work(); } catch (error) { if (error?.code !== 'confirmation_required') throw error; }
+    feedback.textContent = '';
     const box = element('div', undefined, parent); box.setAttribute('role', 'group');
     const words = element('p', 'Confirm with your device that it is you.', box), buttons = element('div', undefined, box); buttons.className = 'actions';
     try {
@@ -22,6 +24,7 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
         words.className = 'transcript';
       });
     } finally { box.remove(); }
+    feedback.textContent = busy;
     return work();
   };
 
@@ -47,7 +50,7 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
       element('p', person.email + ' · ' + person.role + (manager ? ' · ' + (person.devices === 0 ? 'no device yet' : person.devices === 1 ? '1 device' : person.devices + ' devices') : '') + ' · added ' + localTime(person.addedAt), item);
       const tools = element('div', undefined, item); tools.className = 'actions';
       const change = action(item), named = node => { for (const each of node.querySelectorAll('button')) each.setAttribute('aria-label', each.textContent + ', ' + person.name); };
-      const run = (work, next) => change.run('One moment…', confirmed(item, work), next);
+      const run = (work, next) => { forgetMessages(); return change.run('One moment…', confirmed(item, change.feedback, work), next); };
       if (self) {
         button('Set up another device', tools, () => run(() => addDevice(undefined, me.person.id), () => list('This device is set up for you.')));
         continue;
@@ -76,7 +79,8 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
     form.addEventListener('submit', event => {
       event.preventDefault();
       const input = { name: name.value.trim(), email: email.value.trim(), role: role.value };
-      adding.run('One moment…', confirmed(form, () => ask('addPerson', '', input)), made => made.setupCode ? showCode(input.name, made.setupCode)
+      forgetMessages();
+      adding.run('One moment…', confirmed(form, adding.feedback, () => ask('addPerson', '', input)), made => made.setupCode ? showCode(input.name, made.setupCode)
         : list(input.name + ' can sign in now at ' + location.origin + ' with the address ' + input.email + '.'));
     });
   }

@@ -1,4 +1,4 @@
-import { button, content, control, element, screen } from './dom.js';
+import { button, content, control, element, forgetMessages, screen } from './dom.js';
 import { singleAction } from './logic.js';
 import { officeMessage } from './office-logic.js';
 import { openScreens } from './office.js';
@@ -24,6 +24,7 @@ function form(label, work) {
   box.addEventListener('submit', event => {
     event.preventDefault();
     once(async () => {
+      forgetMessages();
       feedback.textContent = 'One moment…';
       try { await work(); if (box.isConnected) feedback.textContent = ''; }
       catch (error) {
@@ -46,7 +47,7 @@ const typed = field => {
   return value;
 };
 
-function askForCode(message = '') {
+function askForCode(message = 'Sign in to send documents and have them signed.') {
   screen('Sign in', message);
   const { fields, actions } = form('Send me a code', async () => {
     await call('askSignInCode', { email: typed(email) });
@@ -56,15 +57,17 @@ function askForCode(message = '') {
   button('I already have a code', actions, () => enterCode());
   const managers = element('section', undefined, content);
   element('h2', 'For managers', managers);
-  element('p', 'Use the finger, face or PIN that unlocks this device. Do this only on your own device.', managers);
+  element('p', 'Use the finger, face or PIN that unlocks this device. Do this only on your own device. The first time, ask for a code with your email address instead.', managers);
   const buttons = element('div', undefined, managers), feedback = element('p', '', managers); buttons.className = 'actions';
   feedback.className = 'transcript'; feedback.setAttribute('role', 'alert'); feedback.tabIndex = -1;
   const once = singleAction();
   button('Sign in with this device', buttons, () => once(async () => {
+    forgetMessages();
     feedback.textContent = 'One moment…';
     try { await useDevice('startDeviceSignIn', 'enterWithDevice'); await open(); }
     catch (error) { if (feedback.isConnected) { feedback.textContent = words(error); feedback.focus(); } }
   }));
+  element('p', 'Did you get a document to sign? Open the link in that email. You do not need to sign in here.', content);
 }
 function enterCode(message = '') {
   screen('Enter your code', message);
