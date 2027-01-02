@@ -75,6 +75,20 @@ export const LIMITS = {
   officeConfirmMaxMinutes: 60,
   /** and always after this long. */
   officeMaxHours: 8,
+  /** People who sign in here reload pages and have no other software to open the screens again. */
+  signInIdleMinutes: 120,
+  /** An emailed code works this long, */
+  signInCodeMinutes: 60,
+  /** and counts towards the two this long. The 15 minutes between them are for somebody who reached the limit: a code that still works was sent. */
+  signInCodeCountsMinutes: 45,
+  signInCodes: 2,
+  /** What is being sent counts too, but not for longer than sending can take. */
+  signInCodeSendingMinutes: 2,
+  /** The time to set up a device after the code from the email. */
+  signInSetUpMinutes: 10,
+  setupCodeHours: 24,
+  setupCodeTries: 5,
+  members: 200,
 } as const;
 
 // --- ids -------------------------------------------------------------------
@@ -93,6 +107,10 @@ export const ID_PREFIX = {
   officeSession: 'ofs',
   template: 'tpl',
   member: 'mem',
+  signInCode: 'sic',
+  signIn: 'sin',
+  passkey: 'psk',
+  memberChange: 'mch',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 

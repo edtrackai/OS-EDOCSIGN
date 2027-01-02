@@ -19,10 +19,15 @@ const tenantTables={
   customers:{values:"($1,$2,'{}')"},
   templates:{values:"($1,$2,'{}')",update:true},
   looks:{columns:'(account_id,accent_color)',values:"($1,$2)",update:true},
+  members:{values:"($1,$2,'{}')",update:true},
+  sign_in_codes:{values:"($1,$2,'{}')",update:true},
+  sign_ins:{values:"($1,$2,'{}')",update:true},
+  passkeys:{values:"($1,$2,'{}')",update:true},
+  member_changes:{columns:'(account_id,id,data)',values:"($1,$2,'{}')"},
   template_versions:{columns:'(account_id,template_id,version,data)',values:"($1,$2,1,'{}')"},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
-const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates','looks']);
+const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions','templates','looks','members','sign_in_codes','sign_ins','passkeys']);
 test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator privilege case',async()=>{
   const f=await catalogueFixture();
   try{
@@ -51,7 +56,9 @@ test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator p
     for(const [a,b] of [accounts,[accounts[1],accounts[0]]] as const)
       expect((await asAccount(f.sql,a,()=>f.sql.query('UPDATE esign.accounts SET data=data WHERE account_id=$1',[b]))).rowCount).toBe(0);
     // A version of a template is permanent, also for the service itself and in its own account.
-    for(const change of ["UPDATE esign.template_versions SET data=data",'DELETE FROM esign.template_versions','DELETE FROM esign.templates','TRUNCATE esign.template_versions'])
+    for(const change of ["UPDATE esign.template_versions SET data=data",'DELETE FROM esign.template_versions','DELETE FROM esign.templates','TRUNCATE esign.template_versions',
+      // So is the record of who was added and removed, and nobody disappears from the list of people without a trace.
+      'UPDATE esign.member_changes SET data=data','DELETE FROM esign.member_changes','TRUNCATE esign.member_changes','DELETE FROM esign.members'])
       await asAccount(f.sql,accounts[0],()=>expect(f.sql.query(change),change).rejects.toMatchObject({code:'42501'}));
     for(const table of ['deletions','rate_limits']){
       await asAccount(f.sql,accounts[0],async()=>{

@@ -9,22 +9,22 @@ import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, SENDER_CONFIRMATION, type CustomerAccount, type EmailMessage, type SignatureRequest, type Template } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, type AccountLook, type CustomerAccount, type EmailMessage, type SignatureRequest, type Template } from '../../contract/index.js';
 import { drawPng } from '../../pdf/png-fixtures.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
 // The one from version 4 also has an office user in the middle of their work, the one from version 5 a product with a customer,
-// and the one from version 7 a template.
+// the one from version 7 a template, and the one from version 8 a logo and a request with reminders.
 interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
-  productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template;
+  productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template; savedLook?: AccountLook; reminded?: SignatureRequest;
 }
 const logo = drawPng(30, 10, x => [x, 30, 90, 255]);
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+test.skipIf(!databaseUrl).each([3, 4, 5, 7, 8])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
   const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
   const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
@@ -42,7 +42,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString(), options: '-c search_path=pg_catalog' });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : [])];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : []), ...(from >= 8 ? ['looks'] : [])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -51,7 +51,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
     };
     const before = await contents();
     expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(from);
-    expect(before.requests?.rows).toBe(Math.min(from, 5));
+    expect(before.requests?.rows).toBe(from === 8 ? 6 : Math.min(from, 5));
     url.username = role; url.password = password;
     await expect(createPostgresStore(url.toString())).rejects.toThrow();
     const cursorKey = (await migration.query('SELECT cursor_key FROM esign.schema_version')).rows[0].cursor_key;
@@ -106,6 +106,11 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
     }
     // Exactly what it was, with nothing added to it.
     expect(JSON.parse(JSON.stringify(await client.getRequest(saved.draft.id)))).toStrictEqual(saved.draft);
+    if (from === 8) {
+      expect(JSON.parse(JSON.stringify(await client.getRequest(saved.reminded!.id)))).toStrictEqual(saved.reminded);
+      const painter = createClient({ baseUrl: config.baseUrl, apiKey: (await service.keys.createKey({ accountId: saved.accountId, label: 'Look', scopes: ['look:manage'], expiresAt: null })).plaintext });
+      expect(await painter.getLook()).toEqual(saved.savedLook);
+    }
     if (from === 7) {
       // Letter for letter, and in the same order.
       for (const [id, before] of [[saved.completed.id, saved.completed], [saved.draft.id, saved.draft], [saved.open.id, { ...saved.open, expiresAt: (await client.getRequest(saved.open.id)).expiresAt }]] as const) {

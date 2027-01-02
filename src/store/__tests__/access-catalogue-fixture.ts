@@ -36,6 +36,15 @@ export async function catalogueFixture(){
       await admin.query('INSERT INTO esign.looks VALUES($1,$2,$3,1,1)',[a,'#174a80',Buffer.from(a)]);
       await admin.query('INSERT INTO esign.templates VALUES($1,$2,$3)',[a,a+'-template',{...data,reference:'shared'}]);
       await admin.query('INSERT INTO esign.template_versions VALUES($1,$2,1,$3)',[a,a+'-template',data]);
+      // The same person in both companies, and one who was removed.
+      await admin.query('INSERT INTO esign.members VALUES($1,$2,$3),($1,$4,$5)',[a,a+'-member',{...data,id:a+'-member',email:'shared@example.com',name:'Ada',role:'manager',removedAt:null},
+        a+'-removed',{...data,id:a+'-removed',email:'shared@example.com',name:'Ada',role:'manager',removedAt:past}]);
+      for(const [id,createdAt] of [['-new',new Date().toISOString()],['-old',past]]){
+        await admin.query('INSERT INTO esign.sign_in_codes VALUES($1,$2,$3)',[a,a+id+'-code',{...data,codeHash:a+id+'-hash',createdAt}]);
+        await admin.query('INSERT INTO esign.sign_ins VALUES($1,$2,$3)',[a,a+id+'-sign-in',{...data,tokenHash:a+id+'-token',createdAt}]);
+      }
+      await admin.query('INSERT INTO esign.passkeys VALUES($1,$2,$3)',[a,a+'-passkey',{...data,credentialId:a+'-credential'}]);
+      await admin.query('INSERT INTO esign.member_changes(account_id,id,data) VALUES($1,$2,$3)',[a,a+'-change',data]);
       await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,now(),$4)',[a,'document',a+'-deletion','fixture']);
     }
     await admin.query("INSERT INTO esign.rate_limits VALUES('old',now()-interval '2 days',1),('live',now(),1)");

@@ -7,6 +7,10 @@ const cases={
   find_key:'pre-account authentication by key hash',
   find_office_code:'pre-account office link by code hash',
   find_office_token:'pre-account office session by token hash',
+  find_members:'pre-account sign-in by address',
+  find_sign_in_code:'pre-account sign-in by code hash',
+  find_sign_in:'pre-account sign-in by cookie hash',
+  find_passkey:'pre-account sign-in by device',
   find_account:'pre-account link routing by exact request ID',
   expired:'cross-account expiry worker',
   reminders_due:'cross-account reminder worker',
@@ -37,9 +41,16 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     for(const account of accounts)for(const kind of ['code','token']){
       const found=(await result(`SELECT esign.find_office_${kind}($1) AS value`,[account+'-'+kind]))[0].value;
       expect(found.session.accountId).toBe(account);
-      expect(Object.keys(found).sort()).toEqual(['key','session']);
+      expect(Object.keys(found).sort()).toEqual(['key','member','session','signIn']);
       expect((await result(`SELECT esign.find_office_${kind==='code'?'token':'code'}($1) AS value`,[account+'-'+kind]))[0].value).toBeNull();
     }
+    // Only where to look. Nothing of a person, a code or a device leaves the account this way.
+    expect(await result('SELECT * FROM esign.find_members($1)',['shared@example.com'])).toEqual(accounts.map(account=>({account_id:account,id:account+'-member'})));
+    for(const account of accounts)for(const [name,value,id] of [['find_sign_in_code','-new-hash','-new-code'],['find_sign_in','-new-token','-new-sign-in'],['find_passkey','-credential','-passkey']] as const){
+      expect(await result(`SELECT * FROM esign.${name}($1)`,[account+value]),name).toEqual([{account_id:account,id:account+id}]);
+      expect(await result(`SELECT * FROM esign.${name}('absent')`),name).toEqual([]);
+    }
+    expect(await result("SELECT * FROM esign.find_members('absent')")).toEqual([]);
     expect((await result("SELECT esign.find_key('absent') AS value"))[0].value).toBeNull();
     expect((await result("SELECT esign.find_account('absent') AS value"))[0].value).toBeNull();
     await result('SELECT esign.insert_account($1,$2)',['operator-created',{id:'operator-created',accountId:'operator-created'}]);
@@ -83,6 +94,9 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     await result('SELECT esign.clean_up(now())');
     expect((await admin.query('SELECT id FROM esign.rate_limits ORDER BY id')).rows).toEqual([{id:'live'}]);
     expect((await admin.query('SELECT id FROM esign.office_sessions ORDER BY id')).rows).toEqual(accounts.map(a=>({id:a+'-session'})));
+    for(const [table,end] of [['sign_in_codes','-new-code'],['sign_ins','-new-sign-in']])
+      expect((await admin.query(`SELECT id FROM esign.${table} ORDER BY id`)).rows,table).toEqual(accounts.map(a=>({id:a+end})));
+    expect((await admin.query('SELECT count(*)::int AS total FROM esign.members')).rows[0].total).toBe(4);
     expect((await admin.query('SELECT id FROM esign.idempotency ORDER BY account_id')).rows).toEqual([{id:'live'},{id:'live'}]);
     expect((await admin.query('SELECT count(*)::int AS total FROM esign.email_allowances')).rows[0].total).toBe(2);
     expect((await result("SELECT esign.rate('first',1,60,now()) AS allowed"))[0].allowed).toBe(true);

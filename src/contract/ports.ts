@@ -282,6 +282,76 @@ export interface MemberOfficeSession extends OfficeSessionRecord {
   /** The sign-in that it belongs to. The session ends with it. */
   signInId: string;
 }
+/** What a person used to sign in to the service itself. */
+export type SignInMethod = 'email_code' | 'passkey';
+
+/** A person who signs in to the service itself. The row stays when the person is removed, and the same address added again is a new person. */
+export interface StoredMember {
+  id: string;
+  accountId: string;
+  name: string;
+  /** In lower case. It never changes. */
+  email: string;
+  role: OfficeRole;
+  addedAt: string;
+  removedAt: string | null;
+  /** Lets a manager set up a device. Only an HMAC of the code, and gone once it was used. */
+  setup: { codeHash: string; expiresAt: string; triesLeft: number } | null;
+  /** When this manager last got the email that says to use the device. */
+  noticeAt?: string;
+}
+export interface StoredSignInCode {
+  id: string;
+  accountId: string;
+  memberId: string;
+  /** HMAC of the address and the code together. The code itself is only in the email. */
+  codeHash: string;
+  createdAt: string;
+  /** `refused` when the mail server did not take it. Such a code does not count towards the limit. */
+  delivery: 'sending' | 'accepted' | 'refused';
+  /** Used, or ended with the others of this person. */
+  endedAt: string | null;
+}
+/** One sign-in of one person. Office sessions are opened from it and end with it. */
+export interface StoredSignIn {
+  id: string;
+  accountId: string;
+  memberId: string;
+  /** `set_up` is a manager after the code from the email. It allows setting up a device and nothing else. */
+  stage: 'signed_in' | 'set_up';
+  method: SignInMethod;
+  /** SHA-256 of what the cookie holds. */
+  tokenHash: string;
+  createdAt: string;
+  lastUsedAt: string;
+  /** When the device last confirmed the person, for changes of people. */
+  confirmedAt: string | null;
+  endedAt: string | null;
+}
+export interface StoredPasskey {
+  id: string;
+  accountId: string;
+  memberId: string;
+  credentialId: string;
+  /** SPKI in base64. */
+  publicKey: string;
+  createdAt: string;
+  removedAt: string | null;
+}
+/** One line of the permanent record of people. `by` is null for a command on the server. */
+export interface MemberChange {
+  id: string;
+  accountId: string;
+  occurredAt: string;
+  action: 'added' | 'removed' | 'role_changed' | 'new_device' | 'device_set_up';
+  member: { id: string; name: string; email: string; role: OfficeRole };
+  by: { id: string; name: string; email: string } | null;
+  ip: string | null;
+  userAgent: string | null;
+}
+/** Where a record is. Everything else is read inside `forAccount`. */
+export interface Whereabouts { accountId: string; id: string }
+
 /** Every session comes from a key or from a member, and is refused when it is not clear from which. */
 export type StoredOfficeSession = KeyOfficeSession | MemberOfficeSession;
 
@@ -289,6 +359,8 @@ export type StoredOfficeSession = KeyOfficeSession | MemberOfficeSession;
 export interface FoundOfficeSession {
   session: StoredOfficeSession;
   key: { revokedAt: string | null; expiresAt: string | null } | null;
+  member: Pick<StoredMember, 'role' | 'removedAt'> | null;
+  signIn: Omit<StoredSignIn, 'tokenHash'> | null;
 }
 
 export interface StoredWebhookEndpoint extends WebhookEndpoint {
@@ -374,7 +446,7 @@ export interface IdempotencyRecord {
  * is different must throw. The database enforces the same rule itself, so a wrong
  * query still cannot cross accounts.
  */
-export interface AccountTx {
+export interface AccountTx extends MemberTx {
   getAccount(): Promise<StoredAccount>;
   renameAccount(name: string): Promise<void>;
   /** Without the picture, which is only read when somebody asks for it. */
@@ -463,6 +535,38 @@ export interface AccountTx {
   abandonIdempotent(key: string, owner?: string): Promise<void>;
 }
 
+/** People who sign in to the service itself. */
+export interface MemberTx {
+  /** Until the transaction ends nobody else changes the people of this account. Every change starts here. */
+  lockMembers(): Promise<void>;
+  /** Without those who were removed, by name. */
+  listMembers(): Promise<StoredMember[]>;
+  getMember(memberId: string): Promise<StoredMember | null>;
+  insertMember(member: StoredMember): Promise<void>;
+  updateMember(member: StoredMember): Promise<void>;
+  /** There is no update or delete for this record, on purpose. */
+  recordMemberChange(change: MemberChange): Promise<void>;
+  /** Oldest first. */
+  listMemberChanges(): Promise<MemberChange[]>;
+
+  insertSignInCode(code: StoredSignInCode): Promise<void>;
+  updateSignInCode(code: StoredSignInCode): Promise<void>;
+  /** Those that were not used or ended, oldest first. */
+  listSignInCodes(memberId: string): Promise<StoredSignInCode[]>;
+  endSignInCodes(memberId: string, now: string): Promise<number>;
+
+  insertSignIn(signIn: StoredSignIn): Promise<void>;
+  getSignIn(signInId: string): Promise<StoredSignIn | null>;
+  touchSignIn(signInId: string, now: string): Promise<void>;
+  endSignIn(signInId: string, now: string): Promise<boolean>;
+  endSignIns(memberId: string, now: string): Promise<number>;
+
+  insertPasskey(passkey: StoredPasskey): Promise<void>;
+  /** The ones that work, of one person or of the whole account. */
+  listPasskeys(memberId?: string): Promise<StoredPasskey[]>;
+  removePasskeys(memberId: string, now: string): Promise<number>;
+}
+
 /**
  * The only work that happens before an account is known. Keep this list short:
  * every method here is a place where account separation is not automatic.
@@ -472,6 +576,11 @@ export interface SystemStore {
   findApiKeyByHash(keyHash: string): Promise<StoredApiKey | null>;
   findOfficeSessionByCode(codeHash: string): Promise<FoundOfficeSession | null>;
   findOfficeSessionByToken(tokenHash: string): Promise<FoundOfficeSession | null>;
+  /** The people with this address, at most one for each account. */
+  findMembers(email: string): Promise<Whereabouts[]>;
+  findSignInCode(codeHash: string): Promise<Whereabouts | null>;
+  findSignIn(tokenHash: string): Promise<Whereabouts | null>;
+  findPasskey(credentialId: string): Promise<Whereabouts | null>;
   /** Which account a link belongs to. The token must still be checked inside `forAccount`. */
   findAccountForRequest(requestId: string): Promise<string | null>;
   /** `in_progress` requests past their expiry, oldest first. */
@@ -490,7 +599,7 @@ export interface SystemStore {
   failClaim(jobId: string, attempt: number, error: string, retryDelaySeconds: number | null): Promise<boolean>;
   /** Makes every permanently failed job due again, for an operator who has fixed the cause. Returns how many. */
   retryFailedJobs(): Promise<number>;
-  /** Deletes rate-limit windows and office sessions older than a day and idempotency records older than 30 days. */
+  /** Deletes rate-limit windows, office sessions, sign-ins and their codes older than a day and idempotency records older than 30 days. */
   cleanUp(now: string): Promise<void>;
 
   /** Counts one hit in a fixed window and says whether it is still within the limit. */
