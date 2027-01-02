@@ -149,6 +149,7 @@ test.skipIf(!databaseUrl)('the email says where and for how long, and the code i
     await f.service.enter(email, 'AAAAA-AAAAA').catch(() => {});
     const { subject, text, html, to } = f.mail[0]!;
     expect([subject, to.email]).toEqual(['Sign in to Smith & <b>Sons</b>', email]);
+    expect(text.startsWith('Hello Ada,\n\nSomebody asked ')).toBe(true);
     expect(text.indexOf(code!)).toBeGreaterThan(120);
     expect(text).toContain('at https://signing.example.com with your email address');
     expect(text).toContain('It works once, within 60 minutes.');

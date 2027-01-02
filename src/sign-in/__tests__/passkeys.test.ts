@@ -93,7 +93,7 @@ test.skipIf(!databaseUrl)('a saved device signs in, is written down, and everybo
     const ada = await f.ready();
     const told = f.mail.filter(({ messageId }) => messageId.startsWith('device-set-up.'));
     expect(told.map(({ to }) => to.email).sort()).toEqual([email, 'boss@example.com']);
-    for (const { text } of told) expect(text).toBe('A device was set up to sign in as Ada, manager of Example Ltd, at https://signing.example.com.\nIf this was not Ada, remove this person now under People, or ask whoever runs the server.\n');
+    for (const { text, to } of told) expect(text).toBe('Hello ' + to.name + ',\n\nA device was set up to sign in as Ada, manager of Example Ltd, at https://signing.example.com.\nIf this was not Ada, remove this person now under People, or ask whoever runs the server.\n');
     const changes = (await f.admin.query("SELECT data FROM esign.member_changes WHERE data->>'action'='device_set_up' AND data->'member'->>'id'=$1", [ada.memberId])).rows.map(({ data }) => data);
     // The setup code is gone, and not only past its use.
     expect((await f.admin.query("SELECT data->'setup' AS setup FROM esign.members WHERE id=$1", [ada.memberId])).rows).toEqual([{ setup: null }]);

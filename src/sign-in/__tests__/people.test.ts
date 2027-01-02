@@ -80,7 +80,7 @@ test.skipIf(!databaseUrl)('every manager gets an email about a new manager and a
     };
     const added = await mails(() => t.call(token, 'addPerson', '', { name: 'New', email: 'New@example.com', role: 'manager' }), 3);
     expect(added.mail.map(([to]) => to)).toEqual(['boss@example.com', 'new@example.com', 'other@example.com']);
-    expect(added.mail[0]!.slice(1)).toEqual(['New manager for Test account', `Boss made New (new@example.com) a manager of Test account at ${t.f.config.baseUrl}.\nManagers see all documents of Test account and can add and remove people.\nIf this is not right, remove this person now under People, or ask whoever runs the server.\n`]);
+    expect(added.mail[0]!.slice(1)).toEqual(['New manager for Test account', `Hello Boss,\n\nBoss made New (new@example.com) a manager of Test account at ${t.f.config.baseUrl}.\nManagers see all documents of Test account and can add and remove people.\nIf this is not right, remove this person now under People, or ask whoever runs the server.\n`]);
     const sender = await mails(() => t.call(token, 'addPerson', '', { name: 'Sen', email: 'sen@example.com', role: 'sender' }), 0);
     expect([sender.made.setupCode, sender.mail]).toEqual([null, []]);
     const open = (await t.office.openFor(await giveSignIn(t.store, t.a, sender.made.memberId))).token;
