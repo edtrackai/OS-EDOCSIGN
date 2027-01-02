@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.0
+
+- Files to copy for Node, PHP and Python in `connect/`. They make links for your people, store PDFs, send without the screens, fetch the finished files, cancel, and read webhooks, with the same calls in each language and without any package.
+- Each of them registers a webhook for every customer by itself when you give it an address and a place for the secrets.
+- A small example program for each of the three languages. The guide "Connect your software" shows their code, and they are tested with every change.
+- The same list of cases proves the three files against the real service, each with the oldest version of the language that is still supported and the newest. It is in `connect/cases.json`, also for somebody who writes a file for another language.
+- Nothing changes in the service, and no migration is needed when you come from 0.11.0. Keys and software that work now go on working.
+- The example program now prints an address with a key in it, and only that address opens it. Nobody who finds the program from outside gets a link to the signing screens.
+- `examples/connect/server.mjs` no longer exports `officeLink`. Use `link` from `connect/node/osedocsign.mjs`.
+
 ## 0.11.0
 
 - **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 7 to 8. Everything that exists is kept. Earlier versions do not start with it any more, because they know neither reminders nor logos.

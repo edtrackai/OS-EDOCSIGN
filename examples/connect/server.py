@@ -1,0 +1,204 @@
+# A very small piece of software with OS-EDOCSIGN in its sidebar. It needs Python 3.11 and no packages.
+#
+#   SIGNING_URL=http://localhost:3000 SIGNING_API_KEY=esk_... python examples/connect/server.py
+#
+# The key needs the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.
+# Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
+# Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL.
+import json
+import os
+import re
+import secrets
+import sys
+import tempfile
+import traceback
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "connect" / "python"))  # yours lies next to your own files
+from osedocsign import Signing, SigningError, read_webhook
+
+signing_url = os.environ.get("SIGNING_URL", "http://localhost:3000")
+public_url = os.environ.get("PUBLIC_URL")
+
+# guide: signing
+saved = {}  # Stands for your own database: a list for each customer.
+webhook = {
+    "url": f"{public_url}/signing-webhook/{{customer}}",
+    "secrets": lambda customer_id: saved.get(customer_id, []),
+    "save": lambda customer_id, secret: saved.setdefault(customer_id, []).append(secret),
+} if public_url else None
+signing = Signing(signing_url, os.environ.get("SIGNING_API_KEY"), webhook)
+# guide: end
+
+# Stands for a record in your database.
+flat = {"id": "flat-4", "address": "4 Main Street, Example Town", "first_day": "2027-02-01", "rent": "950.00",
+        "tenant": {"name": "Terry Tenant", "email": "terry@example.com"}, "report_id": None}
+
+
+# THIS STANDS IN FOR YOUR OWN SIGN-IN, and everybody who has it is "Example User". Replace it with the login that your software has.
+# Without it, whoever finds PUBLIC_URL could open the signing screens. Only the webhook works without signing in, because it checks the signature.
+start_key = secrets.token_urlsafe(24)
+
+
+def signed_in_user(request):
+    """The person who uses your software, their company and their role there, or None."""
+    if "example_key=" + start_key not in request.headers.get("Cookie", "").split("; "):
+        return None
+    return {"id": "user-1", "name": "Example User", "email": "user@example.com"}, {"id": "customer-1", "name": "Example Ltd"}, "sender"
+
+
+# With confirmEveryMinutes, the screens end by themselves unless keep_open is called within that time.
+def screens_link(person, customer, role):
+    return signing.link(person, customer, {"role": role, "confirmEveryMinutes": 15})
+
+
+def keep_open(person, customer, role):
+    """Says that this person may still use the screens, in the role they have now."""
+    # guide: open
+    return signing.call("POST", "/v1/office-sessions/confirm", customer, {"personId": person["id"], "role": role})
+    # guide: end
+
+
+def lease_link(person, customer, role):
+    """"Send for signing" on a record, with a template that is filled in from the record."""
+    more = {"role": role, "confirmEveryMinutes": 15, "metadata": {"record": flat["id"], "document": "lease"}, "start": {
+        "template": {"reference": "lease"},
+        "people": [{"role": "tenant", **flat["tenant"]}],
+        "values": {"address": flat["address"], "first_day": flat["first_day"], "rent": flat["rent"]},
+    }}
+    try:
+        return signing.link(person, customer, more)
+    except SigningError as error:
+        if error.code != "not_found":
+            raise
+    # This customer has no such template yet. Managers can also make or change it in the screens.
+    pdf = simple_pdf(["Lease agreement", "", "Address", "", "First day", "", "Rent each month"])
+    document = signing.upload_document(pdf, customer, "lease.pdf")
+
+    def blank(key, label, kind, y, **more):
+        return {"key": key, "label": label, "kind": kind, "boxes": [{"page": 1, "x": 200, "y": y, "width": 300, "height": 20}], **more}
+    try:
+        signing.call("POST", "/v1/templates", customer, idempotency_key=str(uuid.uuid4()), body={
+            "reference": "lease", "name": "Lease", "documentId": document["id"], "title": "Lease agreement", "message": "Please read and sign your lease.",
+            "roles": [{"key": "tenant", "label": "Tenant", "order": 1}], "placement": signature_of("tenant"),
+            "blanks": [blank("address", "Address", "text", 106), blank("first_day", "First day", "date", 154), blank("rent", "Rent each month", "money", 202, symbol="£")]})
+    except SigningError as error:
+        if error.code != "template_reference_used":  # somebody else was faster
+            raise
+    return signing.link(person, customer, more)
+
+
+def report_link(person, customer, role):
+    """"Send for signing" on a record, with a PDF that your software makes itself."""
+    if not flat["report_id"]:
+        pdf = simple_pdf(["Handover report", "", flat["address"], "", "The flat was handed over with two keys."])
+        # Keep the id with your record. A PDF that is made again is another document, and pressing the button again would then make a second draft.
+        flat["report_id"] = signing.upload_document(pdf, customer, "handover-report.pdf")["id"]
+    return signing.link(person, customer, {"role": role, "confirmEveryMinutes": 15, "metadata": {"record": flat["id"], "document": "report"}, "start": {
+        "documentId": flat["report_id"], "title": "Handover report",
+        # Without a complete name and address, leave these two out: the screen asks for the people.
+        "signers": [{"key": "tenant", **flat["tenant"], "order": 1}], "placement": signature_of("tenant"),
+    }})
+
+
+def signature_of(signer):
+    return {"mode": "fields", "fields": [{"signer": signer, "type": "signature", "page": 1, "x": 60, "y": 600, "width": 220, "height": 50}]}
+
+
+def keep_signed(record, request_id, pdf):
+    """Stands for your own work with a signed document. The same event can come twice, and then this writes the same file again."""
+    file = Path(os.environ.get("SIGNED_FOLDER") or tempfile.gettempdir()) / (request_id + ".pdf")
+    file.write_bytes(pdf)
+    print(f"Signed: {record}, {len(pdf)} bytes, {file}", flush=True)
+
+
+def hear_webhook(headers, raw_body, customer_id):
+    """Answer within a few seconds. After an error the service sends the event again later."""
+    # guide: webhook
+    event = read_webhook(headers, raw_body, saved.get(customer_id, []))
+    if event["type"] != "request.completed":
+        return
+    sealed = signing.files(event["data"]["requestId"], {"id": customer_id})["sealed"]
+    keep_signed(event["data"]["metadata"].get("record"), event["data"]["requestId"], sealed)  # your own work
+    # guide: end
+
+
+def simple_pdf(lines):
+    """One page with a few lines of plain text. Your software has its own way to make PDFs."""
+    text = " ".join("(" + re.sub(r"([\\()])", r"\\\1", re.sub("[^ -~]", "?", line)) + ") Tj T*" for line in lines)
+    drawing = f"BT /F1 12 Tf 24 TL 60 772 Td {text} ET"
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+               f"<< /Length {len(drawing)} >>\nstream\n{drawing}\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    file, table = "%PDF-1.7\n", f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n"
+    for number, each in enumerate(objects, 1):
+        table += f"{len(file):010} 00000 n \n"
+        file += f"{number} 0 obj\n{each}\nendobj\n"
+    return f"{file}{table}trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{len(file)}\n%%EOF\n".encode()
+
+
+FILES = {"/": ("index.html", "text/html"), "/page.css": ("page.css", "text/css"), "/page.js": ("page.js", "text/javascript"),
+         "/osedocsign-frame.js": ("osedocsign-frame.js", "text/javascript")}
+LINKS = {"/signing-link": screens_link, "/signing-open": keep_open, "/records/flat-4/lease": lease_link, "/records/flat-4/report": report_link}
+
+
+class Software(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/?key=" + start_key:
+            self.send_response(303)
+            self.send_header("Location", "/")
+            self.send_header("Set-Cookie", f"example_key={start_key}; HttpOnly; SameSite=Strict")
+            return self.end_headers()
+        if self.path == "/" and not signed_in_user(self):
+            return self.answer(401, b"Open the address that this program printed in the terminal.", "text/plain")
+        if self.path not in FILES:
+            return self.answer(404)
+        name, kind = FILES[self.path]
+        self.answer(200, (Path(__file__).parent / name).read_bytes(), kind)
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            if self.path.startswith("/signing-webhook/"):
+                hear_webhook(self.headers, body, unquote(self.path.removeprefix("/signing-webhook/")))
+                return self.answer(204)
+            if self.path not in LINKS:
+                return self.answer(404)
+            # Another website must not be able to make your user's browser ask for links.
+            if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                return self.answer(403)
+            # Always take the person from your own login, never from what the browser sends.
+            # The open page asks for /signing-open every few minutes. Somebody who lost access gets the 401, and the screens end.
+            user = signed_in_user(self)
+            if not user:
+                return self.answer(401)
+            # Your software also checks here that this person may use this record.
+            self.answer(200, json.dumps(LINKS[self.path](*user)).encode())
+        except SigningError as error:
+            print(error, file=sys.stderr, flush=True)
+            self.answer(400 if error.code.startswith("webhook_") else 502)
+        except Exception:
+            # Only an answer like 204 tells the service that an event was handled. After 500 it comes again.
+            traceback.print_exc()
+            self.answer(500)
+
+    def answer(self, status, body=b"", kind="application/json"):
+        self.send_response(status)
+        if status != 204:
+            self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # Your page must allow the frame, and should not let others frame it.
+        # Without blob: Firefox and Safari silently refuse to save files from the frame.
+        self.send_header("Content-Security-Policy", f"default-src 'self'; img-src 'self' data:; frame-src {signing_url} blob:; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    print("Open http://localhost:4000/?key=" + start_key, flush=True)
+    ThreadingHTTPServer(("127.0.0.1", 4000), Software).serve_forever()

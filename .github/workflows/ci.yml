@@ -63,6 +63,8 @@ jobs:
         run: git ls-files '*.sh' | xargs shellcheck --external-sources --severity=warning
       - if: matrix.task == 'typecheck'
         run: pnpm exec tsc --ignoreConfig --allowJs --checkJs --noEmit --strict --skipLibCheck --types node --target ES2023 --module NodeNext examples/outside-client/compose-demo.mjs
+      - if: matrix.task == 'typecheck'
+        run: pnpm exec tsc --ignoreConfig --noEmit --strict --noUncheckedIndexedAccess --skipLibCheck --types node --target ES2023 --module NodeNext connect/tests/types.ts
       - if: matrix.task == 'build'
         run: |
           sudo systemctl start postgresql
@@ -333,13 +335,13 @@ jobs:
           key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" accounts:manage,sessions:create,documents:write,templates:write)
           SIGNING_API_KEY=$(jq -er .plaintext <<< "$key_result")
           export SIGNING_API_KEY
-          node examples/connect/server.mjs &
-          timeout 20 bash -c 'until curl --fail --silent --output /dev/null http://localhost:4000/; do sleep 0.5; done'
-          CHROME_EXECUTABLE=$(command -v google-chrome) node --input-type=module <<'JS'
+          node examples/connect/server.mjs > example.log &
+          timeout 20 bash -c 'until grep -q "^Open " example.log; do sleep 0.5; done'
+          ADDRESS=$(sed -n 's/^Open //p' example.log) CHROME_EXECUTABLE=$(command -v google-chrome) node --input-type=module <<'JS'
           import { chromium } from 'playwright-core';
           const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE });
           const page = await browser.newPage();
-          await page.goto('http://localhost:4000/');
+          await page.goto(process.env.ADDRESS);
           await page.getByRole('button', { name: 'Documents to sign' }).click();
           await page.frameLocator('iframe').getByText('Example Ltd · Example User').waitFor({ timeout: 15000 });
           await page.frameLocator('iframe').getByText('No documents yet.').waitFor({ timeout: 15000 });
@@ -350,6 +352,32 @@ jobs:
           }
           await browser.close();
           JS
+      - if: always()
+        run: docker compose down
+
+  connect:
+    name: connect with ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version of each language that is still supported, and the newest.
+        image: ['node:22-slim', 'node:26-slim', 'php:8.3-cli', 'php:8.6-cli', 'python:3.11-slim', 'python:3.15-slim']
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: node connect/tests/guide.mjs
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim "$IMAGE"
+      - run: bash connect/tests/run.sh "${IMAGE%%:*}" "$IMAGE"
+      - if: failure()
+        run: docker compose logs --tail 60 app
       - if: always()
         run: docker compose down
 
@@ -604,7 +632,7 @@ jobs:
   ci:
     name: CI result
     if: always()
-    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, office-browser, office-container, generated, histories, crash, load, load-proxy, old-browser, production, backup, server, server-proxy, pdf-campaign]
+    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, office-browser, office-container, connect, generated, histories, crash, load, load-proxy, old-browser, production, backup, server, server-proxy, pdf-campaign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

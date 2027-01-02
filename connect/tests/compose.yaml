@@ -1,0 +1,17 @@
+# Added to compose.yaml for connect/tests/run.sh: the service can deliver webhooks to this computer.
+# It only delivers to public addresses, so the test network has one. It never leaves this computer.
+services:
+  app:
+    environment:
+      NODE_EXTRA_CA_CERTS: /hooks/ca.crt
+    volumes:
+      - ./dist/hooks/ca.crt:/hooks/ca.crt:ro
+    extra_hosts:
+      - "hooks.example.com:11.77.0.1"
+    networks: [default, hooks]
+networks:
+  hooks:
+    ipam:
+      config:
+        - subnet: 11.77.0.0/24
+          gateway: 11.77.0.1

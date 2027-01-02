@@ -37,7 +37,7 @@ When everybody has signed, your software gets a signed webhook and downloads the
 
 1. **[Try it on your computer](#running-it)** with one script. It needs Docker, Node 22 and pnpm, and sends no real email. Then [try the screens](#try-the-office-screens).
 2. **[Put it on a server](#put-it-on-a-server)** with one script. It needs only Docker on Linux, and sets up the database, HTTPS and daily backups.
-3. **[Connect your software](docs/connect.md)** in about twenty lines of code, with a [working example](examples/connect).
+3. **[Connect your software](docs/connect.md)** with one file to copy for Node, PHP or Python, and a [working example](examples/connect) for each.
 
 > **Early version.** Try it with disposable documents and review it before using it for real contracts. The sender decides whether simple electronic signatures meet the legal requirements for each document.
 
@@ -120,7 +120,7 @@ export SIGNING_API_KEY
 node examples/connect/server.mjs
 ```
 
-Open http://localhost:4000 and choose **Documents to sign**, or **Flat 4** for a record with "Send for signing" buttons. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
+Open the address that it prints and choose **Documents to sign**, or **Flat 4** for a record with "Send for signing" buttons. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
 
 ### Update a local trial
 
@@ -184,7 +184,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.11.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.12.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install

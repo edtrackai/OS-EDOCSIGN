@@ -13,6 +13,7 @@ addresses (`routes.ts`) and interfaces (`ports.ts`). Build against it and never 
 | Webhooks | `src/webhooks/` | `WebhookService` |
 | Pages | `src/page/` | signing page, placement page |
 | Wiring | `src/index.ts`, `src/server.ts`, `examples/` | start-up, worker loop, email |
+| Files for other software | `connect/` | the same calls in each language, proved by `connect/cases.json` |
 
 A part imports the contract and its own files, not another part. Wiring joins them together.
 
@@ -44,6 +45,10 @@ pnpm install
 pnpm typecheck
 pnpm test
 ```
+
+The files in `connect/` are copied by strangers, so they use nothing but the standard library of their language. `connect/tests/run.sh`
+runs every case against a real service, and then takes out each protection once (`breaks.json`) to see that a case notices.
+After a change in the example programs, `node connect/tests/guide.mjs --write` puts their code into the guide.
 
 Database tests need PostgreSQL in `TEST_DATABASE_URL`. They fail, rather than skip, when CI has none.
 

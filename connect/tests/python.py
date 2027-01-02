@@ -1,0 +1,57 @@
+# Makes the calls that run.mjs asks for, one line of JSON for each, and says what came back.
+import base64, importlib.util, json, os, re, sys, traceback
+sys.dont_write_bytecode = True
+
+spec = importlib.util.spec_from_file_location("osedocsign", os.environ["CONNECT_FILE"])
+osedocsign = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(osedocsign)
+saved, signing, kept = {}, None, (None, None)
+
+
+def text(id):
+    assert isinstance(id, str), "The id of the customer came back as another type"
+    return id
+
+
+def from_json(value):
+    return base64.b64decode(value["$bytes"]) if isinstance(value, dict) and "$bytes" in value else value
+
+
+def to_json(value):
+    if isinstance(value, bytes):
+        return {"$bytes": base64.b64encode(value).decode()}
+    return {name: to_json(each) for name, each in value.items()} if isinstance(value, dict) else value
+
+
+def answer(wanted):
+    global signing, kept
+    call, settings = wanted["call"], wanted.get("settings", {})
+    if call == "forget":
+        kept = None, None
+        return saved.clear()
+    if call == "readWebhook":
+        secrets = [secret for name in wanted["secrets"] for secret in (saved[wanted["customer"]] if name == "saved" else [name])]
+        body = from_json(wanted["body"])
+        return osedocsign.read_webhook(wanted["headers"], json.loads(body) if wanted["parsed"] else body, secrets)
+    webhook = {"url": settings["webhook"], "secrets": lambda customer: saved.get(text(customer), []),
+               "save": lambda customer, secret: saved.setdefault(text(customer), []).append(secret)} if "webhook" in settings else None
+    # One object for the same settings, as in a program that goes on running.
+    signing = kept[1] if kept[0] == settings else osedocsign.Signing(settings["url"], settings["key"], webhook, **({"timeout": settings["timeout"]} if "timeout" in settings else {}))
+    kept = settings, signing
+    give = [from_json(each) for each in wanted["give"]]
+    if call == "call":
+        options = {re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), name): each for name, each in (give.pop() if len(give) > 2 else {}).items()}
+        return signing.call(*give, **options)
+    return getattr(signing, re.sub("[A-Z]", lambda letter: "_" + letter[0].lower(), call))(*give)
+
+
+for line in sys.stdin:
+    signing = None
+    try:
+        result = {"result": to_json(answer(json.loads(line)))}
+    except Exception as error:
+        # What a careless program would print or log. None of it may show the key.
+        print("".join(traceback.format_exception(error)), repr(error), vars(error), repr(signing), file=sys.stderr, flush=True)
+        names = {"code": "code", "status": "status", "issues": "issues", "requestId": "request_id", "retryAfter": "retry_after"}
+        result = {"error": {"own": isinstance(error, osedocsign.SigningError), "message": str(error), **{name: getattr(error, own, None) for name, own in names.items()}}}
+    print(json.dumps({**result, "saved": saved}), flush=True)

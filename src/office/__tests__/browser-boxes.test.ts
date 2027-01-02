@@ -66,6 +66,7 @@ async function readAll(page: Page) {
 }
 /** A field, and not the button beside it with the same name. */
 const field = (page: Page, label: string) => page.locator('input, textarea').and(page.getByLabel(label));
+type Shown = { getBoundingClientRect(): { y: number } };
 const printed = (page: Page) => page.locator('.printed text').allTextContents();
 const noSidewaysScroll = async (page: Page) => expect(await page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')).toBe(true);
 
@@ -123,7 +124,9 @@ check('a sender asks for answers, and a signer gives them on a phone', async () 
   // On a phone.
   const phone = await signer(await until(() => b.f.mailbox('boxes-ada@example.com')));
   // Who will see it stands before the questions, and the questions before the signature.
-  const tops = await Promise.all([phone.getByText('Before you start: every signer and the sender get the finished PDF'), phone.getByRole('textbox', { name: 'Which pets do you have?' }), phone.getByRole('heading', { name: 'Your signature' })].map(async each => (await each.boundingBox())!.y));
+  // All in one step, because the page can still scroll.
+  const parts = await Promise.all([phone.getByText('Before you start: every signer and the sender get the finished PDF'), phone.getByRole('textbox', { name: 'Which pets do you have?' }), phone.getByRole('heading', { name: 'Your signature' })].map(each => each.elementHandle()));
+  const tops = await phone.evaluate((parts: unknown[]) => parts.map(part => (part as Shown).getBoundingClientRect().y), parts);
   expect(tops).toEqual([...tops].sort((one, two) => one - two));
   expect(await phone.getByRole('checkbox', { name: 'I have read the house rules' }).isChecked()).toBe(false);
   expect(await field(phone, 'Your initials').inputValue()).toBe('AS');

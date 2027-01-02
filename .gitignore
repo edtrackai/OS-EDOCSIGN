@@ -9,3 +9,4 @@ coverage/
 *.key
 .vscode/
 .idea/
+__pycache__/

@@ -102,8 +102,10 @@ check('a manager makes a template, and a sender uses it, sends it, and gets the 
   await press(sender, 'Next: check and send');
   await sender.getByText('Person 2 needs a name.').waitFor();
   // The message leaves the two fields beside each other, and goes away when the field is filled in.
-  const top = async (label: string) => (await box(sender, 'Person 2: Tenant').getByLabel(label).boundingBox())!.y;
-  expect(await top('Full name')).toBe(await top('Email address'));
+  const person2 = box(sender, 'Person 2: Tenant');
+  const fields = await Promise.all(['Full name', 'Email address'].map(label => person2.getByLabel(label).elementHandle()));
+  const [name, email] = await sender.evaluate((fields: unknown[]) => fields.map(field => (field as { getBoundingClientRect(): { y: number } }).getBoundingClientRect().y), fields);
+  expect(name).toBe(email);
   await person(sender, 'Person 2: Tenant', 'Ben Tenant', 'ben@example.com');
   expect(await sender.getByText('Person 2 needs a name.').count()).toBe(0);
   await sender.getByLabel('Title').fill('Lease for 4 Main Street');

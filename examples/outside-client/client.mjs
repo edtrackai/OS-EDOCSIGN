@@ -2,10 +2,11 @@
  * A stand-in for somebody else's software.
  *
  * It uses only what any language has: HTTP, JSON and SHA-256. It imports nothing
- * from this package, so it proves the service can be used from outside. It is also
+ * from the service itself, so it proves the service can be used from outside. It is also
  * the shortest worked example of the API.
  */
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { readWebhook } from '../../connect/node/osedocsign.mjs';
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
@@ -152,26 +153,5 @@ export async function signFromLink(link, signature, filledIn = {}) {
   throw new Error('Signing date did not settle');
 }
 
-/**
- * Checks that a webhook really came from the service and is recent. `rawBody` must
- * be the exact bytes received. Returns the event, or throws.
- */
-export function verifyWebhook({ secret, headers, rawBody, now = Date.now() }) {
-  const id = headers['webhook-id'];
-  const timestamp = headers['webhook-timestamp'];
-  if (!id || !timestamp || !/^\d+$/.test(timestamp) || !Number.isSafeInteger(Number(timestamp)) || Math.abs(now / 1000 - Number(timestamp)) > 300) {
-    throw new Error('The webhook is missing its headers or is too old');
-  }
-  const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
-  if (!secret.startsWith('whsec_') || key.length !== 32) throw new Error('Invalid webhook secret');
-  const body = Buffer.from(rawBody);
-  const expected = createHmac('sha256', key).update(`${id}.${timestamp}.`).update(body).digest();
-  // During a secret rotation the header carries more than one signature.
-  const matches = String(headers['webhook-signature'] ?? '')
-    .split(' ')
-    .filter((part) => part.startsWith('v1,'))
-    .map((part) => Buffer.from(part.slice(3), 'base64'))
-    .some((given) => given.length === expected.length && timingSafeEqual(given, expected));
-  if (!matches) throw new Error('The webhook signature does not match');
-  return JSON.parse(body.toString('utf8'));
-}
+/** Checks a webhook with the file that is made for copying. `now` is in milliseconds, for tests. */
+export const verifyWebhook = ({ secret, headers, rawBody, now }) => readWebhook(headers, rawBody, [secret], now);
