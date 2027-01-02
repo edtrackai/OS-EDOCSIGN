@@ -188,6 +188,7 @@ event again for almost three days. If that took longer, ask with `request(id, cu
 **When the address changes**, let both addresses work for three days, because the old one still gets what was waiting. Give the object the new address,
 and call `addCustomer` once for every customer: that registers it. Later find the old one with `call('GET', '/v1/webhook-endpoints', …)` and remove it with
 `call('DELETE', '/v1/webhook-endpoints/…', …)`. In between, every event comes to both, with the same `id`.
+With a key for one single account, register the new one with `call('POST', '/v1/webhook-endpoints', …)`, and save the `secret` of the answer.
 
 With a key for one single account, leave `{customer}` out of the address. The customer's id in `secrets` and `save` is then an empty text.
 

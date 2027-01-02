@@ -2,7 +2,7 @@
 import type * as contract from '../../src/contract/index.js';
 import type { z } from 'zod';
 import type { CreateOfficeSessionSchema, CreateRequestFromTemplateSchema, CreateSignatureRequestSchema } from '../../src/contract/index.js';
-import { readWebhook, type DocumentToSend, type Person, type SignatureRequest, type Signer, type Start, type TemplatePerson, type TemplateToSend, type WebhookEvent } from '../node/osedocsign.mjs';
+import { readWebhook, type Signing, type DocumentToSend, type Person, type SignatureRequest, type Signer, type Start, type TemplatePerson, type TemplateToSend, type WebhookEvent } from '../node/osedocsign.mjs';
 
 declare const request: contract.SignatureRequest, event: contract.WebhookEvent;
 export const answers: [SignatureRequest, WebhookEvent] = [request, event];
@@ -14,6 +14,9 @@ declare const senderConfirmation: contract.CreateSignatureRequestInput['senderCo
 export const session: z.input<typeof CreateOfficeSessionSchema> = { person, start };
 export const sent: z.input<typeof CreateSignatureRequestSchema> = { ...document, signers, senderConfirmation };
 export const filled: z.input<typeof CreateRequestFromTemplateSchema> = { ...template, people, senderConfirmation };
+
+declare const signing: Signing, png: Uint8Array;
+void signing.call('PUT', '/v1/account/look/logo', { customer: { id: 'customer-7' }, body: png });
 
 readWebhook({}, Buffer.from('{}'), []);
 // @ts-expect-error JSON that was already read has no signature that can be checked.
