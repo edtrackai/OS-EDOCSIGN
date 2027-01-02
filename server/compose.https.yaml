@@ -4,6 +4,7 @@ services:
     image: caddy:2
     restart: unless-stopped
     environment:
+      SETTINGS_STATE: ${OSEDOCSIGN_SETTINGS_STATE:?}
       OSEDOCSIGN_HOST: ${OSEDOCSIGN_HOST:?}
       OSEDOCSIGN_CADDY_CERTIFICATES: ${OSEDOCSIGN_CADDY_CERTIFICATES:?}
     ports: ["80:80", "443:443", "443:443/udp"]

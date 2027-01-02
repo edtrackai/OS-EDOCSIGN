@@ -1,7 +1,7 @@
 # Demo only: local database and mail catcher.
 services:
   db:
-    image: postgres:16
+    image: postgres:16-trixie
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
     volumes:

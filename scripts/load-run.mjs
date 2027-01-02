@@ -421,7 +421,7 @@ try {
     const mounts = [[resolve(root, 'dist'), '/app/dist'], [resolve(root, 'package.json'), '/app/package.json'], [await realpath(resolve(root, 'node_modules')), '/app/node_modules'], [await realpath(process.execPath), '/load-node'], [resolve(source, 'load-service.mjs'), '/app/load-service.mjs']].flatMap(([a, b]) => ['-v', `${a}:${b}:ro`]);
     const childEnv = { ...env };
     delete childEnv.ADMIN_DATABASE_URL;
-    child = spawn('docker', ['run', '--name', container, '--network', 'host', '--memory=1g', '--memory-swap=1g', ...mounts, ...Object.keys(childEnv).flatMap(k => ['-e', k]), '--entrypoint', '/load-node', 'postgres:16', '/app/load-service.mjs'], { env: { ...process.env, ...childEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
+    child = spawn('docker', ['run', '--name', container, '--network', 'host', '--memory=1g', '--memory-swap=1g', ...mounts, ...Object.keys(childEnv).flatMap(k => ['-e', k]), '--entrypoint', '/load-node', 'postgres:16-trixie', '/app/load-service.mjs'], { env: { ...process.env, ...childEnv }, stdio: ['ignore', 'pipe', 'pipe'] });
     child.once('exit', (code, signal) => { exit = { code, signal }; if (Date.now() < deadline)
         abort.abort(); });
     createInterface({ input: child.stdout }).on('line', line => {

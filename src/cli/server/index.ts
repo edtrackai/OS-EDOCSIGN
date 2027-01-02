@@ -5,10 +5,10 @@ import { SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
 import { decryptBackup, encryptBackup, readPassword } from './backup-file.js';
 import { checkDatabase } from './check.js';
-import { checkName, compareDatabases, deleteDatabase, describeDatabase, listDatabases, parseDescription, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
+import { checkName, compareDatabases, deleteDatabase, describeDatabase, describeSorting, listDatabases, parseDescription, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
 import { checkMail } from './mail.js';
 import { describeProducts, endKey, makeKey, makeProduct } from './products.js';
-import { allowFrame, checkService, formatFiles, newSettings, onlyKnown, parseValues, restoredSettings, type Values } from './settings.js';
+import { allowFrame, checkChange, checkService, formatFiles, newSettings, onlyKnown, parseValues, restoredSettings, type Values } from './settings.js';
 
 /** What `server/osedocsign.sh` calls. Secrets come in through the input and the environment, never as an argument. */
 type Command = (args: string[]) => Promise<void>;
@@ -69,6 +69,7 @@ const commands: Record<string, Command> = {
   'restored-settings': async () => { console.log(formatFiles(restoredSettings(await readInput()))); },
   'allow-frame': async args => { const address = one(args, 'an address'); process.stdout.write(allowFrame(await readInput(), address)); },
   'check-settings': async () => { checkService(onlyKnown(parseValues(await readInput(), 'service.env'), 'service.env')); console.log('The settings are complete.'); },
+  'check-change': async () => { const { keys } = checkChange(await readInput()); show(['The settings are complete.', ...(keys ? ['keys'] : [])]); },
   'check-mail': async args => { await checkMail(checkService(environment()).smtp, args.length ? one(args, 'one address') : undefined); },
   'prepare-database': async args => { const { found, rest } = options(args, [], ['--empty']); await prepareDatabase(name(rest), found['--empty'] !== undefined); },
   'migrate-database': async args => { await migrateDatabase(name(args)); },
@@ -88,12 +89,13 @@ const commands: Record<string, Command> = {
   },
   'check-database': async args => {
     const { lines, problems } = await checkDatabase(checkService(environment()), name(args));
-    show(lines);
+    show(lines.map(printable));
     show(problems.slice(0, 20).map(printable));
     if (problems.length > 20) console.log(`and ${problems.length - 20} more`);
     if (problems.length) throw new CommandError(`The check found ${problems.length} ${problems.length === 1 ? 'problem' : 'problems'}.`);
     console.log('Everything fits together.');
   },
+  sorting: async () => { show(await describeSorting()); },
   waiting: async args => { show(await waiting(name(args))); },
   status: async () => {
     await withAdmin(async client => {
@@ -102,6 +104,7 @@ const commands: Record<string, Command> = {
       console.log(`Database: ${Math.ceil((await client.query('SELECT pg_database_size(current_database()) AS bytes')).rows[0].bytes / 2 ** 20)} MB, version ${await schemaVersion(client)}`);
     });
     show((await waiting()).slice(0, 1));
+    show(await describeSorting());
   },
   'certificate-end': async args => { if (args.length !== 2) throw new CommandError('Give a name and an address'); console.log(await certificateEnd(args[0]!, args[1]!)); },
   product: async args => {

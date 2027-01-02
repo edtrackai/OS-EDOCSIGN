@@ -9,6 +9,7 @@
 - `upgrade` makes a backup, goes on with the old version when the database could not be changed, and prints the way back when the new one does not start.
 - New option `serve --outgoing-work=hold`: the service answers, and sends and finishes nothing.
 - Installations without the script stay as they are. The database does not change after 0.8.0.
+- `compose.yaml` names the system inside the image of PostgreSQL, `postgres:16-trixie`. It is the image that `postgres:16` is today, so nothing has to be done. A later change of that system would change how text is sorted, and must not happen unseen.
 
 ## 0.9.0
 

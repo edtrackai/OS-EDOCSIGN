@@ -42,7 +42,8 @@ services:
       - proxy-config:/config
   backup:
     # Use the major version of your database. The alpine images include the public
-    # certificate authorities, which the other PostgreSQL images do not.
+    # certificate authorities, which the other PostgreSQL images do not. Only pg_dump runs here. If your database itself runs in a
+    # container: never change between an Alpine and a Debian image on the same data, because they sort text differently. Restore a backup into a new database instead.
     image: postgres:16-alpine
     profiles: ["backup"]
     environment:

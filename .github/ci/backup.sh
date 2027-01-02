@@ -54,6 +54,12 @@ public=$("${compose[@]}" run --rm -T --entrypoint grep backup -c 'BEGIN CERTIFIC
 [ "$public" -gt 50 ]
 succeeds "$address?sslmode=disable" -e DATABASE_ALLOW_INSECURE=true
 
+# What this image wrote is restored into a new database of another image, never by taking over its data.
+"${compose[@]}" exec -T database psql -q -U postgres -c "INSERT INTO backup_probe VALUES(7)" -c 'CREATE DATABASE again'
+succeeds "$address?sslmode=disable" -e DATABASE_ALLOW_INSECURE=true
+"${compose[@]}" run --rm -T --entrypoint sh backup -c 'cat /backups/*.dump' | "${compose[@]}" exec -T database pg_restore --exit-on-error -U postgres -d again
+[ "$("${compose[@]}" exec -T database psql -U postgres -d again -Atc 'SELECT id FROM backup_probe')" = 7 ]
+
 for query in '' '?sslmode=disable' '?sslmode=require' '?sslmode=verify-full&sslmode=disable' '?sslmode=verify-full&ssl=true' \
   '?sslmode=verify-full&requiressl=1' '?sslmode=verify-full&requiressl=0' '?sslmode=verify-full&ssl%6Dode=disable' '&sslmode=verify-full'; do
   refuses 'certificate verify failed' "$address$query"

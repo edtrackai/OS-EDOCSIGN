@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Somebody changes the settings by hand, also wrongly. Every backup that says that it is complete can be restored.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+install_first
+client sign first
+file=$folder/settings/service.env
+set_to() { # KEY VALUE
+  sed -i "/^$1=/d" "$file"
+  printf '%s=%s\n' "$1" "$2" >>"$file"
+}
+# Makes a manual backup and lets the daily one come, and checks both as a restore would.
+good_backups() {
+  local daily manual
+  manual=$(server backup | sed -n 's/^Backup: //p')
+  server check-backup "$manual" | grep 'The backup is good' || wrong 'a backup that said it was complete cannot be restored'
+  daily_again
+  timeout 120 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 1; done"
+  daily=$(ls "$folder"/backups/daily-*.backup)
+  server check-backup "$daily" | grep 'The backup is good' || wrong 'the daily backup cannot be restored'
+  tar -xOf "$daily" service.env >"$space/in-daily"
+  tar -xOf "$manual" service.env | cmp - "$space/in-daily" || wrong 'the two backups have other settings'
+}
+
+step 'A change that is refused'
+cp "$file" "$space/good"
+for change in 'SMTP_FROM nobody' 'NODE_OPTIONS --import=data:text/javascript,1' 'PORT 4000' 'TRUST_PROXY false' 'BASE_URL https://other.example.com' 'LINK_KEY short'; do
+  cp "$space/good" "$file"
+  read -r key value <<<"$change"
+  set_to "$key" "$value"
+  refuses "$key\|The address must stay" server apply
+done
+echo 'no setting' >>"$file"
+refuses 'not KEY=value' server apply
+server status 2>&1 | grep 'HAS CHANGES THAT ARE REFUSED'
+server backup 2>&1 | grep 'HAS CHANGES THAT ARE REFUSED'
+refuses 'changes that are not in use yet' server allow https://app.example.com
+good_backups
+cmp "$space/in-daily" "$space/good" || wrong 'the refused settings are in the backup'
+# It is not used by another command either.
+server stop
+server start
+client same first
+cp "$space/good" "$file"
+if server status 2>&1 | grep 'HAS CHANGES'; then wrong 'there are no changes'; fi
+
+step 'A change that was not applied, and one that was'
+set_to ACCOUNT_EMAILS_PER_DAY 77
+server status 2>&1 | grep 'HAS CHANGES THAT ARE NOT IN USE'
+server apply
+good_backups
+grep -x ACCOUNT_EMAILS_PER_DAY=77 "$space/in-daily"
+server allow https://app.example.com
+good_backups
+grep -x OFFICE_FRAME_ORIGINS=https://app.example.com "$space/in-daily" || wrong 'the daily backup still has the settings from before'
+
+step 'Settings with which the service does not start'
+cp "$file" "$space/good"
+# Nothing listens there, and the service asks its signer once at every start.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Example' -keyout "$space/signer.key" -out "$space/signer.crt" 2>/dev/null
+set_to PDF_SIGNING_CERTIFICATE "$(base64 -w0 "$space/signer.crt")"
+set_to PDF_SIGNING_KEY "$(base64 -w0 "$space/signer.key")"
+set_to PDF_TIMESTAMP_URL http://127.0.0.1:9/
+if server apply >"$space/said" 2>&1; then echo 'This version starts without its signer'; else grep 'goes on with the ones from before' "$space/said"; fi
+client same first
+cp "$space/good" "$file"
+server apply
+
+step 'New keys'
+set_to PROOF_SIGNING_KEY "$(openssl rand -base64 32)"
+refuses 'do not fit to the documents' server apply
+client same first
+good_backups
+cmp "$space/in-daily" "$space/good" || wrong 'the refused key is in the backup'
+public=$(NODE_EXTRA_CA_CERTS=$folder/local-authority.crt node -e "fetch('$address/.well-known/esign-proof-keys.json').then(a=>a.json()).then(a=>console.log(a.keys[0].publicKey??a.keys[0].x))")
+set_to PROOF_RETIRED_PUBLIC_KEYS "$public"
+server apply
+good_backups
+set_to LINK_KEY "$(openssl rand -base64 32)"
+server apply | grep 'operator reissue-links'
+good_backups
+server operator reissue-links
+good_backups
+set_to WEBHOOK_ENCRYPTION_KEY "$(openssl rand -base64 32)"
+server apply
+good_backups
+client sign second
+
+step 'The image of PostgreSQL came with other sorting rules'
+if server status 2>&1 | grep 'SORTING RULES'; then wrong 'nothing changed yet'; fi
+docker exec osedocsign-db-1 psql -q -U postgres -c "UPDATE pg_database SET datcollversion='1.0' WHERE datcollversion IS NOT NULL"
+server status 2>&1 | grep 'THE SORTING RULES CHANGED'
+backup=$(server backup | sed -n 's/^Backup: //p')
+server restore "$backup" --confirm "$address"
+if server status 2>&1 | grep 'SORTING RULES'; then wrong 'the restored database has the old rules'; fi
+client same second
+no_foreign_tools

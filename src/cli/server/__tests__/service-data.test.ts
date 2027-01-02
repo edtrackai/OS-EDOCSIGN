@@ -45,10 +45,16 @@ it('finds every kind of damage in the stored documents, and wrong keys', async (
   await damage("UPDATE esign.requests SET data=jsonb_set(data,'{proof}',to_jsonb((data->>'proof')||' '))", "UPDATE esign.requests SET data=jsonb_set(data,'{proof}',to_jsonb(rtrim(data->>'proof')))", 'the proof is missing or is not the one');
   const other = randomBytes(32);
   expect((await checkDatabase({ ...f.config, proofSigningKey: other })).problems.join()).toContain('not signed by a key of these settings');
-  expect((await checkDatabase({ ...f.config, linkKey: other })).problems.join()).toContain('LINK_KEY is not the key');
+  // A key that was replaced leaves every document whole, so the backup after it must still be one that can be restored.
+  const replaced = await checkDatabase({ ...f.config, linkKey: other });
+  expect(replaced.problems).toEqual([]);
+  expect(replaced.lines[1]).toContain('LINK_KEY is not the key');
+  expect(whole.lines).toHaveLength(1);
 
   await withAdmin(client => client.query(`INSERT INTO esign.endpoints VALUES('${accountId}','whe_x',$1)`, [{ id: 'whe_x', accountId, secretCiphertext: randomBytes(60).toString('base64') }]));
-  expect((await checkDatabase(f.config)).problems).toEqual(['whe_x: WEBHOOK_ENCRYPTION_KEY is not the key that this webhook was made with']);
+  const unreadable = await checkDatabase(f.config);
+  expect(unreadable.problems).toEqual([]);
+  expect(unreadable.lines[1]).toContain('whe_x: WEBHOOK_ENCRYPTION_KEY is not the key that this webhook was made with');
   await withAdmin(client => client.query("DELETE FROM esign.endpoints WHERE id='whe_x'"));
 });
 

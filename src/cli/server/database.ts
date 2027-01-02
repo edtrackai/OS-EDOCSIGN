@@ -68,11 +68,20 @@ export async function prepareDatabase(name = live(), empty = false) {
     for (const row of changed.rows) await client.query(`ALTER ROLE ${client.escapeIdentifier(row.role)} IN DATABASE ${client.escapeIdentifier(row.name)} RESET ALL`);
     const database = client.escapeIdentifier(name);
     if (empty) await client.query(`DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
-    if (!await exists(client, name)) await client.query(`CREATE DATABASE ${database}`);
+    // template0 has no sorting rules of an earlier system written down, which would stop this after a change of the image.
+    if (!await exists(client, name)) await client.query(`CREATE DATABASE ${database} TEMPLATE template0`);
     // The role that owns the tables does not own the database, so nothing that runs as this role can delete, rename or change one.
     await client.query(`GRANT CONNECT,CREATE,TEMPORARY ON DATABASE ${database} TO ${client.escapeIdentifier(roles[1]!)}`);
   });
 }
+
+/** Text indexes were built with the sorting rules of the system in the image. With other rules they no longer find everything. */
+export const describeSorting = () => withAdmin(async client => {
+  const row = (await client.query<{ then: string | null; now: string | null }>(
+    'SELECT datcollversion AS then,pg_database_collation_actual_version(oid) AS now FROM pg_database WHERE datname=current_database()')).rows[0]!;
+  return row.then === null || row.then === row.now ? [] : [`THE SORTING RULES CHANGED under this database, from ${printable(row.then)} to ${printable(row.now ?? 'none')}. Searches can miss something. `
+    + 'Make a backup, restore it on this server, and the database is built again with the new rules: see "When something does not work" in docs/operators.md.'];
+});
 
 export async function schemaVersion(client: pg.Client): Promise<number | null> {
   if (!(await client.query("SELECT to_regclass('esign.schema_version') AS present")).rows[0].present) return null;

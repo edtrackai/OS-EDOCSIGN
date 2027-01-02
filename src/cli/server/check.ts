@@ -37,7 +37,8 @@ async function* rows<T>(client: pg.Client, text: string): AsyncGenerator<T> {
 
 /**
  * Whether a database is whole and belongs to these settings: every file has the hash that was recorded, every finished
- * request has a proof that this service's keys signed, and the keys fit to the links and webhooks. It changes nothing.
+ * request has a proof that this service's keys signed. Keys that do not fit to the links or webhooks are only reported, because
+ * both can be made again and no document is lost: this happens after a leaked key was replaced. It changes nothing.
  */
 export function checkDatabase(config: Pick<Config, 'proofSigningKey' | 'proofRetiredPublicKeys' | 'linkKey' | 'encryptionKey'>, database?: string): Promise<DatabaseCheck> {
   return withAdmin(async client => {
@@ -66,13 +67,14 @@ export function checkDatabase(config: Pick<Config, 'proofSigningKey' | 'proofRet
           payload.sealedSha256 !== sealed || payload.certificateSha256 !== certificate) problems.push(`${id}: the proof belongs to other files`);
       } catch { problems.push(`${id}: the proof cannot be read`); }
     }
-    if (links && !fitting) problems.push('LINK_KEY is not the key that these signing links were made with');
+    const notes: string[] = [];
+    if (links && !fitting) notes.push('LINK_KEY is not the key that these signing links were made with, so none of them works. New ones: operator reissue-links');
     for await (const { data } of rows<{ data: StoredWebhookEndpoint }>(client, 'SELECT data FROM esign.endpoints ORDER BY id')) {
       endpoints++;
       try { readWebhookSecret(config.encryptionKey, data, data.secretCiphertext); }
-      catch { problems.push(`${data.id}: WEBHOOK_ENCRYPTION_KEY is not the key that this webhook was made with`); }
+      catch { notes.push(`${data.id}: WEBHOOK_ENCRYPTION_KEY is not the key that this webhook was made with. Your software has to rotate its secret`); }
     }
     const count = async (table: 'documents' | 'evidence') => (await client.query(`SELECT count(*)::int AS count FROM esign.${table}`)).rows[0].count as number;
-    return { problems, lines: [`Checked ${await count('documents')} documents, ${finished} finished requests with their proofs, ${await count('evidence')} evidence records, ${links} signing links and ${endpoints} webhooks.`] };
+    return { problems, lines: [`Checked ${await count('documents')} documents, ${finished} finished requests with their proofs, ${await count('evidence')} evidence records, ${links} signing links and ${endpoints} webhooks.`, ...notes.slice(0, 20)] };
   }, database);
 }

@@ -151,6 +151,20 @@ export function restoredSettings(input: string): ServerSettings {
     port: choose('OSEDOCSIGN_PORT', 'LOCAL_PORT', '3000'), certificates: choose('OSEDOCSIGN_CERTIFICATES', 'CERTIFICATES', 'public'), outgoing: 'hold' }, databaseSettings(installed));
 }
 
+const KEYS = ['LINK_KEY', 'WEBHOOK_ENCRYPTION_KEY', 'PROOF_SIGNING_KEY', 'PROOF_RETIRED_PUBLIC_KEYS', 'PROOF_COMPROMISED_PUBLIC_KEYS'];
+/** What the containers of `server/` are built for. Another value would stop the service, or make a backup that cannot be restored. */
+const FIXED = MADE.filter(key => !KEYS.includes(key));
+
+/** Whether changed settings can be used instead of the ones before, and whether keys are different. */
+export function checkChange(input: string): { keys: boolean } {
+  const { service, before } = parseFiles(input, ['service', 'before']) as Record<'service' | 'before', Values>;
+  onlyKnown(service, 'service.env');
+  checkService(service);
+  for (const key of FIXED) if (service.get(key) !== before.get(key)) throw new CommandError(key === 'BASE_URL' ?
+    `The address must stay ${before.get(key)}: it is in every link that was sent` : `${key} cannot be changed here. Put back the line from before`);
+  return { keys: KEYS.some(key => (service.get(key) ?? '') !== (before.get(key) ?? '')) };
+}
+
 /** service.env with one more address that may show the office screens. Comments and the order stay as they are. */
 export function allowFrame(text: string, address: string): string {
   const service = onlyKnown(parseValues(text, 'service.env'), 'service.env');

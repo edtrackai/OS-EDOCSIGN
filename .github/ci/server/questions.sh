@@ -50,6 +50,26 @@ typing "$folder/osedocsign" export "$space/export.backup" <<'TEXT'
 Password of the backup|a password for the export
 The same again|a password for the export
 TEXT
+
+step 'A password is the same, typed or in a file'
+spaces='  a password with spaces at its ends  '
+typing "$folder/osedocsign" export "$space/typed.backup" <<TEXT
+Password of the backup|$spaces
+The same again|$spaces
+TEXT
+printf '%s\r\nanother line\n' "$spaces" >"$space/password"
+server check-backup "$space/typed.backup" --password-file "$space/password" | grep 'The backup is good'
+server export "$space/file.backup" --password-file "$space/password"
+typing "$folder/osedocsign" check-backup "$space/file.backup" <<TEXT
+Password of the backup|$spaces
+TEXT
+grep -q 'The backup is good' "$space/said"
+for bad in 'a\tpassword with a tab' 'a password with two ends\r\r\n' 'a zero \0 in the password' '\xef\xbb\xbfa password from Windows'; do
+  printf "$bad" >"$space/password"
+  refuses 'is not a plain password' server export "$space/never.backup" --password-file "$space/password"
+done
+refuses 'does not exist' server export "$space/never.backup" --password-file "$space/no-file"
+[ ! -e "$space/never.backup" ]
 client sign second
 typing "$folder/osedocsign" restore "$space/export.backup" <<TEXT
 Password of the backup|a password for the export

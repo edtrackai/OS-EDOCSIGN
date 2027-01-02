@@ -3,7 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from '../../../store/__tests__/database.js';
 import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
-import { compareDatabases, deleteDatabase, describeDatabase, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
+import { compareDatabases, deleteDatabase, describeDatabase, describeSorting, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
 
 const live = 'server_' + randomBytes(6).toString('hex'), incoming = live + '_incoming', aside = live + '_before_20270102t101500z';
 const service = live + '_service', owner = live + '_owner';
@@ -118,6 +118,14 @@ it('goes on at once with the work that was under way when a backup was made, and
   expect([await leased(live), await leased(incoming)]).toEqual([[{ leased: true }], [{ leased: false }]]);
   await withAdmin(client => client.query("DELETE FROM esign.jobs WHERE id='job_leased'"));
   await deleteDatabase(incoming);
+});
+
+it('says when the sorting rules under the database are others than those it was built with', async () => {
+  expect(await describeSorting()).toEqual([]);
+  const built = (await superuser.query('SELECT datcollversion AS version FROM pg_database WHERE datname=$1', [live])).rows[0].version;
+  await superuser.query('UPDATE pg_database SET datcollversion=$2 WHERE datname=$1', [live, '1.0']);
+  expect((await describeSorting()).join()).toMatch(/SORTING RULES CHANGED under this database, from 1\.0 to /);
+  await superuser.query('UPDATE pg_database SET datcollversion=$2 WHERE datname=$1', [live, built]);
 });
 
 it('keeps the live database when the restored one cannot take its name', async () => {

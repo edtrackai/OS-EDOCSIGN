@@ -1,6 +1,6 @@
 services:
   database:
-    image: postgres:16
+    image: postgres:16-trixie
     environment:
       POSTGRES_PASSWORD: secret
     networks:

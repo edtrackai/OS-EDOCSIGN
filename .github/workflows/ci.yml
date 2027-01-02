@@ -172,7 +172,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - name: Run README local trial
-        run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim && bash scripts/compose-demo.sh
+        run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim && bash scripts/compose-demo.sh
       - if: always()
         run: docker compose down
 
@@ -186,7 +186,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Run joined browser journey
         run: |
@@ -212,7 +212,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Run detailed browser journey
         run: |
@@ -238,7 +238,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       # The same container image and browser need the same packages, so they are downloaded once.
       - id: packages
@@ -325,7 +325,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - name: Follow the README, then open the screens in Chrome
         run: |
@@ -428,7 +428,7 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
       - run: pnpm build
-      - run: bash .github/ci/pull.sh postgres:16
+      - run: bash .github/ci/pull.sh postgres:16-trixie
       # The runner starts the service with --memory=1g --memory-swap=1g,
       # requires the kernel cgroup limit, and checks results and peak memory.
       - run: node scripts/load-run.mjs
@@ -451,7 +451,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: bash .github/ci/pull.sh postgres:16
+      - run: bash .github/ci/pull.sh postgres:16-trixie
       - name: Run crash recovery trial
         env:
           CRASH_SEED: ${{ matrix.seed }}
@@ -478,7 +478,7 @@ jobs:
           sudo systemctl start postgresql
           sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
       - run: pnpm build
-      - run: bash .github/ci/pull.sh postgres:16 caddy:2
+      - run: bash .github/ci/pull.sh postgres:16-trixie caddy:2
       # The runner starts the service with --memory=1g --memory-swap=1g,
       # requires the kernel cgroup limit, and checks results and peak memory.
       - run: node scripts/load-run.mjs
@@ -504,7 +504,7 @@ jobs:
         env:
           BROWSER_NAME: ${{ matrix.browser.name }}
         run: bash .github/ci/install-browser.sh "$BROWSER_NAME"
-      - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
+      - run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
       - run: node .github/ci/old-browser.mjs
       - if: always()
@@ -542,6 +542,7 @@ jobs:
       fail-fast: false
       matrix:
         scenario: [install, questions, certificate, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, from-0.7, faults, first-hour,
+          own-address, settings,
           fails-once before, fails-once after, fails-once other,
           cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
           cut-off restore-empty before, cut-off restore-empty after, cut-off upgrade before, cut-off upgrade after]
@@ -556,7 +557,7 @@ jobs:
           cache: pnpm
       # Only for the side of the person who signs. The script itself must do without.
       - run: pnpm install --frozen-lockfile
-      - run: bash .github/ci/pull.sh postgres:16 caddy:2 node:22-bookworm-slim axllent/mailpit:v1.27.8
+      - run: bash .github/ci/pull.sh postgres:16-trixie caddy:2 node:22-bookworm-slim axllent/mailpit:v1.27.8
       - run: |
           read -r name arguments <<< "$SCENARIO"
           read -r -a list <<< "$arguments"

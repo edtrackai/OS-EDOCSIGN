@@ -42,7 +42,7 @@ refuses 'not a backup of this service' check "$space/other"
 # A whole file with a document that was changed inside the database.
 mkdir "$space/inside"
 tar -C "$space/inside" -xf "$space/plain.backup"
-docker run -d --rm --name test-db -e POSTGRES_PASSWORD=x postgres:16 >/dev/null
+docker run -d --rm --name test-db -e POSTGRES_PASSWORD=x postgres:16-trixie >/dev/null
 timeout 60 bash -c 'until docker exec test-db pg_isready -q -h 127.0.0.1; do sleep 1; done'
 docker exec test-db psql -q -U postgres -c 'CREATE ROLE osedocsign' -c 'CREATE ROLE osedocsign_migrator' -c 'CREATE DATABASE changed'
 docker exec -i test-db pg_restore -U postgres -d changed <"$space/inside/database.dump"

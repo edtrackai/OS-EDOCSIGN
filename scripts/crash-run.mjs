@@ -453,7 +453,7 @@ async function trial() {
         record.checked = true;
     }
     try {
-        await docker('run', '-d', '--rm', '--name', container, '-e', 'POSTGRES_PASSWORD=' + password, '-p', `127.0.0.1:${dbPort}:5432`, 'postgres:16');
+        await docker('run', '-d', '--rm', '--name', container, '-e', 'POSTGRES_PASSWORD=' + password, '-p', `127.0.0.1:${dbPort}:5432`, 'postgres:16-trixie');
         adminUrl = `postgres://postgres:${password}@127.0.0.1:${dbPort}/postgres`;
         await until(async () => { await sql('SELECT 1'); return true; }, 'database readiness', Date.now() + 60000);
         await sql(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);

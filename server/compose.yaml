@@ -6,7 +6,7 @@ x-logs: &logs
 
 services:
   db:
-    image: postgres:16
+    image: postgres:16-trixie
     restart: unless-stopped
     stop_grace_period: 60s
     env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }]
@@ -27,7 +27,7 @@ services:
     stop_grace_period: 40s
     # Without a value nothing starts, so a mistake can never let the waiting emails of a restored copy go.
     command: ["serve", "--outgoing-work=${OSEDOCSIGN_OUTGOING:?}"]
-    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/service.env", format: raw }]
+    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/accepted.env", format: raw }]
     depends_on: { db: { condition: service_healthy } }
     networks: [inside, outside]
     cap_drop: [ALL]
@@ -35,7 +35,7 @@ services:
     logging: *logs
 
   backup:
-    image: postgres:16
+    image: postgres:16-trixie
     restart: unless-stopped
     init: true
     entrypoint: ["bash", "/backup.sh"]
@@ -52,7 +52,7 @@ services:
       SERVICE_VERSION: ${OSEDOCSIGN_DATA_VERSION:?}
     volumes:
       - "${OSEDOCSIGN_SOURCE:?}/server/backup.sh:/backup.sh:ro,z"
-      - "${OSEDOCSIGN_SETTINGS:?}/service.env:/settings/service.env:ro,z"
+      - "${OSEDOCSIGN_SETTINGS:?}/accepted.env:/settings/service.env:ro,z"
       - "${OSEDOCSIGN_SETTINGS:?}/server.env:/settings/server.env:ro,z"
       - "${OSEDOCSIGN_FOLDER:?}/backups:/backups:z"
     # The image wants a volume there, and nothing is kept in it.
@@ -68,7 +68,7 @@ services:
     profiles: [tools]
     entrypoint: ["node", "dist/cli/index.js"]
     env_file:
-      - { path: "${OSEDOCSIGN_SETTINGS:?}/service.env", format: raw }
+      - { path: "${OSEDOCSIGN_SETTINGS:?}/accepted.env", format: raw }
       - { path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }
     networks: [inside, outside]
     cap_drop: [ALL]

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { readConfig } from '../../../config/index.js';
-import { allowFrame, checkService, formatFiles, newSettings, onlyKnown, parseFiles, parseValues, restoredSettings, type Values } from '../settings.js';
+import { allowFrame, checkChange, checkService, formatFiles, newSettings, onlyKnown, parseFiles, parseValues, restoredSettings, type Values } from '../settings.js';
 
 const password = `a$b#c'd"e\\f g\`h`;
 const answers = (more: Record<string, string> = {}): Values => new Map(Object.entries({ ADDRESS: 'signing.example.com', SMTP_HOST: 'mail.example.com',
@@ -100,6 +100,21 @@ it('gives a backup only the owner of the tables, with a password that is written
   const input = files('backup', made.service) + files('service', made.service) + files('server', made.server);
   expect(restoredSettings(input + files('admin', made.admin)).owner).toEqual(made.owner);
   expect(() => restoredSettings(input + files('admin', admin))).toThrow('only have letters and digits');
+});
+
+it('uses changed settings only when the containers and every later backup can work with them', () => {
+  const made = newSettings(answers()), before = files('before', made.service);
+  const change = (values: Record<string, string>) => checkChange(before + files('service', new Map([...made.service, ...Object.entries(values)])));
+  expect(change({})).toEqual({ keys: false });
+  expect(change({ ACCOUNT_EMAILS_PER_DAY: '5' })).toEqual({ keys: false });
+  expect(change({ PROOF_RETIRED_PUBLIC_KEYS: '' })).toEqual({ keys: false });
+  expect(change({ LINK_KEY: newSettings(answers()).service.get('LINK_KEY')! })).toEqual({ keys: true });
+  expect(() => change({ BASE_URL: 'https://other.example.com' })).toThrow('The address must stay https://signing.example.com');
+  for (const [key, value] of Object.entries({ PORT: '4000', LISTEN_HOST: '127.0.0.1', TRUST_PROXY: '2', DATABASE_URL: 'postgres://a:b@db:5432/other', DATABASE_ALLOW_INSECURE: 'false' }))
+    expect(() => change({ [key]: value })).toThrow(key);
+  expect(() => change({ NODE_OPTIONS: 'x' })).toThrow('NODE_OPTIONS');
+  expect(() => change({ SMTP_FROM: 'nobody' })).toThrow('SMTP_FROM');
+  expect(() => checkChange(before)).toThrow();
 });
 
 it('adds an address for the screens, keeps the rest of the file, and refuses a wrong one', () => {

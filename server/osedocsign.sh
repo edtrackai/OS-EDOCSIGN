@@ -111,7 +111,7 @@ remove_temporary() {
   for each in "${temporary[@]}"; do
     case $each in
       "$folder/settings.next") if ! swap_cut_off; then rm -rf -- "$each"; fi ;;
-      "$folder/settings.new" | /*/work.??????) rm -rf -- "$each" ;;
+      "$folder/settings.new" | "$folder/settings.try" | /*/work.??????) rm -rf -- "$each" ;;
     esac
   done
   for each in "${files[@]}"; do if [ -f "$each" ] && [ ! -L "$each" ]; then rm -f -- "$each"; fi; done
@@ -149,8 +149,20 @@ lock() {
   if ! { true >&8; } 2>/dev/null; then
     exec 8>"$folder/.lock"
     flock -n 8 || die 'Another command is working on this installation. Wait until it has ended.'
-    rm -rf "$folder"/work.* "$folder/settings.new"
+    rm -rf "$folder"/work.* "$folder/settings.new" "$folder/settings.try"
+    remove_cut_off_exports
   fi
+}
+
+# The work files of an export that was killed. They have no password, and only an export makes files with these names.
+remove_cut_off_exports() {
+  local file found=''
+  for file in "$folder"/backups/export-*.backup "$folder"/exports/*.part.??????; do
+    [[ $file =~ /(export-[0-9]{8}t[0-9]{6}z\.backup|[^/]*\.part\.[A-Za-z0-9]{6})$ ]] && [ -f "$file" ] || continue
+    rm -f -- "$file"
+    found=yes
+  done
+  if [ -n "$found" ]; then warn 'An export was cut off. Its unfinished files had no password and were removed.'; fi
 }
 
 confirm() {
@@ -196,7 +208,8 @@ use_settings() {
   if [ "$OSEDOCSIGN_CERTIFICATES" = local ]; then OSEDOCSIGN_CADDY_CERTIFICATES=local_certs; fi
   export OSEDOCSIGN_CADDY_CERTIFICATES OSEDOCSIGN_SETTINGS=$1 OSEDOCSIGN_FOLDER=$folder OSEDOCSIGN_SOURCE=$source OSEDOCSIGN_IMAGE=$image
   export OSEDOCSIGN_DATA_VERSION=${data_version:-$version}
-  OSEDOCSIGN_SETTINGS_STATE=$(stat -c %i-%Y "$1/service.env" "$1/server.env" | tr '\n' -)
+  # Files that a container sees one by one. It keeps the old one when a new one takes its place, so another value here makes it again.
+  OSEDOCSIGN_SETTINGS_STATE=$(stat -c %i-%Y "$1/accepted.env" "$1/server.env" "$source/server/backup.sh" "$source/server/Caddyfile" | tr '\n' -)
   export OSEDOCSIGN_SETTINGS_STATE
   compose_files=(-f "$source/server/compose.yaml" -f "$source/server/compose.$OSEDOCSIGN_WAY.yaml")
   if [ -f "$folder/compose.override.yaml" ]; then compose_files+=(-f "$folder/compose.override.yaml"); fi
@@ -284,15 +297,32 @@ stop_service() {
 
 # --- reaching it from outside -----------------------------------------------------------------------------------------
 
+# Where Docker listens for people, as curl wants it. compose.override.yaml can have given it one address or another port.
+front_address() { # SERVICE PORT
+  local found place
+  found=$(compose port "$1" "$2" 2>/dev/null) && [[ $found =~ :[1-9][0-9]*$ ]] || { echo "Docker has no open port for $1"; return 1; }
+  place=${found%:*}
+  case $place in
+    0.0.0.0 | '[::]' | ::) place=127.0.0.1 ;;
+    '['*) ;;
+    *:*) place="[$place]" ;;
+  esac
+  front=$place:${found##*:}
+}
+
 reach() {
-  local options=(--silent --show-error --fail --noproxy '*' --max-time 10 --output /dev/null)
+  local front options=(--silent --show-error --fail --noproxy '*' --max-time 10 --output /dev/null)
   if [ "$OSEDOCSIGN_WAY" = https ]; then
     if [ "$OSEDOCSIGN_CERTIFICATES" = local ]; then
       compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt </dev/null >"$folder/local-authority.crt" 2>/dev/null || return 1
       options+=(--cacert "$folder/local-authority.crt")
     fi
-    curl "${options[@]}" --resolve "$OSEDOCSIGN_HOST:443:127.0.0.1" "$OSEDOCSIGN_ADDRESS/readyz"
-  else curl "${options[@]}" "http://127.0.0.1:$OSEDOCSIGN_PORT/readyz"; fi
+    front_address caddy 443 || return 1
+    curl "${options[@]}" --connect-to "$OSEDOCSIGN_HOST:443:$front" "$OSEDOCSIGN_ADDRESS/readyz"
+  else
+    front_address app 3000 || return 1
+    curl "${options[@]}" "http://$front/readyz"
+  fi
 }
 
 wait_reach() {
@@ -354,6 +384,8 @@ split_settings() { # Reads "file KEY=value" lines and writes them into FOLDER/fi
   done
   [ "$complete" = yes ] || return 1
   for file in service admin owner server; do [ -s "$to/$file.env" ] || return 1; done
+  # What is in use. service.env is the one that people change, and "apply" brings the two together.
+  cp "$to/service.env" "$to/accepted.env" || return 1
   sync "$to"/*
 }
 
@@ -361,7 +393,7 @@ declare -A answer=()
 ask() { # KEY QUESTION [DEFAULT] [hidden]
   local key=$1 question=$2 typed='' old=${answer[$1]:-${3:-}}
   if [ "${4:-}" = hidden ]; then
-    read -r -s -p "$question: " typed
+    IFS= read -r -s -p "$question: " typed
     echo
   else read -r -p "$question${old:+ [$old]}: " typed; fi
   answer[$key]=${typed:-$old}
@@ -546,6 +578,22 @@ set_outgoing() {
   use_settings "$settings"
 }
 
+# Backups, containers and restores use accepted.env, so a mistake in service.env stays without any effect until "apply" has looked at it.
+unapplied() { ! cmp -s "$settings/service.env" "$settings/accepted.env"; }
+changes_note() {
+  local problem
+  unapplied || return 0
+  if problem=$(compare_settings 2>&1); then warn 'settings/service.env HAS CHANGES THAT ARE NOT IN USE and not in the backups. To use them: osedocsign apply'
+  else warn "settings/service.env HAS CHANGES THAT ARE REFUSED. They are not in use and not in the backups: $problem"; fi
+}
+compare_settings() { { prefixed service "$settings/service.env"; prefixed before "$settings/accepted.env"; } | plain_tool check-change; }
+# The settings of this server, for the command that puts a backup into them.
+installed_settings() {
+  prefixed service "$settings/accepted.env"
+  prefixed admin "$settings/admin.env"
+  prefixed server "$settings/server.env"
+}
+
 held_note() { if [ "$OSEDOCSIGN_OUTGOING" = hold ]; then warn 'EMAILS AND WEBHOOKS ARE HELD since the restore. When the old server is off, run: osedocsign send-waiting'; fi; }
 
 # --- commands ---------------------------------------------------------------------------------------------------------
@@ -651,6 +699,7 @@ command_status() {
     warn 'THE LAST DAILY BACKUP DID NOT WORK:'
     sed 's/^/  /' "$folder/backups/last-problem.txt" >&2
   fi
+  changes_note
   held_note
 }
 
@@ -667,15 +716,29 @@ command_backup() {
   say "Backup: $folder/backups/$made"
   say 'It was read again and is complete. It is on this computer only, and it holds the keys of the service.'
   say 'Make one for another computer with: osedocsign export'
+  changes_note
 }
 
+# A password from a file must be the same as the one that somebody types, or the backup cannot be opened in the other way.
 read_password() { # Into $password
-  if [ -n "$password_file" ]; then IFS= read -r password <"$password_file" || [ -n "$password" ]; return; fi
+  local again LC_ALL=C
+  if [ -n "$password_file" ]; then
+    [ -r "$password_file" ] && [ ! -d "$password_file" ] || die 'The file with the password does not exist, or it cannot be read.'
+    # Without a zero byte in it this reads to the end, which is no success for bash.
+    if IFS= read -r -d '' password < <(head -c 10000 -- "$password_file"); then password=$'\1'; fi
+    password=${password%%$'\n'*}
+    password=${password%$'\r'}
+    case $password in
+      *[[:cntrl:]]* | $'\xef\xbb\xbf'* | $'\xff\xfe'* | $'\xfe\xff'*)
+        die 'The first line of this file is not a plain password: it has signs in it that nobody can see or type, for example a tab. Save it as plain text (UTF-8 without BOM).' ;;
+    esac
+    return
+  fi
   [ -t 0 ] || die 'This needs --password-file FILE.'
-  read -r -s -p 'Password of the backup: ' password; echo
+  IFS= read -r -s -p 'Password of the backup: ' password; echo
+  case $password in *[[:cntrl:]]*) die 'The password has a sign in it that nobody can see, for example a tab.' ;; esac
   if [ "${1:-}" = twice ]; then
-    local again
-    read -r -s -p 'The same again: ' again; echo
+    IFS= read -r -s -p 'The same again: ' again; echo
     [ "$password" = "$again" ] || die 'The two passwords are different.'
   fi
 }
@@ -704,7 +767,7 @@ command_export() {
     target=$folder/exports/$OSEDOCSIGN_HOST-${made#export-}
     if [ -z "$plain" ]; then target+=.encrypted; fi
   fi
-  part=$(mktemp "$target.XXXXXX")
+  part=$(mktemp "$target.part.XXXXXX")
   files+=("$part")
   need_space "$(dirname "$target")" "$(stat -c %s "$file")"
   if [ -n "$plain" ]; then cp "$file" "$part"
@@ -721,6 +784,7 @@ command_export() {
   say "Backup for another computer: $target"
   if [ -n "$plain" ]; then warn 'It holds the keys of the service and all documents, without a password. Whoever has this file has everything.'
   else say 'Copy it to another computer and keep the password somewhere else. Without the password nobody can open it.'; fi
+  changes_note
 }
 
 # Checks a backup and takes it apart in $work. Nothing is used before all of it was proven.
@@ -784,7 +848,7 @@ try_out() {
   docker network create --internal --label "$label" "$network" >/dev/null
   containers+=("$db")
   docker run -d --rm --name "$db" --network "$network" --network-alias db --label "$label" --log-driver none \
-    --env-file "$work/settings/admin.env" postgres:16 >/dev/null
+    --env-file "$work/settings/admin.env" postgres:16-trixie >/dev/null
   end=$((SECONDS + 120))
   until docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; do
     ((SECONDS < end)) || die 'The database for the check did not start.'
@@ -861,7 +925,7 @@ command_restore() {
   temporary+=("$folder/settings.next")
   # Not inside a condition, where a file that cannot be read would count as an empty one.
   { prefixed backup "$work/service.env"; prefixed backup-server "$work/server.env"; } >"$work/answers"
-  for file in service admin server; do prefixed "$file" "$settings/$file.env" >>"$work/answers"; done
+  installed_settings >>"$work/answers"
   plain_tool restored-settings <"$work/answers" | split_settings "$folder/settings.next" || die 'Nothing was changed.'
 
   start_database
@@ -955,12 +1019,12 @@ command_use_old() {
   guard
   start_database
   choose_old
-  local file kept=$folder/settings-${old#osedocsign_}
+  local kept=$folder/settings-${old#osedocsign_}
   [ -d "$kept" ] || die "The settings of this database are not in $kept."
   temporary+=("$folder/settings.next")
   work_folder
-  prefixed backup "$kept/service.env" >"$work/answers"
-  for file in service admin server; do prefixed "$file" "$settings/$file.env" >>"$work/answers"; done
+  prefixed backup "$kept/accepted.env" >"$work/answers"
+  installed_settings >>"$work/answers"
   plain_tool restored-settings <"$work/answers" | split_settings "$folder/settings.next" || die 'Nothing was changed.'
   tools migrate-database "$old"
   say "What changes on $OSEDOCSIGN_ADDRESS:"
@@ -1022,21 +1086,22 @@ command_upgrade() {
 
 # Runs from the new version. Everything can be repeated: until the migration the old version can go on, and after it only the new one.
 command_continue_upgrade() {
-  local before='' backup='' schema word name
+  local before='' backup='' schema='' word name
   open_installation
-  if [ -f "$folder/upgrading" ]; then read -r before word backup <"$folder/upgrading"; else before=$(version_of "$folder/current"); fi
+  if [ -f "$folder/upgrading" ]; then read -r before word backup schema <"$folder/upgrading" || true; else before=$(version_of "$folder/current"); fi
   [[ $before =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -d $folder/versions/$before ]] || die "It is not clear which version ran before: see $folder/upgrading. Nothing was changed."
   if [ -n "$backup" ] && { [[ ! $backup =~ ^before-upgrade-from-[a-z0-9.-]+\.backup$ ]] || [ ! -f "$folder/backups/$backup" ]; }; then
     die "The backup that this upgrade made is not in $folder/backups any more: $backup. Put it back and run the command again. Nothing was changed."
   fi
   build_image
-  plain_tool check-settings <"$settings/service.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
+  plain_tool check-settings <"$settings/accepted.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
   printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
   # Repairs of these programs come with an upgrade too. Without them it goes on with what is here.
-  for name in postgres:16 caddy:2; do docker pull --quiet "$name" >/dev/null 2>&1 || warn "$name could not be downloaded again. The one on this server stays."; done
+  for name in postgres:16-trixie caddy:2; do docker pull --quiet "$name" >/dev/null 2>&1 || warn "$name could not be downloaded again. The one on this server stays."; done
   say "Stopping version $before."
   stop_service
   start_database
+  tools sorting || true
   if [ -z "$backup" ]; then
     say 'Making a backup.'
     data_version=$before
@@ -1047,17 +1112,23 @@ command_continue_upgrade() {
     use_settings "$settings"
     printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
   fi
-  schema=$(tools database-version) && [[ $schema =~ ^[0-9]+$ ]] || go_back "$before" 'The database does not answer.'
+  # The number of the old database is written down before the migration, because afterwards nobody can ask for it any more.
+  if [ -z "$schema" ]; then
+    schema=$(tools database-version) && [[ $schema =~ ^[0-9]+$ ]] || go_back "$before" 'The database does not answer.'
+    printf '%s %s %s %s\n' "$before" "$version" "$backup" "$schema" >"$folder/upgrading"
+  fi
   say 'Bringing the database to the new version.'
   if ! tools migrate-database; then
-    # The migration is one step: it finishes or changes nothing. Only the database itself can say which one it was.
+    # The migration is one step: it finishes or changes nothing. Only the database itself can say which one it was, and no answer is not a yes.
     if [ "$(tools database-version)" = "$schema" ]; then go_back "$before" 'The database could not be brought to the new version.'; fi
     upgrade_failed "$before" "$backup"
   fi
   set_current
   say "Starting version $version."
-  if ! start_service || ! wait_reach; then upgrade_failed "$before" "$backup"; fi
+  start_service || upgrade_failed "$before" "$backup"
   rm "$folder/upgrading"
+  # It works. That nobody reaches it from here has causes outside of it, and is no reason to stop it or to go back.
+  wait_reach || warn "Version $version works, but $OSEDOCSIGN_ADDRESS cannot be reached from this server. Nothing was stopped. See: osedocsign status"
   say "Version $version runs. The backup from before is $folder/backups/$backup"
   held_note
 }
@@ -1071,7 +1142,7 @@ go_back() {
 
 upgrade_failed() {
   compose stop app || true
-  die "Version $version did not start, and the database already belongs to it.
+  die "Version $version does not run, and the database belongs to it already, or may do so.
 To try again after correcting the cause:
   ${sudo}bash $folder/versions/$version/server/osedocsign.sh upgrade $version
 To go back to version $1 with the backup that was made before the upgrade:
@@ -1083,22 +1154,51 @@ command_allow() {
   ((${#args[@]} == 1)) || die 'Say which address, for example: osedocsign allow https://app.example.com'
   open_installation
   guard
+  if unapplied; then die 'settings/service.env has changes that are not in use yet. Take them back, or use them first: osedocsign apply'; fi
   plain_tool allow-frame "${args[0]}" <"$settings/service.env" >"$settings/service.env.new" && [ -s "$settings/service.env.new" ] || { rm -f "$settings/service.env.new"; die 'Nothing was changed.'; }
   mv "$settings/service.env.new" "$settings/service.env"
+  accept_settings
   start_database
   start_service || die 'The service did not start again. See: osedocsign logs app'
   say "${args[0]} may show the signing screens."
 }
 
+# service.env becomes what is in use. The containers that see the file alone are made again with the next start.
+accept_settings() {
+  cp "$settings/service.env" "$settings/accepted.env.new"
+  sync "$settings/accepted.env.new"
+  mv "$settings/accepted.env.new" "$settings/accepted.env"
+  use_settings "$settings"
+}
+
 command_apply() {
+  local said trial=$folder/settings.try
   open_installation
   guard
-  plain_tool check-settings <"$settings/service.env" || die 'The service goes on with the settings from before.'
-  grep -q -x -F "BASE_URL=$OSEDOCSIGN_ADDRESS" "$settings/service.env" ||
-    die "The address must stay $OSEDOCSIGN_ADDRESS: it is in every link that was sent. The service goes on with the settings from before."
+  said=$(compare_settings) || die 'The service goes on with the settings from before.'
+  say "${said%%$'\n'*}"
   start_database
-  start_service || die 'The service did not start with these settings. See: osedocsign logs app'
+  if [ "${said##*$'\n'}" = keys ]; then
+    say 'Keys were changed. Looking whether every document still fits to them.'
+    temporary+=("$trial")
+    rm -rf "$trial"
+    cp -R "$settings" "$trial"
+    cp "$trial/service.env" "$trial/accepted.env"
+    use_settings "$trial"
+    tools check-database || die 'These keys do not fit to the documents. The service goes on with the settings from before.'
+    use_settings "$settings"
+  fi
+  cp "$settings/accepted.env" "$settings/accepted.env.before"
+  accept_settings
+  if ! start_service; then
+    mv "$settings/accepted.env.before" "$settings/accepted.env"
+    use_settings "$settings"
+    start_service || die 'The service did not start with these settings, and not with the ones from before. See: osedocsign logs app'
+    die 'The service did not start with these settings. It goes on with the ones from before.'
+  fi
+  rm "$settings/accepted.env.before"
   say 'The service uses the settings in service.env.'
+  if [ "${said##*$'\n'}" = keys ]; then say 'If you replaced LINK_KEY, send new links now: osedocsign operator reissue-links'; fi
 }
 
 command_operator() {

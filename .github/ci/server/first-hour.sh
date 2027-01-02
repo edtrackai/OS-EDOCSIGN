@@ -16,7 +16,7 @@ machine() { # NAME: an empty server
     echo 'person ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/person" >"$space/$1.log" 2>&1 || { tail -n 20 "$space/$1.log"; wrong 'the empty server could not be made'; }
   docker exec -d "$1" sh -c 'exec dockerd >/var/log/dockerd.log 2>&1'
   docker exec "$1" timeout 60 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
-  docker save postgres:16 caddy:2 node:22-bookworm-slim | docker exec -i "$1" docker load >/dev/null
+  docker save postgres:16-trixie caddy:2 node:22-bookworm-slim | docker exec -i "$1" docker load >/dev/null
   # The test mail server has an authority of its own. Nobody else needs this file.
   override "$space/for-machine" usual-ports
   docker exec "$1" mkdir /opt/osedocsign
@@ -176,8 +176,35 @@ Type the record ID|$id
 TEXT
 client status second not_found
 
+step "$guide: a second installation, and remove only that one"
+remove() { # FOLDER: the blocks of the guide in one terminal
+  # The name of the folder is the only thing that the person has to fill in.
+  block "$guide" 'Remove an installation' 'FOLDER_TO_DELETE' | sed "s#FOLDER_TO_DELETE#$1#" >"$space/remove"
+  block "$guide" 'Remove an installation' 'export last.backup' >>"$space/remove"
+  block "$guide" 'Remove an installation' 'rm -rf' >>"$space/remove"
+  run "$(<"$space/remove")" <<'TEXT'
+Password of the backup|a password for the export
+The same again|a password for the export
+TEXT
+  docker exec -u person -w /home/person "$on" ls -l last.backup || wrong 'the last export is gone'
+  docker exec "$on" rm /home/person/last.backup
+  left=$(docker exec "$on" sh -c "docker ps --all --quiet --filter label=com.docker.compose.project=$2; docker volume ls --quiet --filter label=com.docker.compose.project=$2
+    docker network ls --quiet --filter label=com.docker.compose.project=$2; docker image ls --quiet $2; ls -d $1 2>/dev/null" || true)
+  [ -z "$left" ] || wrong "this is left: $left"
+}
+override "$space/for-second" usual-ports
+docker exec "$on" mkdir /opt/second
+sed 's/host-gateway/172.17.0.1/' "$space/for-second/compose.override.yaml" | docker exec -i "$on" sh -c 'cat >/opt/second/compose.override.yaml'
+answers_for "$space/second-answers" 'PRODUCT=Second product'
+docker exec -i "$on" sh -c 'cat >/home/person/answers' <"$space/second-answers"
+run "sudo bash osedocsign-$version/server/osedocsign.sh $(grep -o 'install --name second [^`]*' "$repository/$guide") --answers answers" </dev/null
+remove /opt/second second
+run 'sudo osedocsign status' </dev/null
+grep -q "Version $version" "$space/said" || wrong 'the first installation was removed too'
+client sign fourth
+
 step "$guide: remove the installation"
-block "$guide" 'Remove an installation' 'rm -rf' | each
+remove /opt/osedocsign osedocsign
 left=$(docker exec "$on" sh -c 'docker ps --all --quiet; docker volume ls --quiet; docker image ls --format "{{.Repository}}" | grep osedocsign; docker network ls --format "{{.Name}}" | grep osedocsign; ls -d /opt/osedocsign /usr/local/bin/osedocsign 2>/dev/null' || true)
 [ -z "$left" ] || wrong "this is left: $left"
 docker rm --force --volumes first-hour >/dev/null

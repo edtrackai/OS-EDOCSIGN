@@ -18,6 +18,7 @@ without anything behind it, it lists what it can do. With another folder, or if 
 | In the folder | What it is |
 |---|---|
 | `settings/service.env` | The address, the mail account and the keys of the service. One `KEY=value` on a line; everything after the first `=` is the value, without quotes. |
+| `settings/accepted.env` | The same as it is in use, and as the backups have it. `apply` makes it; do not change it yourself. |
 | `settings/admin.env`, `settings/owner.env` | The administrator of the database, and the owner of its tables. The running service does not get them. |
 | `backups/` | The daily backups of the last 14 days, and the ones you made. |
 | `exports/` | Backups for another computer, until you move them. |
@@ -25,7 +26,7 @@ without anything behind it, it lists what it can do. With another folder, or if 
 
 Whoever can use Docker on this computer, or read this folder, has all documents and keys.
 
-The script cannot take over a service that was set up in another way, such as with the Compose examples. That one stays as it is.
+The script cannot take over a service that was set up in another way, such as with the Compose examples. That one stays as it is. Never give the data folder of another PostgreSQL to this one.
 
 ### Install without questions
 
@@ -53,6 +54,14 @@ rm answers.env
 that this computer has already. It is then reachable only from the computer itself, and the script prints the lines for nginx and Caddy.
 Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence.
 
+### Whom you trust
+
+- **Only people you trust may have an account on this server.** Another user of the same computer needs no special rights to reach the
+  service directly, past the web server in front of it. With a signing link that they hold, they could choose the internet address that goes into the evidence.
+- **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
+  but there is no signature to check. Read the change notes before you upgrade.
+- Whoever has an export and its password, or a file in `backups`, has all documents and keys.
+
 ### Products, addresses and settings
 
 ```sh
@@ -66,9 +75,11 @@ sudo nano /opt/osedocsign/settings/service.env        # the mail account and eve
 sudo osedocsign apply                                 # use what you changed there
 ```
 
-`apply` checks the settings first, and refuses names that the service does not have. Anything else for its containers belongs in [`compose.override.yaml`](#several-installations-and-additions-of-your-own). If they are wrong, the service goes on with the ones from before. The address of the service cannot
+`apply` checks the settings first, and refuses names that the service does not have. Anything else for its containers belongs in [`compose.override.yaml`](#several-installations-and-additions-of-your-own). If they are wrong, the service and the backups go on with the ones from before, and `status` says so. The address of the service cannot
 change, because it is in every link that was sent. Do not change the keys here, except as described in
-[Proof verification and key changes](#proof-verification-and-key-changes).
+[Proof verification and key changes](#proof-verification-and-key-changes). With this script you change them in the same file, run `sudo osedocsign apply`,
+and after a new `LINK_KEY` also `sudo osedocsign operator reissue-links`. `apply` refuses a new `PROOF_SIGNING_KEY` when the public key
+from before is not in `PROOF_RETIRED_PUBLIC_KEYS`, because the proofs of your documents would no longer fit.
 
 To put a [digital signature into the finished PDFs](#a-digital-signature-inside-the-finished-pdfs), write the settings that are described
 there into `settings/service.env` instead of `.env`, one `KEY=value` on a line, and run `sudo osedocsign apply`. They are in every
@@ -87,7 +98,8 @@ sudo osedocsign export signing.backup                 # for another computer, in
 sudo osedocsign check-backup signing.backup
 ```
 
-`export` asks for a password of at least 12 characters, or reads it from the first line of a file: `--password-file FILE`. Copy the file to another
+`export` asks for a password of at least 12 characters, or reads it from the first line of a file: `--password-file FILE`. Spaces belong to the
+password, the end of the line does not. Without a file name the export goes to `/opt/osedocsign/exports`. Copy the file to another
 computer, for example by running `scp you@signing.example.com:signing.backup .` there, and keep the password somewhere else.
 **Nobody can open it without the password.** `--plain` leaves the
 password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
@@ -175,6 +187,7 @@ each of them does. The script stops and starts the service for the ones that nee
 ### Several installations, and additions of your own
 
 Give each one a name and a folder: `install --name second --folder /opt/second --way behind --port 3001`. Only one can use the ports 80 and 443.
+`sudo osedocsign` is always the one in `/opt/osedocsign`. Every other one has a command in its own folder: `sudo /opt/second/osedocsign status`.
 
 A file `compose.override.yaml` in the folder is added to the [Compose](https://docs.docker.com/compose/) files of the script, for example for a mail server with a certificate of your
 own authority. Put such settings on the services `app` and `tools`. To use the ports
@@ -203,17 +216,43 @@ leads to this server and the ports 80 and 443 open from outside. When you have p
 If you mistyped the address itself, nobody has a link to it yet: remove the installation as below and install again. `sudo osedocsign stop` and `start` turn the service off and on. After a restart of
 the computer it starts by itself.
 
-### Remove an installation
-
-This deletes all documents and keys for good. Make an export first if you may need them.
+If `status` says that the sorting rules changed, the image of PostgreSQL came with a newer system, and searches can miss something.
+Build the database again from a backup. This takes a few minutes, and nobody should sign in between:
 
 ```sh
-sudo osedocsign stop
-sudo docker ps --all --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker rm
-sudo docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker volume rm
-sudo docker network ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker network rm
-sudo docker image ls --format '{{.Repository}}:{{.Tag}}' osedocsign | xargs -r sudo docker image rm
-sudo rm -rf /opt/osedocsign /usr/local/bin/osedocsign
+sudo osedocsign backup
+sudo osedocsign restore /opt/osedocsign/backups/NAME
+sudo osedocsign send-waiting
+```
+
+### Remove an installation
+
+**This deletes all documents and keys for good.** First say which installation you mean. Write its folder instead of `FOLDER_TO_DELETE`; the usual one
+is `/opt/osedocsign`. Use the same terminal for everything that follows, and look at the address that the last line shows:
+
+```sh
+folder=FOLDER_TO_DELETE
+name=$(sudo sed -n 's/^OSEDOCSIGN_PROJECT=//p' "$folder/settings/server.env")
+sudo "$folder/osedocsign" status
+```
+
+Make a last export if you may ever need the documents. It goes into the folder that you are in, which must not be the one that you delete:
+
+```sh
+sudo "${folder:?}/osedocsign" export last.backup
+```
+
+**Copy `last.backup` to another computer now**, for example by running `scp you@signing.example.com:last.backup .` there, and look that it has arrived.
+Everything inside the folder of the installation is deleted next, also its `backups` and `exports`:
+
+```sh
+sudo "${folder:?}/osedocsign" stop
+sudo docker ps --all --quiet --filter label=com.docker.compose.project="${name:?}" | xargs -r sudo docker rm
+sudo docker volume ls --quiet --filter label=com.docker.compose.project="${name:?}" | xargs -r sudo docker volume rm
+sudo docker network ls --quiet --filter label=com.docker.compose.project="${name:?}" | xargs -r sudo docker network rm
+sudo docker image ls --format '{{.Repository}}:{{.Tag}}' "${name:?}" | xargs -r sudo docker image rm
+if [ "$(readlink -f /usr/local/bin/osedocsign)" = "${folder:?}/osedocsign" ]; then sudo rm /usr/local/bin/osedocsign; fi
+sudo rm -rf "${folder:?}"
 ```
 
 ## Start, stop and commands

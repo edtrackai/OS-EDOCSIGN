@@ -1,7 +1,7 @@
 # Local test dependencies and certificate; the application and proxy use the production example.
 services:
   db:
-    image: postgres:16
+    image: postgres:16-trixie
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set test database password}
     healthcheck:

@@ -68,6 +68,14 @@ case $what in
     done
     ;;
   restore-empty)
+    # An export works with a copy of the backup that has no password. A cut must not leave it there.
+    echo 'a password for the export' >"$space/password"
+    cp "$(server backup | sed -n 's/^Backup: //p')" "$folder/backups/export-of-mine.backup"
+    cut_off "$when" encrypt-backup "$folder/osedocsign" export --password-file "$space/password"
+    ls "$folder"/backups/export-2*.backup
+    server start 2>&1 | grep 'An export was cut off'
+    [ -z "$(ls "$folder"/backups/export-2* "$folder"/exports/* 2>/dev/null)" ] || wrong 'an unfinished export is left'
+    [ -e "$folder/backups/export-of-mine.backup" ] || wrong 'a file of the operator was removed'
     server export --plain "$space/export.backup"
     for at in 'restored-settings' '--wait-timeout 300 db' 'prepare-database osedocsign_incoming' 'pg_restore' 'swap-database' 'up --detach'; do
       lose_server osedocsign with-folder

@@ -82,6 +82,24 @@ case $what in
       [ -d "$folder/settings-${old#osedocsign_}" ] || wrong 'its settings are gone'
       server delete-old "$old" --confirm "$old" >/dev/null
     done
+
+    step 'The second try of an upgrade whose database is new already: nothing may lead back to the old program'
+    version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
+    next=$space/source-98
+    mkdir "$next"
+    git -C "$repository" archive HEAD | tar -C "$next" -x
+    sed -i 's/^  "version": ".*",/  "version": "98.0.0",/' "$next/package.json"
+    sed -i -E 's/^(export const SCHEMA_VERSION = )[0-9]+;/\198;/' "$next/src/store/index.ts"
+    fails fail 1 'up --detach' server upgrade 98.0.0 --from "$next"
+    grep "To go back to version $version" "$space/said"
+    fails fail 1 'tools migrate-database' server upgrade 98.0.0 --from "$next"
+    grep "To go back to version $version" "$space/said"
+    # This question must not be asked now: only the note from the first try knows the old number.
+    echo 'fail 1 tools database-version' >"$space/once"
+    server upgrade 98.0.0 --from "$next"
+    : >"$space/once"
+    server status | grep 'Version 98.0.0'
+    client same after
     ;;
   other)
     step 'Backups'
@@ -135,7 +153,7 @@ case $what in
     cp "$space/service.env" "$space/inside/service.env"
     # Code inside the database that changes something on the whole server, and functions with a name that our own commands use.
     # Each says in the log of the database that it ran, and who ran it.
-    docker run -d --rm --name test-db -e POSTGRES_PASSWORD=x postgres:16 >/dev/null
+    docker run -d --rm --name test-db -e POSTGRES_PASSWORD=x postgres:16-trixie >/dev/null
     timeout 60 bash -c 'until docker exec test-db pg_isready -q -h 127.0.0.1; do sleep 1; done'
     docker exec test-db psql -q -U postgres -c 'CREATE ROLE osedocsign' -c 'CREATE ROLE osedocsign_migrator' -c 'CREATE DATABASE osedocsign OWNER osedocsign_migrator'
     docker exec -i test-db pg_restore -U postgres -d osedocsign <"$space/inside/database.dump"
