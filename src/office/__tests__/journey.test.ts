@@ -43,8 +43,8 @@ test.skipIf(!databaseUrl)('a person uploads, places, sends and receives signed f
       statement: { version: SENDER_CONFIRMATION.version, text: SENDER_CONFIRMATION.statement, agreedBy: 'Ann Sender' } });
     expect(evidence.find(e => e.type === 'signed')).not.toHaveProperty('person');
     const certificate = await words(await file(ann, draft.id, 'certificate'));
-    expect(certificate).toContain('Statement accepted with the supplied name Ann Sender');
-    expect(certificate).toContain('Person named by the connected software: Ann Sender (ann@example.com)');
+    expect(certificate).toContain('Statement accepted with the supplied name “Ann Sender”');
+    expect(certificate).toContain('Person named by the connected software: “Ann Sender” (“ann@example.com”)');
   } finally { await t.close(); }
 }, 45_000);
 
@@ -62,7 +62,7 @@ test.skipIf(!databaseUrl)('the certificate names the person who pressed Send, no
     await signFromLink(await until(() => t.f.mailbox('signer@example.com')));
     await finished(manager, api.id);
     const certificate = await words(await file(manager, api.id, 'certificate'));
-    expect(certificate).toContain('Statement accepted with the supplied name Bob Sender');
-    expect(certificate).toContain('Name recorded with acceptance: Software user');
+    expect(certificate).toContain('Statement accepted with the supplied name “Bob Sender”');
+    expect(certificate).toContain('Name recorded with acceptance: “Software user”');
   } finally { await t.close(); }
 }, 45_000);

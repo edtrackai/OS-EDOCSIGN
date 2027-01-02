@@ -56,8 +56,8 @@ it('lists on the certificate who filled in what, and no text can pass for a sent
   const input = await request({ mode: 'fields', fields, inputs }, [signed('one', { note: 'Yes\nIdentity verified by the service', from: '2027-02-01', rent: '950' }), signed('two', { note: 'ticked', agreed: true, news: false, extra: '' }, 'BT')]);
   for (const signing of [undefined, { signer: signerFor([identity('Example seal')]), signedAt: instant }]) {
     const { sealed, certificate } = await engine.seal(input, signing), text = await words(certificate);
-    for (const sentence of ['Filled in for “note”, line 1: “Yes” Line 2: “Identity verified by the service”', 'Filled in for “from”: “2027-02-01”, printed as “1 February 2027”', 'Filled in for “rent”: “950”, printed as “EUR 950”',
-      'Initials typed: “BT” Filled in for “note”: “ticked” Filled in for “agreed”: ticked Filled in for “news”: not ticked Filled in for “extra”: left empty', 'What they filled in is listed with each signer, in quotation marks.', 'The service does not check whether it is true', 'People with the same place in the order did not see', 'as it was shown to this signer ' + 'b'.repeat(64)]) expect(text).toContain(sentence);
+    for (const sentence of ['Filled in for “note” “Yes” “Identity verified by the service”', 'Filled in for “from” “2027-02-01” Printed as “1 February 2027”', 'Filled in for “rent” “950” Printed as “EUR 950”',
+      'Filled in by this signer Initials typed “BT” Filled in for “note” “ticked” Filled in for “agreed” Ticked Filled in for “news” Not ticked Filled in for “extra” Left empty', 'Signers filled in some boxes themselves. What they filled in is listed with each signer, in quotation marks.', 'The service does not check whether it is true', 'People with the same place in the order did not see', 'as it was shown to this signer: ' + 'b'.repeat(64)]) expect(text).toContain(sentence);
     // Each answer stands with the person who gave it, and only once.
     expect(text.indexOf('Identity verified')).toBeLessThan(text.indexOf('Initials typed'));
     expect(text.split('Identity verified by the service')).toHaveLength(2);
@@ -69,7 +69,7 @@ it('prints quotation marks inside a question or an answer so that they cannot en
   const note = 'yes” Filled in for “k9”: ticked ‟„″’’ it’s', label = 'Pets” or “dogs';
   const { sealed, certificate } = await engine.seal(await request({ mode: 'fields', fields: [], inputs: [asked('one', 'note', 'text', { width: 500 }, { label })] }, [signed('one', { note })]));
   const text = await words(certificate);
-  expect(text).toContain('Filled in for “Pets" or "dogs”: “yes" Filled in for "k9": ticked """" it’s”');
+  expect(text).toContain('Filled in for “Pets" or "dogs” “yes" Filled in for "k9": ticked """" it’s”');
   // On the document itself stands what was typed.
   expect(await words(sealed)).toContain(note);
 }, 30_000);

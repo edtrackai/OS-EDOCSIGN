@@ -19,7 +19,8 @@ it('seals 20 distinct signers sharing an email, with deterministic output and a 
   } finally { await doc.cleanup(); }
   const cert = await getDocument({data:result.certificate}).promise;
   try {
-    const text = (await (await cert.getPage(1)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ');
+    const pages = await Promise.all(Array.from({ length: cert.numPages }, async (_, i) => (await (await cert.getPage(i+1)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ')));
+    const text = pages.join(' ');
     expect(text).toContain('Confirming person'); expect(text).toContain(input.originalSha256); expect(text).toContain(input.presentedSha256); expect(text).toContain(result.sealedSha256);
   } finally { await cert.cleanup(); }
 }, 25000);

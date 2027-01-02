@@ -156,23 +156,20 @@ export function layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[]
   return { answers: Object.fromEntries(answers), ...(initials === undefined ? {} : { initials }), lines, issues };
 }
 
-/**
- * For the sentences of the certificate only. A question or an answer could close the quotation marks around it and go on like a sentence
- * of the service. So every sign that looks like a curly double quotation mark, also two single ones, is printed as a plain one.
- */
-const quotable = (text: string) => text.replace(/[\u201c-\u201f\u02ba\u02dd\u02ee\u2033\u2036\u275d\u275e\u2e42\u301d-\u301f\uff02]|[\u2018-\u201b\u02b9\u02bb-\u02bd\u2032\u2035]{2}/g, '"');
 
 /** What the worker prints for the signers, and what the certificate says about it. */
 export interface FilledIn {
   lines: PrintedLine[];
   crosses: InitialsBox[];
-  /** Sentences for the certificate, for each signer. What somebody typed always stands in quotation marks. */
-  sentences: Record<string, string[]>;
+  /** For the certificate, for each signer. */
+  entries: Record<string, FilledInEntry[]>;
 }
+/** One question with its answer, or the initials when there is no question. `state` is there when nothing was typed. */
+interface FilledInEntry { question?: string; typed?: string; printed?: string; state?: 'Ticked' | 'Not ticked' | 'Left empty' }
 /** Lays out the recorded answers in the same way as on the signer's page. Undefined when nobody was asked for anything. */
 export function filledIn({ placement, signers, evidence }: SealInput): FilledIn | undefined {
   if (placement.mode !== 'fields' || !asksSigners(placement)) return undefined;
-  const all: FilledIn = { lines: [], crosses: [], sentences: {} };
+  const all: FilledIn = { lines: [], crosses: [], entries: {} };
   for (const { signerId } of signers) {
     const inputs = (placement.inputs ?? []).filter((input) => input.signerId === signerId), signature = evidence.find((event) => event.type === 'signed' && event.signerId === signerId)?.signature;
     const initialsBoxes = placement.fields.filter((field) => field.type === 'initials' && field.signerId === signerId);
@@ -180,17 +177,15 @@ export function filledIn({ placement, signers, evidence }: SealInput): FilledIn 
     // It was all checked when this person signed. If it is different now, no file is better than a wrong one.
     if (issues.length) throw new EsignError('internal_error');
     for (const { page, x, y, size, text } of lines) all.lines.push({ page, x, y, size, text });
-    const sentences = initials === undefined ? [] : [`Initials typed: “${initials}”`];
+    const entries: FilledInEntry[] = initials === undefined ? [] : [{ typed: initials }];
     for (const input of inputs) {
-      const answer = answers[input.key]!, asked = `“${quotable(input.label)}”`;
+      const answer = answers[input.key]!, question = input.label;
       if (answer === true) all.crosses.push(...input.boxes);
-      if (typeof answer === 'boolean' || !answer) { sentences.push(`Filled in for ${asked}: ${answer === true ? 'ticked' : answer === false ? 'not ticked' : 'left empty'}`); continue; }
+      if (typeof answer === 'boolean' || !answer) { entries.push({ question, state: answer === true ? 'Ticked' : answer === false ? 'Not ticked' : 'Left empty' }); continue; }
       const printed = input.kind === 'date' ? dateText(answer) : input.kind === 'money' ? moneyText(answer, input.symbol) : undefined;
-      const typed = answer.split('\n');
-      // The question stands there once. Repeated for every line of a long answer, it could make a certificate that is never finished.
-      typed.forEach((line, index) => sentences.push(`${index ? `Line ${index + 1}` : `Filled in for ${asked}${typed.length > 1 ? ', line 1' : ''}`}: “${quotable(line)}”${printed ? `, printed as “${printed}”` : ''}`));
+      entries.push({ question, typed: answer, printed });
     }
-    all.sentences[signerId] = sentences;
+    all.entries[signerId] = entries;
   }
   return all;
 }

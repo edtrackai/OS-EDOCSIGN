@@ -89,7 +89,7 @@ test.skipIf(!databaseUrl)('the signer signs exactly the PDF that was filled in, 
     expect(evidence.filter(event => event.template)).toEqual([expect.objectContaining({ type: 'created', template: { id: template.id, version: 1, values } })]);
     const certificate = await words(await file(ann, draft.id, 'certificate'));
     expect(certificate).toContain(`made from template ${template.id}, version 1`);
-    expect(certificate).toContain('Filled in for address: “4 Main Street”');
+    expect(certificate).toContain('Filled in for address “4 Main Street”');
     expect(certificate).not.toMatch(/uploaded original/i);
     const proof = JSON.parse(Buffer.from(await file(ann, draft.id, 'proof')).toString()) as { payload: string };
     expect(Buffer.from(proof.payload, 'base64url').toString().split(draft.hashes.presented)).toHaveLength(3);

@@ -11,12 +11,14 @@ import KeywordsModule from 'pdf-lib/cjs/core/syntax/Keywords.js';
 import { normaliseAnnotations, createLayerCheck, decodeDrawing } from './visible-content.mjs';
 import { flattenAnnotations, stripUnpresented } from './presented-content.mjs';
 import { complexForm } from './appearance-text.mjs';
+import { writeCertificate } from './certificate.mjs';
 
 const { operation, bytes, input, limits, supportedCharacters } = workerData;
 // Only sealing and the certificate lay out text here. Avoid loading the font library in workers
 // which will never use it.
 const { printable:formatText, typedSignatureSupported, formatDate, layoutText } = operation==='seal' || operation==='certificate' ? await import('./font-text.mjs') : {};
 const supported = new Set(supportedCharacters);
+const smallDrawings = new Map();
 const name = PDFName.of;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const refuse = (code, issues) => { const error = new Error(code); if (issues) error.issues = issues; throw error; };
@@ -815,8 +817,12 @@ function decodeSignature(value) {
   return { width, height, bitsPerComponent: 8, rgbChannel, alphaChannel };
 }
 
-async function embedSignatureImage(pdf, png) {
+async function embedSignatureImage(pdf, png, signerId) {
   const decoded = decodeSignature(png);
+  if (signerId !== undefined && !input.signing) smallDrawings.set(signerId, smallDrawing(decoded));
+  return embedDecoded(pdf, decoded);
+}
+async function embedDecoded(pdf, decoded) {
   // Use the PDF library's image embedding path with the already decoded channels.
   const image = PDFImage.of(pdf.context.nextRef(), pdf, new PngEmbedder(decoded));
   await image.embed();
@@ -830,7 +836,7 @@ async function signatureMark(pdf, page, g, box, font, signer, images) {
   }
   let image = images.get(signer.signerId);
   if (!image) {
-    image = await embedSignatureImage(pdf, signer.signature.imagePng);
+    image = await embedSignatureImage(pdf, signer.signature.imagePng, signer.signerId);
     images.set(signer.signerId, image);
   }
   const scale = Math.min(box.width / image.width, box.height / image.height);
@@ -838,42 +844,26 @@ async function signatureMark(pdf, page, g, box, font, signer, images) {
   page.drawImage(image, { ...point(g, box.x + (box.width - width) / 2, box.y + (box.height + height) / 2), width: width / g.unit, height: height / g.unit, rotate: degrees(g.rotation), blendMode: BlendMode.Multiply });
 }
 
-function writer(pdf, font) {
-  let page, y = 0;
-  const size = 11, widths = new Map();
-  function width(char) {
-    if (!widths.has(char)) widths.set(char, font.widthOfTextAtSize(char, size));
-    return widths.get(char);
+/** Large enough for 180 dots in an inch. The full drawing is in the finished PDF, and would need too much room twice. */
+const certificatePicture = { width: 216, height: 72, scale: 2.5 };
+/**
+ * A smaller copy of a decoded drawing for the certificate: how dark each part is, with at most sixteen steps.
+ * Its darkest part is always as dark, because nothing stands behind it that has to stay readable.
+ */
+function smallDrawing({ width, height, alphaChannel }) {
+  const shown = Math.min(certificatePicture.width / width, certificatePicture.height / height), by = Math.min(1, shown * certificatePicture.scale);
+  const small = { width: Math.max(1, Math.round(width * by)), height: Math.max(1, Math.round(height * by)) };
+  const sums = new Float64Array(small.width * small.height), parts = new Uint32Array(sums.length);
+  for (let y = 0; y < height; y++) {
+    const row = Math.floor(y * small.height / height) * small.width;
+    for (let x = 0; x < width; x++) { const at = row + Math.floor(x * small.width / width); sums[at] += alphaChannel[y * width + x]; parts[at]++; }
   }
-  return (value, exact = false) => {
-    const text = printable(font, exact ? String(value) : String(value).replace(/[\s\p{White_Space}]+/gu, ' ').trim());
-    let line = '', lineWidth = 0, x = 42;
-    const available = () => 542 - x;
-    const emit = () => {
-      if (!page || y < 48) { page = pdf.addPage([595,842]); y = 794; }
-      page.drawText(line, { x, y, font, size });
-      y -= 16; line = ''; lineWidth = 0; x = 58;
-    };
-    if (exact) {
-      for (const char of text) {
-        const charWidth = width(char);
-        if (lineWidth + charWidth > available()) emit();
-        line += char; lineWidth += charWidth;
-      }
-      emit(); return;
-    }
-    for (const word of text.split(' ')) {
-      const wordWidth = [...word].reduce((sum, char) => sum + width(char), 0);
-      if (line && lineWidth + width(' ') + wordWidth > available()) emit();
-      if (line) { line += ' '; lineWidth += width(' '); }
-      for (const char of word) {
-        const charWidth = width(char);
-        if (lineWidth + charWidth > available()) emit();
-        line += char; lineWidth += charWidth;
-      }
-    }
-    emit();
-  };
+  let darkest = 0;
+  for (let i = 0; i < sums.length; i++) darkest = Math.max(darkest, sums[i] /= parts[i]);
+  const alpha = Uint8Array.from(sums, value => darkest && Math.round(value / darkest * 15) * 17);
+  const colour = new Uint8Array(alpha.length * 3);
+  for (let i = 0; i < alpha.length; i++) colour.set([70, 110, 220], i * 3);
+  return { shown: { width: width * shown, height: height * shown }, decoded: { ...small, bitsPerComponent: 8, rgbChannel: colour, alphaChannel: alpha } };
 }
 
 /** Remembers where it was written. Looking for it afterwards could find the same bytes in the uploaded document. */
@@ -957,75 +947,14 @@ async function seal(pdf, geometries) {
 
 /** Writes the certificate PDF. It names the hash of the finished PDF, so that one has to be ready, with its signature. */
 async function certify(sealedSha256) {
-  const statement = confirmedStatement(), signers = new Map(input.signers.map(signer => [signer.signerId, signer]));
-  const certificateDoc = await PDFDocument.create({ updateMetadata: false });
-  const certificateFont = await fontFor(certificateDoc), write = writer(certificateDoc, certificateFont);
-  const certificateName = value => printedName(String(value).replace(/[\s\p{White_Space}]+/gu, ' ').trim());
-  write('Certificate of recorded electronic signatures');
-  write('The service records signing-link use, submitted signatures and statements. The service has not verified the identities of the people using the links.');
-  write(`Title: “${input.title}”`); write(`Request: ${input.requestId}`); write(`Last signature recorded by the service: ${input.allSignedAt} UTC`);
-  write(`Account recorded by the service: ${certificateName(input.account.name)} (${input.account.id})`);
-  // A filled-in PDF was never uploaded. The service made it from a template, and that is what people signed.
-  const made = input.evidence.find(event => event.type === 'created')?.template, filled = made?.values && made;
-  write(filled ? `SHA-256 of the document that the service made from template ${filled.id}, version ${filled.version}, and the texts filled in` : 'Uploaded original SHA-256'); write(input.originalSha256);
-  write('Presented document SHA-256'); write(input.presentedSha256);
-  write('Sealed SHA-256'); write(sealedSha256);
-  write('The detached Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact ' + (filled ? 'filled-in document' : 'original document') + ', presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.');
-  if (input.signing) {
-    const { subject, issuer, serialNumber, sha256 } = input.signing.certificate;
-    write('The sealed PDF and this certificate each contain a digital signature of the organisation that runs this service. It is not the personal signature of anybody named here.');
-    write(`Signing certificate of the service: “${subject}”`); write(`Issued by: “${issuer}”`);
-    write(`Serial number: ${serialNumber}`); write('SHA-256 of the signing certificate'); write(sha256);
+  const statement = confirmedStatement();
+  const certificateDoc = await PDFDocument.create({ updateMetadata: false }), font = await fontFor(certificateDoc), drawings = new Map();
+  for (const { signerId, signature } of input.signers) if (signature.method === 'drawn') {
+    // Reading a large drawing takes long. Sealing has just read it, unless the certificate has its own worker.
+    const { shown, decoded } = smallDrawings.get(signerId) ?? smallDrawing(decodeSignature(signature.imagePng));
+    drawings.set(signerId, { ...shown, image: await embedDecoded(certificateDoc, decoded), sha256: hash(signature.imagePng) });
   }
-  write(`Sender name supplied with the request: ${certificateName(input.senderName)}`); write(`Statement accepted with the supplied name ${certificateName(statement.agreedBy)}`);
-  write(statement.version); write(statement.text);
-  if (input.filledIn) write('Signers filled in some boxes themselves. What they filled in is listed with each signer, in quotation marks. Letters that cannot be printed stand there as codes. The service does not check whether it is true. Everybody was shown what people with an earlier place in the signing order had filled in. People with the same place in the order did not see what the others filled in.');
-  for (const signer of input.signers) {
-    write(`Signer name and email supplied with the request: ${certificateName(signer.name)} (${signer.email})`); write(`Signer ID: ${signer.signerId}`);
-    const delivered = input.evidence.find(event => event.type === 'document_delivered' && event.signerId === signer.signerId && event.documentSha256 === input.presentedSha256 && Date.parse(event.occurredAt) <= Date.parse(signer.signedAt));
-    if (delivered) write(`The service released the complete document with the presented SHA-256 for download by this signer: ${delivered.occurredAt} UTC. This does not show that the signer received or read it.`);
-    else write('No release of the complete document recorded before this signature.');
-    write(`Signature recorded: ${signer.signedAt} UTC; Method: ${signer.signature.method}; IP address recorded for the submission: ${signer.ip ?? 'Unavailable'}`);
-    if (signer.signature.method === 'typed') writeTyped(signer.signature.typedName);
-    else { write('Drawing SHA-256'); write(hash(signer.signature.imagePng)); }
-    for (const sentence of input.filledIn?.sentences[signer.signerId] ?? []) write(sentence);
-  }
-  function writeTyped(text) {
-    write(`Typed text: ${text}`, true);
-    if (text !== text.normalize('NFC')) write(`Exact typed Unicode code points: ${[...text].map(c => 'U+' + c.codePointAt(0).toString(16).toUpperCase()).join(' ')}`);
-  }
-  write('Evidence trail');
-  for (const event of input.evidence) {
-    const description = ({ document_delivered: 'document released for download', link_opened: 'signing link used', signed: 'signature recorded', invited: 'invitation accepted by mail server', invite_failed: 'invitation send attempt failed', sent: 'request started', resent: 'replacement links issued', declined: 'decline recorded', completed: 'completion recorded' })[event.type] ?? event.type.replaceAll('_', ' ');
-    write(`${description} — ${event.occurredAt} (UTC)`);
-    write(`Event ID: ${event.id}`);
-    if (event.signerId) write(`Signer named in request: ${certificateName(signers.get(event.signerId)?.name ?? event.signerId)} (${event.signerId})`);
-    if (event.person) write(`Person named by the connected software: ${certificateName(event.person.name)} (${event.person.email ?? certificateName(event.person.id)})`);
-    if (event.apiKeyId) write(`API key used: ${event.apiKeyId}`);
-    if (!event.signerId && !event.apiKeyId && !event.statement) write('Actor identifier: Unavailable');
-    write(`Presented document SHA-256: ${event.documentSha256}`);
-    write(`IP address recorded: ${event.ip ?? 'Unavailable'}`);
-    if (event.signature) {
-      write(`Method: ${event.signature.method}`);
-      if (event.signature.method === 'typed') writeTyped(event.signature.typedName);
-      else { write('Drawing SHA-256'); write(event.signature.imageSha256); }
-      if (event.signature.nameDifferenceStatement) write(event.signature.nameDifferenceStatement);
-      if (event.signature.earlierAnswersSha256) { write('SHA-256 of what earlier signers had filled in, as it was shown to this signer'); write(event.signature.earlierAnswersSha256); }
-    }
-    if (event.files) { write('Sealed SHA-256'); write(event.files.sealedSha256); write('Certificate SHA-256'); write(event.files.certificateSha256); }
-    if (event.template) write(`Made from template: ${event.template.id}, version ${event.template.version}`);
-    for (const [blank, value] of Object.entries(event.template?.values ?? {})) {
-      // In quotation marks and line by line, so that no text looks like one of the service's own sentences.
-      const lines = value.split('\n');
-      for (const [index, line] of lines.entries()) write(`Filled in for ${blank}${lines.length > 1 ? `, line ${index + 1}` : ''}: “${line}”`);
-    }
-    if (event.reason) write(`Reason: “${event.reason}”`);
-    if (event.userAgent) write(`User-agent reported by the client: “${event.userAgent}”`);
-    if (event.statement) {
-      write(`Name recorded with acceptance: ${certificateName(event.statement.agreedBy)}; Version: ${event.statement.version}`);
-      write(event.statement.text);
-    }
-  }
+  writeCertificate(certificateDoc, font, { input, statement, sealedSha256, drawings, printable: text => printable(font, text), printedName });
   return input.signing ? saveWithPlace(certificateDoc) : certificateDoc.save();
 }
 

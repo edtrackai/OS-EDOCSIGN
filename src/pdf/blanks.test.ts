@@ -184,7 +184,7 @@ it('prints in the same place on every kind of page, and the signer signs exactly
   }
   const certificate = (await marks(sealed.certificate)).flat().map(mark => mark.text).join(' ');
   expect(certificate).toContain('SHA-256 of the document that the service made from template tpl_x, version 3, and the texts filled in');
-  expect(certificate).toContain('Filled in for rent, line 1: “Flat 4” Filled in for rent, line 2: “Brückstraße [U+738B]” Filled in for name: “Zoë”');
+  expect(certificate).toContain('Filled in for rent “Flat 4” “Brückstraße [U+738B]” Filled in for name “Zoë”');
   expect(certificate).not.toMatch(/uploaded original/i);
   expect(certificate).not.toContain('exact original document');
   await expect(engine.fill(input.presented, '0'.repeat(64), [])).rejects.toMatchObject({ code: 'document_unreadable' });

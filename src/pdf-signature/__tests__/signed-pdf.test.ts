@@ -58,9 +58,10 @@ it('names the signing certificate in quotation marks on the certificate, and the
   try {
     let text = '';
     for (let page = 1; page <= doc.numPages; page++) text += (await (await doc.getPage(page)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' ') + ' ';
+    text = text.replace(/\s+/g, ' ');
     expect(text).toContain(files.sealedSha256);
-    expect(text).toContain('Signing certificate of the service: “O=Example Organisation, CN=Seal');
-    expect(text).toContain('Issued by: “O=Example Organisation, CN=Example root”');
+    expect(text).toContain('Signing certificate of the service “O=Example Organisation, CN=Seal "of" Example”');
+    expect(text).toContain('Issued by “O=Example Organisation, CN=Example root”');
     expect(text).toContain(signer.certificate.serialNumber);
     expect(text).toContain(signer.certificate.sha256);
   } finally { await doc.cleanup(); }

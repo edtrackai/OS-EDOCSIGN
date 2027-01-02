@@ -244,8 +244,9 @@ test.skipIf(!databaseUrl)('a person without an email address signs off a documen
     await signFromLink(await until(() => t.f.mailbox('signer@example.com')));
     await finished(ann, draft.id);
     const certificate = await words(await file(ann, draft.id, 'certificate'));
-    expect(certificate).toContain(`Account recorded by the service: Old Name Ltd (${account.id})`);
-    expect(certificate).toContain('Person named by the connected software: Ann Sender (user:42)');
+    expect(certificate).toContain('Account recorded by the service “Old Name Ltd”');
+    expect(certificate).toContain('Person named by the connected software: “Ann Sender” (“user:42”)');
+    expect(certificate).toContain(`Account ${account.id}`);
     expect(certificate).not.toContain('undefined');
     const evidence = await ann.ok('listOfficeEvidence', { requestId: draft.id }) as { type: string; person?: unknown; apiKeyId: string }[];
     expect(evidence.find(event => event.type === 'sent')).toMatchObject({ person: { id: 'user:42', name: 'Ann Sender' }, apiKeyId: one.apiKeyId });
