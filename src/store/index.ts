@@ -116,7 +116,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       // Seek past each account in the index, then lock only its first few claimable jobs.
       ['claim_jobs', 'l integer, s integer, kinds text[]', 'TABLE(id text,job jsonb,attempt integer,tries integer,exhausted boolean)', `
         WITH RECURSIVE timepoint(n) AS (SELECT statement_timestamp()), requested(kind) AS (
-          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','notify_outcome','finalise_request','fan_out_event','deliver_event']))
+          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','notify_outcome','finalise_request','finalise_with_answers','fan_out_event','deliver_event']))
         ), accounts(kind,account_id,due) AS (
           SELECT requested.kind,first.account_id,first.due FROM requested
           CROSS JOIN LATERAL (
@@ -157,7 +157,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
         SELECT updated.id,updated.data,updated.attempt,updated.tries,updated.exhausted FROM updated JOIN chosen ON chosen.id=updated.id
         ORDER BY chosen.priority,chosen.due,updated.id
       `],
-      ['lock_failed_finalise', 'a text, r text', 'boolean', "SELECT EXISTS (SELECT 1 FROM esign.jobs WHERE account_id=a AND a=current_setting('esign.account_id',true) AND data->>'kind'='finalise_request' AND data->>'requestId'=r AND failed FOR UPDATE)"],
+      ['lock_failed_finalise', 'a text, r text', 'boolean', "SELECT EXISTS (SELECT 1 FROM esign.jobs WHERE account_id=a AND a=current_setting('esign.account_id',true) AND data->>'kind' IN ('finalise_request','finalise_with_answers') AND data->>'requestId'=r AND failed FOR UPDATE)"],
       ['extend_claim', 'j text, a integer, s integer', 'boolean', 'WITH changed AS (UPDATE esign.jobs SET lease=greatest(lease,clock_timestamp()+make_interval(secs=>s)) WHERE id=j AND attempt=a AND NOT failed AND lease>clock_timestamp() RETURNING 1) SELECT EXISTS(SELECT 1 FROM changed)'],
       ['release_owned_claim', 'j text, a integer, counted boolean', 'boolean', 'WITH changed AS (UPDATE esign.jobs SET due=clock_timestamp(),lease=NULL,tries=greatest(tries-CASE WHEN counted THEN 1 ELSE 0 END,0) WHERE id=j AND attempt=a AND NOT failed AND lease>clock_timestamp() RETURNING 1) SELECT EXISTS(SELECT 1 FROM changed)'],
       ['complete_owned_claim', 'j text, a integer', 'boolean', 'WITH changed AS (DELETE FROM esign.jobs WHERE id=j AND attempt=a AND NOT failed AND lease>clock_timestamp() RETURNING 1) SELECT EXISTS(SELECT 1 FROM changed)'],
@@ -168,7 +168,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
           RETURNING account_id,data
         ), marked AS (
           UPDATE esign.requests q SET data=jsonb_set(q.data,'{request,problem}','"completion_failed"')
-          FROM failed_job f WHERE r IS NULL AND f.data->>'kind'='finalise_request'
+          FROM failed_job f WHERE r IS NULL AND f.data->>'kind' IN ('finalise_request','finalise_with_answers')
             AND q.account_id=f.account_id AND q.id=f.data->>'requestId'
             AND q.data->'request'->>'status'='completing' AND q.data->'request'->>'problem' IS DISTINCT FROM 'completion_failed'
           RETURNING q.account_id,q.id,q.data

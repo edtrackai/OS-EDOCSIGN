@@ -30,7 +30,7 @@ it.skipIf(!databaseUrl).each(kinds)('caps crash attempts for %s and records a te
     expect(row).toMatchObject({ attempt: limit + 1, tries: limit, failed: true, lease: null });
     expect(JSON.parse(row.error)).toMatchObject({ code: 'EJOB_LEASE_EXPIRED' });
     expect(await f.effects('success')).toBe(0);
-    expect(await f.effects('failure')).toBe(kind === 'finalise_request' ? 1 : 0);
+    expect(await f.effects('failure')).toBe(kind.startsWith('finalise_') ? 1 : 0);
     survivor.tick(kind);
     expect(await survivor.receive('done')).toMatchObject({ claimed: false });
   } finally { await f.close(); }

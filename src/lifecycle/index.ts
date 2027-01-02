@@ -10,7 +10,7 @@ import {
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, FinaliseJob, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -40,8 +40,8 @@ export interface Dependencies {
 export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNotifyOutcome'|'runFinalise'> & {
   runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal):Promise<void>;
   runNotifyOutcome(job:Extract<Job,{kind:'notify_outcome'}>,signal?:AbortSignal):Promise<void>;
-  runFinalise(job:Extract<Job,{kind:'finalise_request'}>,signal?:AbortSignal):Promise<void>;
-  recordCompletionFailed(job:Extract<Job,{kind:'finalise_request'}>):Promise<void>;
+  runFinalise(job:FinaliseJob,signal?:AbortSignal):Promise<void>;
+  recordCompletionFailed(job:FinaliseJob):Promise<void>;
   uploadDocument(caller:Caller,input:{filename:string;bytes:Uint8Array},answer?:import('../store/index.js').UploadAnswer):Promise<Document>;
 };
 export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,linkKey,baseUrl,accountStorageBytes=5120*1024*1024,accountEmailsPerDay=1000,proofSigner,pdfSigner}: Dependencies): AtomicSigningService {
@@ -84,7 +84,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     kind:'fan_out_event',accountId:r.accountId,event:{id:ids.next('event'),type,occurredAt,
       data:{requestId:r.request.id,status:r.request.status,signerId,metadata:r.request.metadata}},
   });
-  const job = (r: StoredRequest): Job => ({kind:'finalise_request',accountId:r.accountId,requestId:r.request.id});
+  const job = (r: StoredRequest): Job => ({kind:asksSigners(r.request.placement)?'finalise_with_answers':'finalise_request',accountId:r.accountId,requestId:r.request.id});
   const logFailure = (requestId: string, kind: string, error: unknown) => logger.error('signing_job_failed', {
     requestId, kind, code: error instanceof EsignError ? error.code : 'internal_error',
     ...(error instanceof EsignError&&!(error instanceof MailDeliveryError)?{}:{error}),

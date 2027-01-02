@@ -40,7 +40,7 @@ export function inputForm(view, call, draft, changed) {
   }
   function describe(row) {
     const box = row.boxes[0], printed = lines.filter(line => inside(line, box)).map(line => line.text).join(' ');
-    row.printed.textContent = printed && printed !== row.value().trim().replace(/\s+/g, ' ') ? 'Printed as: ' + printed : '';
+    row.printed.textContent = printed && printed.replace(/\s+/g, ' ') !== row.value().trim().replace(/\s+/g, ' ') ? 'Printed as: ' + printed : '';
   }
 
   /** Asks the service for the exact printed lines. One question at a time, and only the last answer counts. */

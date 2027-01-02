@@ -9,7 +9,7 @@ export interface WorkerDependencies {
   signing: Pick<SigningService, 'expireDue'> & {
     runInviteSigner: JobHandler<'invite_signer'>;
     runNotifyOutcome: JobHandler<'notify_outcome'>;
-    runFinalise: JobHandler<'finalise_request'>;
+    runFinalise: JobHandler<'finalise_request' | 'finalise_with_answers'>;
   };
   webhooks: {
     runFanOut: JobHandler<'fan_out_event'>;
@@ -26,7 +26,7 @@ export interface WorkerDependencies {
 }
 
 const mailKinds = ['invite_signer', 'notify_outcome'] as const;
-const processingKinds = ['finalise_request', 'fan_out_event'] as const;
+const processingKinds = ['finalise_request', 'finalise_with_answers', 'fan_out_event'] as const;
 const ordinaryKinds = [...mailKinds,...processingKinds] as const;
 const deliveryKinds = ['deliver_event'] as const;
 const SHUTDOWN_GRACE_MS = 20_000;
@@ -52,7 +52,8 @@ export function createWorker(deps: WorkerDependencies) {
     switch (job.kind) {
       case 'invite_signer': return signing.runInviteSigner(job, signal);
       case 'notify_outcome': return signing.runNotifyOutcome(job, signal);
-      case 'finalise_request': return signing.runFinalise(job, signal);
+      case 'finalise_request':
+      case 'finalise_with_answers': return signing.runFinalise(job, signal);
       case 'fan_out_event': return webhooks.runFanOut(job, signal);
       case 'deliver_event': return webhooks.runDelivery(job, signal);
     }

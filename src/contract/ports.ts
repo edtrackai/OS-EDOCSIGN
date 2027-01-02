@@ -282,8 +282,12 @@ export type Job =
   /** One job for each person, so a retry never emails the others again. Only for people who were contacted. */
   | { kind: 'notify_outcome'; accountId: string; requestId: string; signerId: string }
   | { kind: 'finalise_request'; accountId: string; requestId: string }
+  /** The same for a request with something that signers fill in. Versions before 0.8.0 would leave that out, and they never take a job with a name that they do not know. */
+  | { kind: 'finalise_with_answers'; accountId: string; requestId: string }
   | { kind: 'fan_out_event'; accountId: string; event: WebhookEvent }
   | { kind: 'deliver_event'; accountId: string; deliveryId: string; endpointId: string; event: WebhookEvent };
+
+export type FinaliseJob = Extract<Job, { kind: 'finalise_request' | 'finalise_with_answers' }>;
 
 export const JOB_ATTEMPT_LIMITS = { ordinary: 8, delivery: 10 } as const;
 
@@ -295,6 +299,7 @@ export const JOB_MAX_RUNTIME_SECONDS = {
   // A 25 MiB presented PDF, up to twenty signature images, PDF queue and sealing,
   // file writes and the completion transaction on a busy machine.
   finalise_request: 900,
+  finalise_with_answers: 900,
   // Up to twenty endpoints, each with several transactional statements.
   fan_out_event: 180,
   // Ten-second network budget plus the endpoint reads and signing preparation.
@@ -655,7 +660,7 @@ export interface SigningService {
   /** Worker entry points. Each is safe to run again after a crash. */
   runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>, signal?: AbortSignal): Promise<void>;
   runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal): Promise<void>;
-  runFinalise(job: Extract<Job, { kind: 'finalise_request' }>, signal?: AbortSignal): Promise<void>;
+  runFinalise(job: FinaliseJob, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
 }
 

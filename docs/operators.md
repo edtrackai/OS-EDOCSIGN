@@ -359,6 +359,8 @@ restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
 No version before 0.8.0 starts with its database. They would let somebody sign without the answers they were asked for. That is only checked when
 a service starts, so stop every old instance before you run the migration.
+An old instance that is left running can still let somebody sign without the answers, and then finishes that document for good without them,
+in the PDF and on its certificate. It leaves alone what was signed in version 0.8.0 with boxes to fill in: those documents wait until an instance of 0.8.0 runs.
 Version 0.4.0 starts with the database of 0.5.0, but it knows nothing of blanks and would send the form without the texts.
 Do not go back to it once a template has blanks.
 Version 0.5.0 starts with it too. It refuses the calls behind a "Send for signing" button (`start`), and everything that was made with them stays.

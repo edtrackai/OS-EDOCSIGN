@@ -64,14 +64,22 @@ export function layoutValues(blanks: readonly Blank[], input: Values): { values:
   return { values: Object.fromEntries(values), lines };
 }
 
+const tooManyMarks = /\p{M}{31}/u;
+/** In the form NFC one letter stands for at most this many UTF-16 units, such as ᾂ for α with three marks. */
+const mostUnits = 4;
+
 function layout(blanks: readonly (Blank & { maxLength?: number })[], input: Values, path: string) {
   const issues: ErrorIssue[] = [], lines: PrintedLine[] = [], values: [string, string][] = [];
   let left = LIMITS.printedChars;
   for (const { key, label, kind, required, size, symbol, maxLength, boxes } of blanks) {
     const wrong = (message: string) => { issues.push({ path: path + key, message }); };
     const given = Object.hasOwn(input, key) ? input[key]! : '', several = kind === 'lines';
+    const tooLong = () => { wrong(`${label} can have at most ${maxLength} letters`); };
+    // Putting thousands of accents on one letter in order takes seconds, and nobody else gets an answer meanwhile. So these two come before anything that does it.
+    if (maxLength !== undefined && given.trim().length > mostUnits * maxLength) { tooLong(); continue; }
+    if (tooManyMarks.test(given)) { wrong(`${label} has a letter with more than 30 accents or other marks`); continue; }
     // One typed letter can become three, and each of them can be printed as a code. The printed form is what the room was settled for.
-    if (maxLength !== undefined && (given.length > LIMITS.valueChars || answerLength(given) > maxLength)) { wrong(`${label} can have at most ${maxLength} letters`); continue; }
+    if (maxLength !== undefined && answerLength(given) > maxLength) { tooLong(); continue; }
     const checked = (several ? ValueTextSchema.lines : ValueTextSchema.line).safeParse(several ? given.replace(/\r\n?/g, '\n').replaceAll('\t', ' ') : given);
     if (!checked.success) { wrong(`${label}: ${several ? 'Use plain text' : 'Use plain text on one line'}`); continue; }
     const value = checked.data;
@@ -148,6 +156,12 @@ export function layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[]
   return { answers: Object.fromEntries(answers), ...(initials === undefined ? {} : { initials }), lines, issues };
 }
 
+/**
+ * For the sentences of the certificate only. A question or an answer could close the quotation marks around it and go on like a sentence
+ * of the service. So every sign that looks like a curly double quotation mark, also two single ones, is printed as a plain one.
+ */
+const quotable = (text: string) => text.replace(/[\u201c-\u201f\u02ba\u02dd\u02ee\u2033\u2036\u275d\u275e\u2e42\u301d-\u301f\uff02]|[\u2018-\u201b\u02b9\u02bb-\u02bd\u2032\u2035]{2}/g, '"');
+
 /** What the worker prints for the signers, and what the certificate says about it. */
 export interface FilledIn {
   lines: PrintedLine[];
@@ -168,13 +182,13 @@ export function filledIn({ placement, signers, evidence }: SealInput): FilledIn 
     for (const { page, x, y, size, text } of lines) all.lines.push({ page, x, y, size, text });
     const sentences = initials === undefined ? [] : [`Initials typed: “${initials}”`];
     for (const input of inputs) {
-      const answer = answers[input.key]!, asked = `“${input.label}”`;
+      const answer = answers[input.key]!, asked = `“${quotable(input.label)}”`;
       if (answer === true) all.crosses.push(...input.boxes);
       if (typeof answer === 'boolean' || !answer) { sentences.push(`Filled in for ${asked}: ${answer === true ? 'ticked' : answer === false ? 'not ticked' : 'left empty'}`); continue; }
       const printed = input.kind === 'date' ? dateText(answer) : input.kind === 'money' ? moneyText(answer, input.symbol) : undefined;
       const typed = answer.split('\n');
       // The question stands there once. Repeated for every line of a long answer, it could make a certificate that is never finished.
-      typed.forEach((line, index) => sentences.push(`${index ? `Line ${index + 1}` : `Filled in for ${asked}${typed.length > 1 ? ', line 1' : ''}`}: “${line}”${printed ? `, printed as “${printed}”` : ''}`));
+      typed.forEach((line, index) => sentences.push(`${index ? `Line ${index + 1}` : `Filled in for ${asked}${typed.length > 1 ? ', line 1' : ''}`}: “${quotable(line)}”${printed ? `, printed as “${printed}”` : ''}`));
     }
     all.sentences[signerId] = sentences;
   }

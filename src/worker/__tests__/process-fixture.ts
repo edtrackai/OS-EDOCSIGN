@@ -6,7 +6,7 @@ import pg from 'pg';
 import { EvidenceEventSchema, WebhookEventSchema, type Job, type StoredRequest } from '../../contract/index.js';
 import { database } from '../../store/__tests__/database.js';
 
-export const kinds = ['invite_signer', 'notify_outcome', 'finalise_request', 'fan_out_event', 'deliver_event'] as const;
+export const kinds = ['invite_signer', 'notify_outcome', 'finalise_request', 'finalise_with_answers', 'fan_out_event', 'deliver_event'] as const;
 
 export function makeJob(kind: Job['kind'], requestId: string): Job {
   const accountId = 'acc_' + 'a'.repeat(26);
@@ -18,7 +18,8 @@ export function makeJob(kind: Job['kind'], requestId: string): Job {
   switch (kind) {
     case 'invite_signer': return { kind, accountId, requestId, signerId, linkGeneration: 1 };
     case 'notify_outcome': return { kind, accountId, requestId, signerId };
-    case 'finalise_request': return { kind, accountId, requestId };
+    case 'finalise_request':
+    case 'finalise_with_answers': return { kind, accountId, requestId };
     case 'fan_out_event': return { kind, accountId, event };
     case 'deliver_event': return { kind, accountId, event, endpointId: 'whe_' + 'a'.repeat(26), deliveryId: 'dlv_' + 'a'.repeat(26) };
   }
@@ -92,12 +93,12 @@ export async function processFixture() {
       return worker;
     },
     async enqueue(job: Job, runAt?: string) {
-      if (job.kind === 'finalise_request') {
+      if (job.kind === 'finalise_request' || job.kind === 'finalise_with_answers') {
         await db.blobs.put(job.accountId, 'original', Buffer.from('a'));
         await db.blobs.put(job.accountId, 'presented', Buffer.from('a'));
       }
       await db.store.forAccount(job.accountId, async tx => {
-        if (job.kind === 'finalise_request') {
+        if (job.kind === 'finalise_request' || job.kind === 'finalise_with_answers') {
           const at = new Date().toISOString();
           const record: StoredRequest = {
             accountId: job.accountId,

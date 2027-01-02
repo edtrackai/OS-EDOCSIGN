@@ -2,7 +2,9 @@ import { expect, it } from 'vitest';
 import pg from 'pg';
 import { databaseUrl } from '../store/__tests__/database.js';
 import { deleteRecord } from '../store/index.js';
-import { ANSWERS_CONSENT_VERSION, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type SigningView, type SubmitSignatureInput } from '../contract/index.js';
+import { endFailedCommand } from '../cli/index.js';
+import { realIds } from '../lifecycle/index.js';
+import { ANSWERS_CONSENT_VERSION, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type SigningView, type SubmitSignatureInput } from '../contract/index.js';
 import { signFromLink } from '../../examples/outside-client/client.mjs';
 import { integration, until } from './integration-fixture.js';
 import { words } from '../office/__tests__/fixture.js';
@@ -43,7 +45,7 @@ async function fixture(env = {}) {
     };
     return { url: url.href, call, view, shown, sign };
   }
-  return { f, ...account, admin, document, create, link, close: async () => { await admin.end(); await f.close(); } };
+  return { f, service, ...account, admin, document, create, link, close: async () => { await admin.end(); await f.close(); } };
 }
 
 it.skipIf(!databaseUrl)('records what signers fill in, and shows it only to those who sign later', async () => {
@@ -126,6 +128,39 @@ it.skipIf(!databaseUrl).each([false, true])('prints everything into the finished
     expect(await left()).toBeGreaterThan(1);
     await deleteRecord(t.admin, t.accountId, 'request', made.id, 'Asked for', made.id, new Date().toISOString(), true);
     expect(await left()).toBe(0);
+  } finally { await t.close(); }
+}, 60_000);
+
+it.skipIf(!databaseUrl)('refuses answers that would take seconds to read, at once and in both calls', async () => {
+  const t = await fixture(), keys = Array.from({ length: LIMITS.blanks }, (_, n) => 'k' + n);
+  try {
+    await t.create({ signers: signers.slice(0, 1), placement: { mode: 'fields', fields: signature.slice(0, 1), inputs: keys.map((key, n) => input('ann', key, 'text', place(20 + n % 5 * 110, 20 + Math.floor(n / 5) * 25, 100))) } });
+    const ann = await t.link('ann'), text = 'a' + '\u0300'.repeat(4995) + '\u0327'.repeat(4995), answers = (count: number) => Object.fromEntries(keys.slice(0, count).map(key => [key, text]));
+    let start = performance.now();
+    expect(await ann.sign({ answers: answers(keys.length) })).toEqual(keys.map(key => 'answers.' + key).sort());
+    expect(performance.now() - start).toBeLessThan(1000);
+    // No more fit into the body of this call.
+    start = performance.now();
+    expect(JSON.parse((await ann.call('POST', '/answers', { answers: answers(12) })).text).issues).toHaveLength(12);
+    expect(performance.now() - start).toBeLessThan(500);
+  } finally { await t.close(); }
+}, 60_000);
+
+it.skipIf(!databaseUrl)('no older version can finish a document with answers, and a failed one is still found', async () => {
+  const t = await fixture();
+  try {
+    const made = await t.create({ signers: signers.slice(0, 1), placement: { mode: 'fields', fields: signature.slice(0, 1), inputs: [input('ann', 'note', 'text', place(20, 20))] } }), ann = await t.link('ann');
+    await t.f.stop(t.service); await t.f.start(false);
+    expect(await ann.sign({ answers: { note: 'x' } })).toBe('signed');
+    // Every name that version 0.7.0 knows and asks for.
+    const old = await t.f.db.store.system.claimJobs(100, 60, ['invite_signer', 'notify_outcome', 'finalise_request', 'fan_out_event', 'deliver_event']);
+    expect(old.filter(({ job }) => job.kind === 'finalise_request')).toEqual([]);
+    const [job] = await t.f.db.store.system.claimJobs(1, 60, ['finalise_with_answers']);
+    expect(job!.job).toMatchObject({ requestId: made.id });
+    await t.f.db.store.system.failClaim(job!.id, job!.attempt, 'failure', null);
+    expect((await t.client.getRequest(made.id)).problem).toBe('completion_failed');
+    await endFailedCommand(['end-failed', t.accountId, made.id, 'Over'], t.f.db.store, { now: () => new Date() }, realIds, () => {});
+    expect((await t.client.getRequest(made.id)).status).toBe('voided');
   } finally { await t.close(); }
 }, 60_000);
 

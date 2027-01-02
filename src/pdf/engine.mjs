@@ -979,7 +979,7 @@ async function certify(sealedSha256) {
   }
   write(`Sender name supplied with the request: ${certificateName(input.senderName)}`); write(`Statement accepted with the supplied name ${certificateName(statement.agreedBy)}`);
   write(statement.version); write(statement.text);
-  if (input.filledIn) write('Signers filled in some boxes themselves. It is listed with each signer, in quotation marks. Letters that cannot be printed stand there as codes. The service does not check whether it is true. Everybody was shown what people with an earlier place in the signing order had filled in. People with the same place in the order did not see what the others filled in.');
+  if (input.filledIn) write('Signers filled in some boxes themselves. What they filled in is listed with each signer, in quotation marks. Letters that cannot be printed stand there as codes. The service does not check whether it is true. Everybody was shown what people with an earlier place in the signing order had filled in. People with the same place in the order did not see what the others filled in.');
   for (const signer of input.signers) {
     write(`Signer name and email supplied with the request: ${certificateName(signer.name)} (${signer.email})`); write(`Signer ID: ${signer.signerId}`);
     const delivered = input.evidence.find(event => event.type === 'document_delivered' && event.signerId === signer.signerId && event.documentSha256 === input.presentedSha256 && Date.parse(event.occurredAt) <= Date.parse(signer.signedAt));

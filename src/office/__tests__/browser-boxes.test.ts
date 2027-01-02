@@ -331,10 +331,12 @@ check('boxes that touch each other stay apart on the signer’s page', async () 
     inputs: [{ signer: 'a', key: 'pets', label: 'Pets', kind: 'text', required: true, size: 11, boxes: [{ page: 1, x: 180, y: 340, width: 200, height: 20 }] }] } } as never);
   const page = await signer(await until(() => b.f.mailbox('boxes-touch@example.com')));
   const pets = page.getByRole('textbox', { name: 'Pets' });
-  await pets.fill('Two cats');
+  await pets.fill('Two    cats');
   await field(page, 'Your initials').fill('AF'); await field(page, 'Your initials').press('Tab');
   await until(async () => (await printed(page)).length === 2 || undefined);
   expect(await page.getByText('Printed as').count()).toBe(0);
+  // Four spaces take as much room as in the PDF. A browser would make one of them.
+  expect(await page.evaluate('[...document.querySelectorAll(\'.printed text\')].map(text => text.getNumberOfChars())')).toContain(11);
   // Only the text that is being changed goes away.
   await pets.pressSequentially('!');
   expect(await printed(page)).toEqual(['AF']);

@@ -39,11 +39,24 @@ it('counts the letters as they are printed, so the room that was settled is alwa
   expect(layoutAnswers(asked, [], { answers: { name: '\uFB2C'.repeat(11) } }, true).issues[0]!.message).toBe('“name” can have at most 30 letters');
 });
 
+it('refuses a letter with more marks than any language needs, before it does any work on them', () => {
+  const asked = [input('name', 'text', { boxes: [{ ...box, width: 800 }] })], message = (name: string) => layoutAnswers(asked, [], { answers: { name } }, true).issues[0]?.message;
+  expect(message('a' + '\u0300'.repeat(31))).toBe('“name” has a letter with more than 30 accents or other marks');
+  expect(message('a' + '\u0300'.repeat(30))).not.toContain('accents');
+  // Four units are one letter here, so 200 letters can arrive as 800 units.
+  expect(answerLength('α\u0313\u0300\u0345')).toBe(1);
+  const long = (times: number) => layoutAnswers([input('name', 'lines', { maxLength: 200, boxes: [{ ...box, width: 800, height: 400 }] })], [], { answers: { name: 'α\u0313\u0300\u0345'.repeat(times) } }, true).issues;
+  expect(long(200)).toEqual([]);
+  expect(long(201)[0]!.message).toBe('“name” can have at most 200 letters');
+});
+
 it('never prints more than 8 letters for each one that is counted, whatever it is', () => {
   let worst = 0;
   for (let code = 0; code <= 0x10ffff; code++) {
     if (code >= 0xd800 && code <= 0xdfff) continue;
     const letter = String.fromCodePoint(code), counted = letter.normalize('NFC').length;
+    // Nobody is refused for the way in which a keyboard writes a letter.
+    expect(letter.normalize('NFD').length / counted).toBeLessThanOrEqual(4);
     worst = Math.max(worst, formatValue(letter).length / counted);
   }
   expect(worst).toBe(8);
