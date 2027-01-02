@@ -183,8 +183,8 @@ test.skipIf(!databaseUrl)('a correction fills the same version in again and keep
 
     const newer = { ...values, address: '5 High Street', extras: 'No pets' };
     await refused(bob.call('createOfficeDraft', {}, correct(first, { values: newer })), 404, 'not_found');
-    // Refused before the texts are read, so that the answer says nothing about somebody else's draft.
-    await refused(bob.call('createOfficeDraft', {}, correct(first, { values: { rent: 'x' } })), 404, 'not_found');
+    // A manager can read the draft of somebody else but not correct it, and that is refused before the texts are read.
+    for (const wrong of [newer, { rent: 'x' }]) await refused(boss.call('createOfficeDraft', {}, correct(first, { values: wrong })), 404, 'not_found');
     await refused(ann.call('createOfficeTemplate', {}, { ...content, blanks: [{ ...blanks[1], boxes: [{ ...blanks[1]!.boxes[0], page: 9 }] }] }), 403, 'insufficient_scope');
     await refused(boss.call('createOfficeDraft', {}, correct(first, { values: newer })), 404, 'not_found');
     const other = await ann.ok('uploadOfficeDocument', {}, t.f.bytes);
