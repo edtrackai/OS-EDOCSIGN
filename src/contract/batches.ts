@@ -22,6 +22,8 @@ export interface StoredBatch {
   preparedBy: BatchActor;
   /** The newest confirmation. Its key or person must still be allowed to send when a row is made, and the evidence of each request names it. */
   confirmed: (BatchActor & { at: string; ip: string | null; userAgent: string | null; agreedBy: string }) | null;
+  /** The rows of which whoever prepared it was told that they had been sent before. */
+  sentBefore: number[];
   /** Why no row can be made at the moment, since when, and when it is tried again. */
   waiting: { reason: ErrorCode; since: string; until: string } | null;
   /** Why the service stopped it by itself, or null when a person did. */
@@ -84,8 +86,10 @@ export interface BatchTx {
   retryBatchRows(batchId: string, now: string): Promise<number>;
   /** What was used of the allowances of that day. */
   emailsUsed(day: string, addresses: readonly string[]): Promise<EmailsUsed>;
-  /** Rows with one of these fingerprints that were sent since then or are in a running batch. */
-  findSentRows(fingerprints: readonly string[], since: string): Promise<{ fingerprint: string; at: string }[]>;
+  /** Rows with one of these fingerprints that were sent since then or are in a running batch. Only in batches of this person, when one is named. */
+  findSentRows(fingerprints: readonly string[], since: string, personId?: string): Promise<{ fingerprint: string; at: string }[]>;
+  /** In the order of the rows. */
+  listFingerprints(batchId: string): Promise<string[]>;
 }
 
 /** Addresses are in small letters. */

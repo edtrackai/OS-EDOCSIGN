@@ -131,9 +131,10 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       const hits = new Map((await q('SELECT recipient,hits FROM esign.email_allowances WHERE day=$1 AND recipient=ANY($2::text[])', [day, ['', 'batches', 'reminders', ...names.keys()]])).rows.map(row => [row.recipient as string, row.hits as number]));
       return { account: hits.get('') ?? 0, batches: hits.get('batches') ?? 0, reminders: hits.get('reminders') ?? 0, addresses: new Map([...names].map(([name, address]) => [address, hits.get(name) ?? 0])) };
     },
-    async findSentRows(fingerprints, since) {
+    async listFingerprints(batchId) { return (await q('SELECT fingerprint FROM esign.batch_rows WHERE batch_id=$1 ORDER BY row', [batchId])).rows.map(({ fingerprint }) => fingerprint); },
+    async findSentRows(fingerprints, since, personId) {
       return (await q(`SELECT r.fingerprint,max(r.changed_at) AS at FROM esign.batch_rows r JOIN esign.batches x ON x.account_id=r.account_id AND x.id=r.batch_id
-        WHERE r.fingerprint=ANY($1::text[]) AND (r.state='sent' AND r.changed_at>=$2 OR r.state='waiting' AND x.data->>'state'='running') GROUP BY r.fingerprint`, [fingerprints, since]))
+        WHERE r.fingerprint=ANY($1::text[]) AND (r.state='sent' AND r.changed_at>=$2 OR r.state='waiting' AND x.data->>'state'='running') AND ($3::text IS NULL OR x.data->'preparedBy'->'person'->>'id'=$3) GROUP BY r.fingerprint`, [fingerprints, since, personId ?? null]))
         .rows.map(({ fingerprint, at }) => ({ fingerprint, at: new Date(at).toISOString() }));
     },
   };

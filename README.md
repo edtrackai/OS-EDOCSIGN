@@ -539,7 +539,8 @@ with the scope `requests:write`:
 - Batches use at most half of the account's daily email allowance, and together with reminders three quarters, so there is always room for a document that somebody sends by hand. The answer has `days`: how many documents go out on which day. A batch that needs more than 7 days is refused.
 - `POST /v1/batches/{batchId}/stop` stops it. What was sent before can still be signed. `/continue` needs the confirmation again, and sends only what did not go out: never a second document for a row.
 - A batch stops by itself when the key it was made with ends, when the person who confirmed it is removed here, or after 3 days in which nothing could be sent. A row that cannot be made is marked as failed with its reason, and the others go on.
-- `sentBefore` names the rows that were sent with the same texts in the last 30 days. Names, addresses and texts of a row are kept in the batch until 30 days after it was sent, or after the batch ended. The requests stay as always.
+- The evidence of each document has both times: when somebody confirmed the whole table, and when this document went out. The certificate prints both and does not say how many others there were.
+- `sentBefore` names the rows that were sent with the same texts in the last 30 days. In the office screens it counts only what the same person sent, except for a manager. Names, addresses and texts of a row are kept in the batch until 30 days after it was sent, or after the batch ended. The requests stay as always.
 
 ### A button on a record of your software
 

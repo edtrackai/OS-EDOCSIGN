@@ -53,6 +53,15 @@ it('makes the rows for the service, and names every problem once with the number
   expect(rowsFor(fields, choices, rows, new Set([4])).numbers).toEqual([2, 5]);
 });
 
+it('reads a large table without making anybody wait', () => {
+  const wide = fieldsOf({ roles: [template.roles[1]!], blanks: Array.from({ length: 48 }, (_, n) => ({ ...template.blanks[n % 2]!, key: 'k' + n })) });
+  const rows = Array.from({ length: 500 }, (_, n) => ({ row: n + 2, cells: ['Ada ' + n, 'ada@example.com', '25/02/2027', '1,250.50'] }));
+  const wanted = Object.fromEntries(wide.map((field, n) => [field.id, { column: n < 2 ? n : 2 + n % 2 }])), start = Date.now();
+  expect(rowsFor(wide, wanted, rows).rows[499]!.values).toMatchObject({ k0: '2027-02-25', k47: '1250.50' });
+  // Each column was read again for every row, which took more than 20 seconds.
+  expect(Date.now() - start).toBeLessThan(3000);
+});
+
 it('says in words when everything goes out and where it stands', () => {
   const day = (rows: number) => ({ rows, emails: rows });
   expect(daysText([day(1)], '05:00')).toBe('1 document goes out today.');

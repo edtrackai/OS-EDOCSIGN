@@ -53,7 +53,8 @@ it.skipIf(!databaseUrl)('the service sends a whole batch by itself, and no signe
     expect(certificate).toContain('Olga Office');
     // The sender's own evidence has it.
     const evidence = (await client.evidence(requestId)).map(event => EvidenceEventSchema.parse(event));
-    expect(evidence.filter(event => event.batch).map(({ type, batch }) => [type, batch])).toEqual(['created', 'sent'].map(type => [type, { id, row: 2, rows: 3 }]));
+    expect(evidence.filter(event => event.batch).map(({ type, batch }) => [type, batch])).toEqual(['created', 'sent'].map(type => [type, { id, row: 2, rows: 3, confirmedAt: expect.any(String) }]));
+    expect(certificate).toContain(`Time of acceptance: ${evidence.find(event => event.batch)!.batch!.confirmedAt} UTC`);
     // One document alone was not sent together with others.
     await send(1, 'alone');
     expect((await finish('alone0')).certificate).not.toContain('Sent together');

@@ -641,7 +641,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     planBatchRow:(c,batch,content,tx)=>planFilling(tx,c,batchRow(batch,content),true),
     async sendBatchRow(c,batch,row,content,o,tx,filled){
       const {version,statement:text}=SENDER_CONFIRMATION_MANY;
-      const r=await fromTemplate(tx,c,o,batchRow(batch,content),{version,text,agreedBy:required(batch.confirmed,'invalid_state').agreedBy},filled,{batch:{id:batch.id,row,rows:batch.rows}});
+      const confirmed=required(batch.confirmed,'invalid_state');
+      const r=await fromTemplate(tx,c,o,batchRow(batch,content),{version,text,agreedBy:confirmed.agreedBy},filled,{batch:{id:batch.id,row,rows:batch.rows,confirmedAt:confirmed.at}});
       await send(tx,r,c,o,{capacityChecked:true});
       return r.request.id;
     },

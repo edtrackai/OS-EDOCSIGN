@@ -95,6 +95,10 @@ const END_SIGN_INS = `UPDATE esign.office_sessions SET data=data||jsonb_build_ob
   UPDATE esign.sign_in_codes SET data=data||jsonb_build_object('endedAt',n.at) FROM (SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at) n WHERE data->>'endedAt' IS NULL;
   UPDATE esign.members SET data=data||'{"setup":null}' WHERE data->'setup'<>'null'`;
 
+/** Nobody knows what went out of these after the backup, so none goes on by itself. A start without sending does the same for a database that was restored by hand. */
+const STOP_BATCHES = `UPDATE esign.batches SET data=data||jsonb_build_object('state','stopped','round',(data->>'round')::int+1,'waiting',null,'stoppedFor','restored','endedAt',n.at,'history',data->'history'||jsonb_build_object('action','stopped','at',n.at))
+  FROM (SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at) n WHERE data->>'state'='running'`;
+
 /** For a database that was restored by hand. `migrateDatabase` does it for one that a restore put beside the live one. */
 export const endSignIns = () => withAdmin(async client => { await client.query(END_SIGN_INS); });
 
@@ -103,7 +107,7 @@ export const migrateDatabase = (name?: string) => withAdmin(async client => {
   if (version !== null && version > SCHEMA_VERSION) throw new CommandError('This database was made by a newer version of the service');
   await migrate(client, serviceDatabaseRole(process.env.DATABASE_URL));
   // A job that was being worked on when a backup was made would wait ten minutes for a worker that is not there any more.
-  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL; ' + END_SIGN_INS);
+  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL; ' + END_SIGN_INS + ';' + STOP_BATCHES);
 }, name);
 
 export const listDatabases = () => withSuperuser(async client => (await client.query<{ name: string; bytes: string }>(
@@ -163,14 +167,14 @@ export async function waiting(database?: string): Promise<string[]> {
       CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
       WHERE ${DUE_REMINDERS} AND person->>'id'=s->>'signerId'
       ) waiting ORDER BY due,id,email LIMIT 21`)).rows;
-    // They were stopped when the service started without sending. Only the person who sent them can let them go on.
-    const batches = (await client.query<{ name: string; person: string | null; rows: number; waiting: number }>(`SELECT v.data->>'name' AS name,coalesce(b.data->'confirmed'->>'agreedBy',b.data->'confirmed'->'person'->>'name') AS person,(b.data->>'rows')::int AS rows,
+    // The restore stopped the ones from before it. Somebody can have sent another one since then.
+    const batches = (await client.query<{ name: string; person: string | null; rows: number; waiting: number; running: boolean }>(`SELECT b.data->>'state'='running' AS running,v.data->>'name' AS name,coalesce(b.data->'confirmed'->>'agreedBy',b.data->'confirmed'->'person'->>'name') AS person,(b.data->>'rows')::int AS rows,
       (SELECT count(*)::int FROM esign.batch_rows r WHERE r.account_id=b.account_id AND r.batch_id=b.id AND r.state='waiting') AS waiting
       FROM esign.batches b LEFT JOIN esign.template_versions v ON v.account_id=b.account_id AND v.template_id=b.data->'template'->>'id' AND v.version=(b.data->'template'->>'version')::int
-      WHERE b.data->>'state'='stopped' AND b.data->>'stoppedFor'='restored' ORDER BY b.data->>'createdAt',b.id`)).rows;
+      WHERE b.data->>'state'='running' OR b.data->>'state'='stopped' AND b.data->>'stoppedFor'='restored' ORDER BY b.data->>'createdAt',b.id`)).rows;
     for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${{ invite_signer: 'invitation', remind_signer: 'reminder' }[kind] ?? 'result'} to ${printable(email)}: ${printable(title)}`);
     if (people.length > 20) lines.push('  and more');
-    for (const { name, person, rows, waiting } of batches) lines.push(`  stopped: ${printable(name)} to many people, by ${printable(person)}: ${waiting} of ${plural(rows, 'document')} not sent. Only this person or software can send the rest.`);
+    for (const { name, person, rows, waiting, running } of batches) lines.push(running ? `  ${plural(waiting, 'document')} of ${printable(name)} to many people, by ${printable(person)}: they go out by themselves, one after another` : `  stopped: ${printable(name)} to many people, by ${printable(person)}: ${waiting} of ${plural(rows, 'document')} not sent. Only this person or software can send the rest.`);
     return lines;
   }, database);
 }

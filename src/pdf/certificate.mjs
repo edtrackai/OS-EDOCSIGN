@@ -230,6 +230,9 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   text('Sender name supplied with the request', name(input.senderName));
   text('Account recorded by the service', name(input.account.name));
   text('Statement accepted with the supplied name', name(statement.agreedBy));
+  // A document of a batch can go out days after the sender confirmed it.
+  const confirmedAt = input.evidence.find(event => event.statement === statement)?.batch?.confirmedAt;
+  if (confirmedAt) fact('Statement accepted', readable(confirmedAt));
   if (input.sentTogether) write('note', 'Sent together with other documents, by one confirmation of the sender.');
   fact('Signatures', count === 1 ? 'The only signer has signed' : `All ${count} signers have signed`);
   fact('Last signature recorded by the service', readable(input.allSignedAt));
@@ -310,6 +313,7 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   for (const [index, event] of input.evidence.entries()) if (event.statement) together(() => {
     write('record', `Event ${index + 1}: ${event.statement === statement ? 'statement accepted for the sender' : event.signerId ? `statement accepted by signer ${numbers.get(event.signerId)}` : 'statement accepted'}`);
     detail('Name recorded with acceptance', name(event.statement.agreedBy));
+    if (event.batch) detail('Time of acceptance', `${event.batch.confirmedAt} UTC`);
     detail('Version', event.statement.version);
     quote('small', quoted(event.statement.text));
   });

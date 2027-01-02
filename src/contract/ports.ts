@@ -227,7 +227,7 @@ export interface StoredRequest {
   /** The earliest `nextAt` of all signers, for the regular look at what is due. The store writes it. */
   remindAt?: string;
   /** The batch that made it, and which of its rows this is. */
-  batch?: { id: string; row: number; rows: number };
+  batch?: { id: string; row: number; rows: number; confirmedAt: string };
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
   placementTokenHash: string | null;

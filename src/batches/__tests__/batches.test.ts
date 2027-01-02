@@ -47,6 +47,9 @@ test.skipIf(!databaseUrl)('each row becomes one ordinary document, in the name o
     // The same people with the same texts again is only pointed out.
     await f.templates.setArchived(f.caller, f.template.id, false);
     expect((await f.prepare(olga, [f.row(9), f.row(2)])).sentBefore).toEqual([{ row: 2, at: f.now().toISOString() }]);
+    // A sender learns nothing about a colleague. A manager and the software see everything of the account.
+    expect((await f.prepare(f.person('sam'), [f.row(2)])).sentBefore).toEqual([]);
+    for (const by of [f.person('max', 'manager'), f.caller]) expect((await f.prepare(by, [f.row(2)])).sentBefore).toHaveLength(1);
     f.advance(31 * DAY);
     expect((await f.prepare(olga, [f.row(2)])).sentBefore).toEqual([]);
     expect(f.errors).toEqual([]);
@@ -242,5 +245,29 @@ test.skipIf(!databaseUrl)('a batch that lost its work is found again, and never 
     }
     await f.work();
     expect([await f.made(batch.id), await f.made(quiet.id)]).toEqual([[1, 2, 3], []]);
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('the same table that is open twice is only sent once, unless the person was told', async () => {
+  const f = await batchFixture();
+  try {
+    const olga = f.person('olga'), confirm = ({ batch }: Awaited<ReturnType<typeof f.prepare>>) => f.batches.confirm(olga, batch.id, { contentSha256: batch.contentSha256, confirmedBy: 'Olga Office' }, origin);
+    const tabs = [await f.prepare(olga, f.rows(3)), await f.prepare(olga, [f.row(3), f.row(4)])];
+    // Both get as far as they can before either may start.
+    await f.query('BEGIN');
+    await f.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.batch:' || $1,0))", [f.accountId]);
+    const started = Promise.allSettled(tabs.map(confirm));
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    await f.query('COMMIT');
+    const both = await started;
+    expect(both.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((both.find(({ status }) => status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'invalid_state', issues: [{ message: expect.stringContaining('One of these documents was sent with the same texts since') }] });
+    await f.work();
+    const late = tabs[both.findIndex(({ status }) => status === 'rejected')]!;
+    await expect(confirm(late)).rejects.toMatchObject({ code: 'invalid_state' });
+    // Whoever checks again sees it, and can then decide to send it once more.
+    const told = await f.prepare(olga, [f.row(3)]);
+    expect(told.sentBefore).toHaveLength(1);
+    expect((await confirm(told)).state).toBe('running');
   } finally { await f.close(); }
 }, 60_000);

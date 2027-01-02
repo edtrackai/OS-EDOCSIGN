@@ -174,7 +174,9 @@ it('signs everybody out of a database that comes back, and leaves the one in use
     for (const table of ['office_sessions', 'sign_ins', 'sign_in_codes']) await client.query(`INSERT INTO esign.${table} VALUES('acc_in','open','{"endedAt":null}'),('acc_in','over','{"endedAt":"2026-12-01T00:00:00.000Z"}')`);
     await client.query(`INSERT INTO esign.members VALUES('acc_in','mem_new','{"setup":{"triesLeft":5}}'),('acc_in','mem_old','{"setup":null}')`);
     await client.query(`INSERT INTO esign.passkeys VALUES('acc_in','psk_1','{"credentialId":"x","removedAt":null}')`);
+    await client.query(`INSERT INTO esign.batches VALUES('acc_in','bat_runs','{"state":"running","round":2,"waiting":{"reason":"email_limit"},"history":[{"action":"confirmed"}]}'),('acc_in','bat_done','{"state":"finished","round":1}')`);
   }, name);
+  const batches = (name: string) => withAdmin(async client => (await client.query('SELECT data FROM esign.batches ORDER BY id DESC')).rows.map(({ data }) => data), name);
   const open = (name: string) => withAdmin(async client => {
     const counts = await client.query(`SELECT (SELECT count(*)::int FROM (SELECT data FROM esign.office_sessions UNION ALL SELECT data FROM esign.sign_ins UNION ALL SELECT data FROM esign.sign_in_codes) s WHERE data->>'endedAt' IS NULL) AS open,
       (SELECT count(*)::int FROM esign.members WHERE data->'setup'<>'null') AS setup, (SELECT count(*)::int FROM esign.passkeys WHERE data->>'removedAt' IS NULL) AS devices`);
@@ -188,12 +190,16 @@ it('signs everybody out of a database that comes back, and leaves the one in use
   expect(Math.abs(Date.parse(ends[0].at) - Date.now())).toBeLessThan(60_000);
   expect(ends[0].at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   expect(ends[1].at).toBe('2026-12-01T00:00:00.000Z');
+  // What was being sent to many people stops here already, so it does not depend on a first start without sending.
+  const at = expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  expect(await batches(incoming)).toEqual([{ state: 'stopped', round: 3, waiting: null, stoppedFor: 'restored', endedAt: at, history: [{ action: 'confirmed' }, { action: 'stopped', at }] }, { state: 'finished', round: 1 }]);
   // An ordinary upgrade signs nobody out.
   await migrateDatabase();
   expect(await open(live)).toEqual({ open: 3, setup: 1, devices: 1 });
+  expect((await batches(live))[0].state).toBe('running');
   await endSignIns();
   expect(await open(live)).toEqual({ open: 0, setup: 0, devices: 1 });
-  await withAdmin(client => client.query("DELETE FROM esign.members; DELETE FROM esign.passkeys; DELETE FROM esign.sign_ins; DELETE FROM esign.sign_in_codes; DELETE FROM esign.office_sessions; DELETE FROM esign.accounts WHERE id='acc_in'"));
+  await withAdmin(client => client.query("DELETE FROM esign.batches; DELETE FROM esign.members; DELETE FROM esign.passkeys; DELETE FROM esign.sign_ins; DELETE FROM esign.sign_in_codes; DELETE FROM esign.office_sessions; DELETE FROM esign.accounts WHERE id='acc_in'"));
   await prepareDatabase(incoming, true);
   await migrateDatabase(incoming);
 });

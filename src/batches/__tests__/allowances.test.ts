@@ -16,7 +16,7 @@ const single = (f: Fixture, email: string) => f.signing.createRequest(f.caller, 
 test.skipIf(!databaseUrl)('on a day when a batch and reminders took all they may, the single document of a person still goes out', async () => {
   const f = await batchFixture({ emails: 20 });
   try {
-    const batch = await f.run(f.caller, f.rows(7));
+    const batch = await f.run(f.caller, f.rows(7)), confirmedAt = f.now().toISOString();
     await f.work();
     // Half of 20, two for each document.
     expect(await f.made(batch.id)).toHaveLength(5);
@@ -33,6 +33,10 @@ test.skipIf(!databaseUrl)('on a day when a batch and reminders took all they may
     f.advance(DAY); await f.due(); await f.work();
     const { batch: after } = await f.batches.get(f.caller, batch.id);
     expect([await f.made(batch.id), after.state, after.waiting]).toEqual([[1, 2, 3, 4, 5, 6, 7], 'finished', null]);
+    // The evidence of a document that went out a day later says both: when it went out, and when somebody confirmed it.
+    const [{ request_id: late }] = await f.query("SELECT request_id FROM esign.batch_rows WHERE row=7") as [{ request_id: string }], events = await f.signing.listEvidence(f.caller, late);
+    expect(events.filter(event => event.batch).map(({ type, occurredAt, batch: part }) => [type, occurredAt, part])).toEqual(['created', 'sent'].map(type => [type, f.now().toISOString(), { id: batch.id, row: 7, rows: 7, confirmedAt }]));
+    expect(confirmedAt < f.now().toISOString()).toBe(true);
   } finally { await f.close(); }
 }, 60_000);
 
@@ -67,7 +71,7 @@ test.skipIf(!databaseUrl)('ten batches are sent at the same time at most, and a 
   const f = await batchFixture();
   try {
     const made: StoredBatch[] = [];
-    for (let n = 0; n < 12; n++) made.push((await f.prepare(f.caller, f.rows(1))).batch);
+    for (let n = 0; n < 12; n++) made.push((await f.prepare(f.caller, [f.row(n + 1)])).batch);
     const confirm = (batch: StoredBatch) => f.batches.confirm(f.caller, batch.id, { contentSha256: batch.contentSha256, confirmedBy: 'Olga Office' }, origin);
     for (const batch of made.slice(0, 9)) await confirm(batch);
     // Two at the same moment for the last place.

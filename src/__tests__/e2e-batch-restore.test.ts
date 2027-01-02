@@ -49,7 +49,13 @@ it.skipIf(!databaseUrl)('after a restore no batch goes on by itself, and somebod
     service = await f.start();
     await new Promise(resolve => setTimeout(resolve, 3000));
     expect([to(), (await client.listRequests()).data.length]).toEqual([[], 5]);
+    // One that somebody sent while nothing may go out does go on, so it is in the list too.
+    await f.stop(service);
+    service = await f.start(true, undefined, true);
     await client.continueBatch(batch.id, senderConfirmation);
+    expect((await waiting()).at(-1)).toBe('  3 documents of Yearly letter to many people, by Olga Office: they go out by themselves, one after another');
+    await f.stop(service);
+    service = await f.start();
     await until(async () => (await now()).status === 'finished' && f.mail.length >= 3 || undefined);
     // Whoever had it before the backup gets nothing again.
     expect(to()).toEqual(people(5, 6, 7));

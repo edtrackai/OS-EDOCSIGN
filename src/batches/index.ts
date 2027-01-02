@@ -90,6 +90,11 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     if (issueCount) throw new EsignError('invalid_request', { issues, issueCount });
     return found;
   };
+  /** Rows that went out before with the same texts, counted from 1. A sender does not learn what a colleague sent. */
+  const findSentBefore = async (tx: AccountTx, { person }: Caller, fingerprints: readonly string[]) => {
+    const before = new Map((await tx.findSentRows(fingerprints, new Date(time() - 30 * DAY).toISOString(), person?.role === 'sender' ? person.id : undefined)).map(row => [row.fingerprint, row.at]));
+    return fingerprints.flatMap((each, index) => before.has(each) ? [{ row: index + 1, at: before.get(each)! }] : []);
+  };
   /** Refuses what could never go out, or would take too long or too much room. */
   const admit = async (tx: AccountTx, caller: Caller, settings: Pick<StoredBatch, 'senderName' | 'expiresInDays' | 'remindEveryDays'>, { use, made, pdfBytes }: Loaded, { contents, fingerprints }: Checked) => {
     const recipients = contents.map(row => row.people.map(({ email }) => email)), at = now();
@@ -98,10 +103,10 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     if (plan.refused) throw refuse(plan.refused === 'address' ? 'One address is in this row more often than it may get emails from batches in a day.' : 'This row needs more emails than batches may send in a day. Ask the operator for a larger allowance.', `rows.${plan.row}`);
     const needed = storageNeeded({ rows: contents.length, signers: made.roles.length, pdfBytes, filled: !!made.blanks?.length });
     if (accountStorageBytes && await tx.storageUsed() + needed > accountStorageBytes) throw new EsignError('storage_limit');
-    const before = new Map((await tx.findSentRows(fingerprints, new Date(Date.parse(at) - 30 * DAY).toISOString())).map(row => [row.fingerprint, row.at]));
+    const sentBefore = await findSentBefore(tx, caller, fingerprints);
     const batch: StoredBatch = { id: ids.next('batch'), accountId: caller.accountId, state: 'checked', round: 0, template: use, rows: contents.length,
-      contentSha256: createHash('sha256').update(canonical([use, settings, contents])).digest('hex'), ...settings, preparedBy: actorOf(caller), confirmed: null, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [] };
-    return { batch, days: plan.days, sentBefore: fingerprints.flatMap((each, index) => before.has(each) ? [{ row: index + 1, at: before.get(each)! }] : []) };
+      contentSha256: createHash('sha256').update(canonical([use, settings, contents])).digest('hex'), ...settings, preparedBy: actorOf(caller), sentBefore: sentBefore.map(({ row }) => row), confirmed: null, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [] };
+    return { batch, days: plan.days, sentBefore };
   };
   const save = (tx: AccountTx, batch: StoredBatch, { contents, fingerprints }: Checked) => tx.insertBatch(batch, contents.map((content, index) => ({ content, fingerprint: fingerprints[index]! })));
   const stillThere = async (tx: AccountTx, id: string) => { if ((await tx.getTemplate({ id }, 'use'))?.archived !== false) throw new EsignError('template_archived'); };
@@ -154,6 +159,10 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
       // Pressed twice, or the first answer was lost.
       if (batch.state !== 'checked') return batch;
       await stillThere(tx, batch.template.id);
+      // The same table can be open twice. Waits for a start that is not saved yet, and then sees it.
+      await tx.assertBatchStart(BATCH_LIMITS.running);
+      const seen = new Set(batch.sentBefore), newer = (await findSentBefore(tx, caller, await tx.listFingerprints(id))).filter(({ row }) => !seen.has(row)).length;
+      if (newer) throw refuse(`${newer === 1 ? 'One of these documents was' : newer + ' of these documents were'} sent with the same texts since you checked the table. Nothing was sent now. Go back and check it again.`, 'rows', 'invalid_state');
       return start(tx, batch, 'confirmed', caller, confirmedBy, origin);
     }),
     stop: (caller, id) => change(caller, id, async (tx, batch) => {

@@ -32,7 +32,8 @@ export function wayOf({ kind }, choice, rows) {
   const cells = rows.map(({ cells }) => cells[choice.column]).filter(cell => cell.trim());
   return kind === 'date' ? dateOrder(cells) : amountStyle(cells);
 }
-export const ways = { date: { dmy: 'The day comes first, as in 31/01/2027', mdy: 'The month comes first, as in 01/31/2027' }, money: { point: 'A point before the pennies, as in 1,250.50', comma: 'A comma before the pennies, as in 1.250,50' } };
+const written = { date: { dmy: 'The day comes first, as in 31/01/2027', mdy: 'The month comes first, as in 01/31/2027' }, money: { point: 'A point before the pennies, as in 1,250.50', comma: 'A comma before the pennies, as in 1.250,50' } };
+export { written as ways };
 /** How one cell is read, as the text that goes into the document or as a `problem`. An empty cell is an empty text. */
 export function readCell({ kind, symbol }, cell, way) {
   if (kind === 'lines') return { value: cell };
@@ -65,14 +66,14 @@ export function missingChoice(fields, choices, rows) {
  * A cell that cannot be read is a problem, and goes along as it is, so that the service names everything else in one go.
  */
 export function rowsFor(fields, choices, rows, leftOut = new Set()) {
-  const used = rows.filter(({ row }) => !leftOut.has(row)), problems = [];
+  const used = rows.filter(({ row }) => !leftOut.has(row)), problems = [], ways = new Map(fields.map(field => { const choice = choices[field.id], proof = wayOf(field, choice, rows); return [field.id, ['either', 'same'].includes(proof) ? choice.way ?? Object.keys(written[field.kind])[0] : proof]; }));
   const made = used.map(({ row, cells }) => {
     const people = new Map(), values = {};
     for (const field of fields) {
       const choice = choices[field.id];
       if (choice.empty) continue;
-      const fixed = choice.same !== undefined, cell = fixed ? choice.same : cells[choice.column], proof = wayOf(field, choice, rows);
-      const { value = cell, problem } = fixed && field.kind === 'date' ? { value: cell } : readCell(field, cell, ['either', 'same'].includes(proof) ? choice.way ?? Object.keys(ways[field.kind])[0] : proof);
+      const fixed = choice.same !== undefined, cell = fixed ? choice.same : cells[choice.column];
+      const { value = cell, problem } = fixed && field.kind === 'date' ? { value: cell } : readCell(field, cell, ways.get(field.id));
       if (problem) problems.push({ row, field: field.id, text: field.label + ': ' + problem + (cell.trim() ? ' (“' + cell.trim().slice(0, 60) + '”)' : '') });
       if (field.part) people.set(field.role, { ...people.get(field.role), role: field.role, [field.part]: value });
       else if (value) values[field.blank] = value;

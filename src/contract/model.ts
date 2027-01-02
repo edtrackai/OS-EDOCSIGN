@@ -1244,8 +1244,9 @@ export const EvidenceEventSchema = z.object({
   reason: z.string().nullable(),
   /** Only for `created`, and only when the request was made from a template. */
   template: TemplateRecordSchema.optional(),
-  /** Only for `created` and `sent`, and only when the request is one row of a batch. Signers never see it, and the certificate does not print it. */
-  batch: z.object({ id: idSchema('batch'), row: z.number().int().positive(), rows: z.number().int().positive() }).optional(),
+  /** Only for `created` and `sent`, and only when the request is one row of a batch. The one confirmation was about all `rows`, at
+   * `confirmedAt`, and `occurredAt` is when this document was made or sent, which can be days later. Signers never see it. The certificate prints only the time. */
+  batch: z.object({ id: idSchema('batch'), row: z.number().int().positive(), rows: z.number().int().positive(), confirmedAt: IsoInstantSchema }).optional(),
   /** Only for `completed`, and only when the service put a digital signature into the finished PDFs: the certificate that it is from. */
   signingCertificate: z.object({subject:z.string(),issuer:z.string(),serialNumber:z.string(),sha256:Sha256Schema}).optional(),
 }).superRefine((event,ctx)=>{

@@ -14,7 +14,7 @@ async function setup() {
   const account = async () => { const id = realIds.next('account'); await db.store.system.insertAccount({ id, name: 'Account', createdAt: at }); return id; };
   const insert = async (accountId: string, names = ['ada', 'bob'], extra: Partial<StoredBatch> = {}) => {
     const actor = { apiKeyId: realIds.next('apiKey') }, batch: StoredBatch = { id: realIds.next('batch'), accountId, state: 'checked', round: 0, template: { id: realIds.next('template'), version: 1 }, rows: names.length, contentSha256: 'x', senderName: 'Sender',
-      preparedBy: actor, confirmed: { ...actor, at, ip: null, userAgent: null, agreedBy: 'Sender' }, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [], ...extra };
+      preparedBy: actor, sentBefore: [], confirmed: { ...actor, at, ip: null, userAgent: null, agreedBy: 'Sender' }, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [], ...extra };
     await db.store.forAccount(accountId, tx => tx.insertBatch(batch, names.map(name => ({ content: content(name), fingerprint: 'f-' + name }))));
     return batch;
   };
@@ -38,7 +38,7 @@ test.skipIf(!databaseUrl)('one company never reaches the batches and rows of ano
       expect([await tx.getBatch(mine.id), await tx.getBatchRow(mine.id, 2), await tx.nextBatchRow(mine.id)]).toEqual([mine, { row: 2, state: 'waiting', requestId: null, reason: null, content: content('bob') }, 1]);
     });
     await expect(db.store.forAccount(a, tx => tx.insertBatch(theirs, []))).rejects.toThrow('Account mismatch');
-    const row = { id: mine.id, row: 1, rows: 2 };
+    const row = { id: mine.id, row: 1, rows: 2, confirmedAt: at };
     await request(a, row).save();
     await expect(request(a, row).save()).rejects.toMatchObject({ code: '23505', constraint: 'requests_batch_idx' });
     // Any other row, and any number of requests without a batch.
@@ -65,7 +65,7 @@ test.skipIf(!databaseUrl)('a row that was sent keeps no names and texts, and onl
   const { db, admin, account, insert, request, close } = await setup();
   try {
     const a = await account(), batch = await insert(a, ['ada', 'bob', 'cleo', 'dan', 'eve', 'fay'], { state: 'running' });
-    const made = [1, 2, 3].map(row => request(a, { id: batch.id, row, rows: 6 }, row === 3 ? 'voided' : 'in_progress'));
+    const made = [1, 2, 3].map(row => request(a, { id: batch.id, row, rows: 6, confirmedAt: at }, row === 3 ? 'voided' : 'in_progress'));
     for (const each of made) await each.save();
     await admin.query('INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,$2,$3,now())', [a, 'j', { kind: 'invite_signer', accountId: a, requestId: made[1]!.id }]);
     await db.store.forAccount(a, async tx => {
@@ -114,7 +114,7 @@ test.skipIf(!databaseUrl)('names, addresses and fingerprints go when their time 
 test.skipIf(!databaseUrl)('an operator deletes a batch with its rows, and a deleted request leaves no fingerprint behind', async () => {
   const { db, admin, account, insert, request, close } = await setup();
   try {
-    const a = await account(), batch = await insert(a, ['ada', 'bob'], { state: 'running' }), other = await insert(a), made = request(a, { id: batch.id, row: 1, rows: 2 }, 'voided');
+    const a = await account(), batch = await insert(a, ['ada', 'bob'], { state: 'running' }), other = await insert(a), made = request(a, { id: batch.id, row: 1, rows: 2, confirmedAt: at }, 'voided');
     await made.save();
     await db.store.forAccount(a, async tx => { await tx.endBatchRow(batch.id, 1, { state: 'sent', requestId: made.id }, at); await tx.enqueue({ kind: 'send_batch_row', accountId: a, batchId: batch.id, row: 2, round: 0 }); });
     const remove = (kind: 'batch' | 'request', id: string, accountId = a) => deleteRecord(admin, accountId, kind, id, 'Asked for', id, at);
