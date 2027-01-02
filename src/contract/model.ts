@@ -375,7 +375,8 @@ export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 
 export const CreateOfficeSessionSchema = z
   .object({
-    person: OfficePersonSchema,
+    /** An email address of `null` is the same as none. */
+    person: OfficePersonSchema.extend({ email: OfficePersonSchema.shape.email.nullable() }).strict(),
     role: OfficeRoleSchema.default('sender'),
     /** Saved with every request made in this session, and sent back in webhooks. */
     metadata: MetadataSchema.default({}),

@@ -28,7 +28,8 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
   });
 
   return {
-    async create(caller, { person, role, metadata }) {
+    async create(caller, { person: { email, ...who }, role, metadata }) {
+      const person = email ? { ...who, email } : who;
       if (caller.person || !caller.scopes.includes('sessions:create') ||
           (role === 'manager' && !caller.scopes.includes('sessions:create_manager'))) throw new EsignError('insufficient_scope');
       const code = randomBytes(32).toString('base64url');

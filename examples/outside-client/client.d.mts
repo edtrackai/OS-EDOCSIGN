@@ -14,7 +14,7 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
   saveAccount(reference: string, name: string): Promise<CustomerAccount>;
-  createOfficeLink(person: { id: string; name: string; email?: string }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
+  createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
   endOfficeSessions(personId: string): Promise<unknown>;
   addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
   listWebhooks(): Promise<WebhookEndpoint[]>;

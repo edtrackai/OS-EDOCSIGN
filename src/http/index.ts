@@ -72,8 +72,12 @@ const personKey = (caller: c.Caller) => caller.person && caller.accountId + ':' 
 async function withUploadSlot(req: Request, res: Response, caller: c.Caller, office: OfficeUploadLimits, work: () => Promise<void>) {
   if (res.destroyed) return;
   const { accountId } = caller, person = personKey(caller);
-  const count = accountUploads.get(accountId) ?? 0;
-  if (activeUploads >= 8 || count >= 3 ||
+  const uploads = (key: string) => accountUploads.get(key) ?? 0;
+  const count = uploads(accountId);
+  // The key of a product may not fill all places either, whatever number of customers it names.
+  const product = caller.keyAccountId && 'product:' + caller.keyAccountId;
+  const places = product ? [accountId, product] : [accountId];
+  if (activeUploads >= 8 || count >= 3 || (product && uploads(product) >= 5) ||
       (person !== undefined && (activeUploads >= office.total || count >= office.perAccount || personUploads.has(person)))) {
     // A browser only sees the answer when the connection stays open while it finishes sending. The rule for
     // unread bodies in the server allows that for a short time, and only while the data keeps coming.
@@ -84,7 +88,7 @@ async function withUploadSlot(req: Request, res: Response, caller: c.Caller, off
     throw new c.EsignError('unavailable');
   }
   activeUploads++;
-  accountUploads.set(accountId, count + 1);
+  for (const key of places) accountUploads.set(key, uploads(key) + 1);
   if (person !== undefined) personUploads.add(person);
   let workEnded = false;
   let responseEnded = false;
@@ -94,9 +98,10 @@ async function withUploadSlot(req: Request, res: Response, caller: c.Caller, off
     res.off('close', endResponse);
     activeUploads--;
     if (person !== undefined) personUploads.delete(person);
-    const remaining = accountUploads.get(accountId)! - 1;
-    if (remaining) accountUploads.set(accountId, remaining);
-    else accountUploads.delete(accountId);
+    for (const key of places) {
+      if (uploads(key) > 1) accountUploads.set(key, uploads(key) - 1);
+      else accountUploads.delete(key);
+    }
   }
   function endResponse() {
     responseEnded = true;
@@ -437,7 +442,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
 
   /** `stillAllowed` runs when the whole file is here, which can be minutes after the caller was checked. */
   async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string,
-    stillAllowed: () => Promise<void> = async () => {}) {
+    stillAllowed: () => Promise<void>) {
     if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
     const filename = cleanFilename(parse(filenameSchema, req.query).filename);
     await withUploadSlot(req, res, caller, officeUploadLimits, async () => {
@@ -457,18 +462,19 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       const ip = rateAddress(network.ip);
       const token = bearer(req);
       // Bound authentication work even for a stream of different invalid keys.
-      await limit('auth-ip:' + ip, 600);
+      await limit('auth-ip:' + ip, 3000);
       const key = await keys.authenticate(token);
       if (!key) {
         await limit('failed-ip:' + ip, 30);
         throw new c.EsignError('unauthorized');
       }
-      const product = key.scopes.includes('accounts:manage');
-      await limit('api-key:' + sha(token), product ? 600 : 120);
       if (!key.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
       const caller = await accountOf(req, key, name);
-      // One busy customer must not use up what the others need.
+      // First the customer's own limit, so that one busy customer does not use up what the others need.
       if (caller.keyAccountId) await limit('api-key:' + sha(token) + ':' + caller.accountId, 120);
+      await limit('api-key:' + sha(token), key.scopes.includes('accounts:manage') ? 600 : 120);
+      // A body can take minutes to arrive. A key that was revoked in the meantime must not finish with it.
+      const stillAllowed = async () => { if (!await keys.authenticate(token)) throw new c.EsignError('unauthorized'); };
       validatePath(req);
       const requestId = String(req.params.requestId);
       const file = name === 'readFile'
@@ -477,12 +483,14 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       if (name !== 'uploadDocument' && name !== 'listRequests') parse(empty, req.query);
       const endpointId = String(req.params.endpointId);
       if (name === 'uploadDocument') {
-        await receiveUpload(req, res, caller, route, () => idempotencyKey(req));
+        await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
       }
       if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
-        if (req.is('application/json')) await readBody(req, res);
-        else if (hasBody(req)) throw new c.EsignError('invalid_request');
+        if (req.is('application/json')) {
+          await readBody(req, res);
+          await stillAllowed();
+        } else if (hasBody(req)) throw new c.EsignError('invalid_request');
       } else rejectBody(req);
       if (name === 'readFile') {
         await download(res, { kind: 'api', accountId: caller.accountId, filename: downloadNames[file!] },

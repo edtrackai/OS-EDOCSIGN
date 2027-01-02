@@ -61,7 +61,7 @@ not needed each time the screens open. The name is shown in the screens and prin
 |---|---|
 | `X-Signing-Account` | Your own id for the customer: 1 to 128 letters, numbers and `.` `_` `:` `-`. It must never change and never be given to another customer. |
 | `person.id` | Your own number or name for this user, as text (`"42"`, not `42`). It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
-| `person.name`, `person.email` | Recorded with each document this person makes and sends. You can leave the email address out. |
+| `person.name`, `person.email` | Recorded with each document this person makes and sends. The email address can be left out or `null`. |
 | `role` | `sender` (the normal choice) sees only their own documents. `manager` sees all documents in the account. |
 | `metadata` | Optional. Copied to each document made in this session and returned by the API, so you can match it to your own record. |
 

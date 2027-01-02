@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { request } from 'node:http';
 import pg from 'pg';
 import { expect, test } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { until } from '../../__tests__/integration-fixture.js';
-import { API_ROUTES, type ApiRouteName, type ApiScope, type CustomerAccount } from '../../contract/index.js';
+import { API_ROUTES, SENDER_CONFIRMATION, type ApiRouteName, type ApiScope, type CustomerAccount } from '../../contract/index.js';
 import { createClient, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { officeFixture, people, refused, words, finished, file } from './fixture.js';
 
@@ -18,7 +19,7 @@ async function products() {
     const account = await t.service.keys.createAccount(name);
     const key = await t.service.keys.createKey({ accountId: account.id, label: name, scopes: everything, expiresAt: null });
     const as = (customer?: string) => createClient({ baseUrl: t.base, apiKey: key.plaintext, ...(customer === undefined ? {} : { account: customer }) });
-    const open = async (customer: string, person = people.ann as { id: string; name: string; email?: string }, role: 'sender' | 'manager' = 'sender') => {
+    const open = async (customer: string, person = people.ann as { id: string; name: string; email?: string | null }, role: 'sender' | 'manager' = 'sender') => {
       const { url } = await as(customer).createOfficeLink(person, { role });
       const code = new URLSearchParams(new URL(url).hash.slice(1)).get('c')!;
       return { code, async user() { return t.use((await (await t.start(code)).json() as { token: string }).token); } };
@@ -44,7 +45,10 @@ test.skipIf(!databaseUrl)('a product key works only in an account that the call 
     for (const name of Object.keys(API_ROUTES) as ApiRouteName[]) {
       await admin.query('DELETE FROM esign.rate_limits');
       if (name === 'saveAccount') {
-        await refused(call(t.base, name, one.apiKey, [['x-signing-account', 'customer-1']]), 400, 'invalid_request');
+        const renamed = await fetch(t.base + '/v1/accounts/customer-1', { method: 'PUT', body: '{"name":"Another name"}',
+          headers: { authorization: 'Bearer ' + one.apiKey, 'content-type': 'application/json', 'x-signing-account': 'customer-1' } });
+        await refused(renamed, 400, 'invalid_request');
+        expect((await admin.query("SELECT 1 FROM esign.accounts WHERE data->>'name'='Another name'")).rowCount).toBe(0);
         continue;
       }
       await refused(call(t.base, name, one.apiKey), 400, 'account_required');
@@ -146,12 +150,13 @@ test.skipIf(!databaseUrl)('one busy customer does not use up the calls of the ot
       return response.status;
     };
     // The window of a minute can end in between, so more than one minute's worth is sent.
-    const many = async (apiKey: string, headers: [string, string][]) => {
+    const many = async (apiKey: string, headers: [string, string][], calls = 250) => {
       const answers: number[] = [];
-      while (answers.length < 250) answers.push(...await Promise.all(Array.from({ length: 25 }, () => status(apiKey, headers))));
+      while (answers.length < calls) answers.push(...await Promise.all(Array.from({ length: 25 }, () => status(apiKey, headers))));
       return answers;
     };
-    const busy = await many(one.apiKey, [['x-signing-account', 'customer-1']]);
+    // More than the whole product may make in a minute: what is refused does not count for the others.
+    const busy = await many(one.apiKey, [['x-signing-account', 'customer-1']], 900);
     expect(busy.slice(0, 100)).toEqual(Array(100).fill(200));
     expect(busy).toContain(429);
     expect(await status(one.apiKey, [['x-signing-account', 'customer-2']])).toBe(200);
@@ -160,13 +165,78 @@ test.skipIf(!databaseUrl)('one busy customer does not use up the calls of the ot
   } finally { await close(); }
 }, 60_000);
 
+/** A call that has been checked and waits for the rest of its body. */
+function halfSent(base: string, method: string, path: string, apiKey: string, customer: string | undefined, body: string | Uint8Array) {
+  const bytes = Buffer.from(body), half = Math.floor(bytes.length / 2);
+  const req = request(base + path, { method, headers: { authorization: 'Bearer ' + apiKey, 'idempotency-key': randomUUID(), 'content-length': bytes.length,
+    'content-type': typeof body === 'string' ? 'application/json' : 'application/pdf', ...(customer === undefined ? {} : { 'x-signing-account': customer }) } });
+  const answer = new Promise<number>((resolve, reject) => {
+    req.once('response', response => { response.resume(); response.once('end', () => resolve(response.statusCode!)); });
+    req.once('error', reject);
+  });
+  void answer.catch(() => {});
+  req.write(bytes.subarray(0, half));
+  return { answer, finish() { req.end(bytes.subarray(half)); return answer; }, close() { req.destroy(); } };
+}
+
+/** Waits until so many calls have passed the check of their key. */
+const counted = (admin: pg.Client, calls: number) => until(async () =>
+  (await admin.query("SELECT coalesce(sum(hits),0)::int AS n FROM esign.rate_limits WHERE id ~ '^api-key:[0-9a-f]{64}$'")).rows[0].n >= calls || undefined);
+
+test.skipIf(!databaseUrl)('a call that is still being sent when its key is revoked does nothing', async () => {
+  const { t, admin, product, close } = await products();
+  const calls: ReturnType<typeof halfSent>[] = [];
+  try {
+    const one = await product('Product one');
+    await one.as().saveAccount('customer-1', 'First customer');
+    const document = await one.as('customer-1').uploadPdf(t.f.bytes, 'a.pdf');
+    const plain = await t.service.keys.createKey({ accountId: t.account.accountId, label: 'Plain', scopes: ['webhooks:manage'], expiresAt: null });
+    const hook = JSON.stringify({ url: 'https://example.com/planted', events: ['request.completed'] });
+    const count = async () => (await admin.query(`SELECT (SELECT count(*) FROM esign.endpoints)::int AS hooks,(SELECT count(*) FROM esign.documents)::int AS documents,
+      (SELECT count(*) FROM esign.requests)::int AS requests,(SELECT count(*) FROM esign.office_sessions)::int AS sessions,(SELECT count(*) FROM esign.accounts)::int AS accounts`)).rows[0];
+    const before = await count();
+    calls.push(
+      halfSent(t.base, 'POST', '/v1/webhook-endpoints', one.apiKey, 'customer-1', hook),
+      halfSent(t.base, 'POST', '/v1/webhook-endpoints', plain.plaintext, undefined, hook),
+      halfSent(t.base, 'POST', '/v1/documents', one.apiKey, 'customer-1', t.f.bytes),
+      halfSent(t.base, 'POST', '/v1/office-sessions', one.apiKey, 'customer-1', JSON.stringify({ person: people.ann })),
+      halfSent(t.base, 'PUT', '/v1/accounts/customer-2', one.apiKey, undefined, JSON.stringify({ name: 'Too late' })),
+      halfSent(t.base, 'POST', '/v1/signature-requests', one.apiKey, 'customer-1', JSON.stringify({ documentId: document.id, title: 'Late', senderName: 'Late',
+        signers: [{ key: 'one', name: 'Signer', email: 'late@example.com', order: 1 }], senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Late' } })),
+    );
+    await counted(admin, 8);
+    expect(await t.service.keys.revokeKey(one.accountId, one.apiKeyId)).toBe(true);
+    expect(await t.service.keys.revokeKey(t.account.accountId, plain.apiKeyId)).toBe(true);
+    expect(await Promise.all(calls.map(each => each.finish()))).toEqual([401, 401, 401, 401, 401, 401]);
+    expect(await count()).toEqual(before);
+    expect(t.f.mail).toEqual([]);
+  } finally { for (const each of calls) each.close(); await close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('the slow uploads of one product leave places for another', async () => {
+  const { t, admin, product, close } = await products();
+  const calls: ReturnType<typeof halfSent>[] = [];
+  try {
+    const one = await product('Product one'), two = await product('Product two');
+    for (const customer of ['a', 'b', 'c']) await one.as().saveAccount(customer, customer);
+    await two.as().saveAccount('a', 'a');
+    for (const customer of ['a', 'a', 'b', 'b', 'c']) calls.push(halfSent(t.base, 'POST', '/v1/documents', one.apiKey, customer, t.f.bytes));
+    await counted(admin, 9);
+    await expect(one.as('c').uploadPdf(t.f.bytes, 'full.pdf')).rejects.toMatchObject({ status: 503 });
+    expect((await two.as('a').uploadPdf(t.f.bytes, 'other.pdf')).id).toMatch(/^doc_/);
+    expect(await Promise.all(calls.map(each => each.finish()))).toEqual([201, 201, 201, 201, 201]);
+    expect((await one.as('c').uploadPdf(t.f.bytes, 'after.pdf')).id).toMatch(/^doc_/);
+  } finally { for (const each of calls) each.close(); await close(); }
+}, 60_000);
+
 test.skipIf(!databaseUrl)('a person without an email address signs off a document, and the certificate keeps the name the customer had when it was sent', async () => {
   const { t, product, close } = await products();
   try {
     const one = await product('Product one');
     const account = await one.as().saveAccount('customer-1', 'Old Name Ltd') as CustomerAccount;
-    const ann = await (await one.open('customer-1', { id: 'user:42', name: 'Ann Sender' })).user();
+    const ann = await (await one.open('customer-1', { id: 'user:42', name: 'Ann Sender', email: null })).user();
     expect(await ann.ok('openOffice')).toMatchObject({ accountName: 'Old Name Ltd', person: { id: 'user:42', name: 'Ann Sender' } });
+    expect(await (await (await one.open('customer-1', { id: 'user:43', name: 'No address' })).user()).ok('openOffice')).toMatchObject({ person: { id: 'user:43' } });
     const draft = await ann.draft();
     await ann.ok('sendOfficeRequest', { requestId: draft.id }, ann.seen(draft));
     expect(await one.as().saveAccount('customer-1', 'New Name Ltd')).toEqual({ ...account, name: 'New Name Ltd' });

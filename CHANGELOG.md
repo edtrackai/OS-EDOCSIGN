@@ -7,6 +7,8 @@
 - Keys that belong to one account work exactly as before. An account that was made with `create-account` cannot be moved under a product's key; keep using its own key.
 - The email address of an office user can be left out. The certificate then shows their id next to their name.
 - The certificate names the sending account as it was called when the document was sent.
+- A call that is still being sent when its key is revoked or expires is refused when it arrives.
+- The limit on API calls from one address is 3000 per minute instead of 600, because one server now calls for many customers. The limits for each key stay.
 - The guide, the samples in PHP and Python and the example software use one key for all customers.
 
 ## 0.2.1
