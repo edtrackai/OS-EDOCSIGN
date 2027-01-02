@@ -146,6 +146,8 @@ const labels = { title: 'Title', message: 'Message', senderName: 'Sender', expir
 const own = {
   invalid_state: 'Something changed in the meantime, so this is no longer possible. Open the document again to see where it stands.',
   placement_changed: 'The boxes were changed in another window. Check the document again before you send it.',
+  // The service died while it made the PDF, or it takes very long. After ten minutes the next try starts again.
+  idempotency_in_progress: 'This document is still being made. Try again in a few minutes.',
   not_found: 'This document could not be found.',
   connection: 'The connection was lost. Check it and try again.',
   hash: 'The downloaded file is not complete. Try again.',

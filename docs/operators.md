@@ -224,3 +224,6 @@ release. Do not attempt to downgrade a migrated live schema.
 Version 0.4.0 starts with the database of 0.5.0, but it knows nothing of blanks and would send the form without the texts.
 Do not go back to it once a template has blanks.
 Version 0.5.0 starts with it too. It refuses the calls behind a "Send for signing" button (`start`), and everything that was made with them stays.
+Going back to 0.5.0 after 0.6.0 was used has three more effects. The names and texts that were prepared for a session stay after it has ended,
+until the daily clean-up removes the session. `delete-request` does not clear the ones that are still waiting, so wait a day before you rely on it. And when
+somebody corrects such a document in 0.5.0, the button shows the cancelled draft once 0.6.0 runs again; **Make it again** works from there.

@@ -11,7 +11,7 @@ import { officeBrowser } from './browser-fixture.js';
 // Changing a document before it is sent: the right PDF, the right boxes, and nothing already sent is touched.
 let b: Awaited<ReturnType<typeof officeBrowser>>;
 beforeAll(async () => { if (databaseUrl) b = await officeBrowser(); }, 60_000);
-afterAll(async () => { await b?.close(); });
+afterAll(async () => { await b?.close(); }, 30_000);
 const check = (name: string, run: () => Promise<void>) => test.skipIf(!databaseUrl)(name, async () => {
   try { await run(); } catch (error) { await b.failed(name.replace(/\W+/g, '-').slice(0, 40)); throw error; }
 }, 50_000);

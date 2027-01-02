@@ -10,7 +10,7 @@ import { officeBrowser } from './browser-fixture.js';
 // A manager sets a document up once, and everybody else only says who signs it.
 let b: Awaited<ReturnType<typeof officeBrowser>>;
 beforeAll(async () => { if (databaseUrl) b = await officeBrowser(); }, 60_000);
-afterAll(async () => { await b?.close(); });
+afterAll(async () => { await b?.close(); }, 30_000);
 const check = (name: string, run: () => Promise<void>) => test.skipIf(!databaseUrl)(name, async () => {
   b.state.problems.length = 0;
   try { await run(); } catch (error) { await b.failed(name.replace(/\W+/g, '-').slice(0, 40)); throw error; }

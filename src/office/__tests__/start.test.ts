@@ -239,6 +239,10 @@ test.skipIf(!databaseUrl)('a mistake of the software is refused at once, and the
     await client.saveTemplate(template.id, { ...content, title: 'New wording', baseVersion: 1 } as never);
     expect((await made(early)).request).toMatchObject({ title: 'Lease agreement', template: { version: 1 } });
     expect((await form(missing)).form).toMatchObject({ title: 'Lease agreement', template: { version: 1, title: 'Lease agreement' } });
+    // The completed form has to be that version too, and being refused does not use the start up.
+    const completed = (version: number) => ({ template: { id: template.id, version }, people: [ben], senderName: 'Test', title: 'Completed', message: '', expiresInDays: 30, values, fromStart: true });
+    await refused(missing.call('createOfficeDraftFromTemplate', {}, completed(2)), 409, 'invalid_state');
+    expect(await missing.ok('createOfficeDraftFromTemplate', {}, completed(1))).toMatchObject({ status: 'draft', template: { version: 1 } });
     const waiting = await press({ ...good, title: 'Waiting' }), unfinished = await press({ template: { reference: 'lease' }, title: 'Unfinished' });
     await client.archiveTemplate(template.id);
     for (const user of [waiting, unfinished]) await refused(user.call('openOfficeStart'), 409, 'template_archived');

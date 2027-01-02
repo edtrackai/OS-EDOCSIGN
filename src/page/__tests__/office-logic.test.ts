@@ -99,6 +99,7 @@ test('problems name the person or field they belong to', () => {
   expect(officeMessage({ code: 'invalid_request', issues: [{ path: 'signers.1.email', message: 'Invalid email address' }, { path: 'title', message: 'Too long' }, { path: '', message: 'Odd' }] }))
     .toBe('Person 2, email: Invalid email address\nTitle: Too long\nOdd');
   expect(officeMessage({ code: 'document_encrypted', message: 'Password-protected PDFs cannot be signed.' })).toBe('Password-protected PDFs cannot be signed.');
+  expect(officeMessage({ code: 'idempotency_in_progress', message: 'x' })).toBe('This document is still being made. Try again in a few minutes.');
   expect(officeMessage({ code: 'placement_changed', message: 'x' })).toContain('Check the document again');
   expect(officeMessage(new TypeError('secret detail of the browser'))).toBe('Something went wrong. Please try again.');
   expect(officeMessage(undefined)).toBe('Something went wrong. Please try again.');

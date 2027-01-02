@@ -8,7 +8,7 @@ import { officeBrowser } from './browser-fixture.js';
 // What the office screens say and do when something goes wrong in the middle.
 let b: Awaited<ReturnType<typeof officeBrowser>>;
 beforeAll(async () => { if (databaseUrl) b = await officeBrowser(); }, 60_000);
-afterAll(async () => { await b?.close(); });
+afterAll(async () => { await b?.close(); }, 30_000);
 const check = (name: string, run: () => Promise<void>) => test.skipIf(!databaseUrl)(name, async () => {
   try { await run(); } catch (error) { await b.failed(name.replace(/\W+/g, '-').slice(0, 40)); throw error; }
 }, 40_000);
