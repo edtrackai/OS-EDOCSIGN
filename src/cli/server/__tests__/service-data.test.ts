@@ -85,8 +85,15 @@ it('keeps work waiting while nothing may go out, and shows who would get it', as
   expect(await waiting()).toEqual(lines);
   await remind('2026-01-01T00:00:00.000Z');
   const due = await waiting();
-  expect(due[0]).toMatch(/^2 emails, 1 webhook message /);
+  expect(due[0]).toMatch(/^Up to 2 emails, 1 webhook message /);
   expect(due.slice(1).sort()).toEqual(['  invitation to waiting@example.com: Test document', '  reminder to waiting@example.com: Test document']);
+  // None goes out in the last twelve hours of a request, or after its end.
+  const ends = (hours: number) => withAdmin(client => client.query(`UPDATE esign.requests SET data=jsonb_set(data,'{request,expiresAt}',to_jsonb($1::text)) WHERE data->'request'->'signers'->0->>'email'='waiting@example.com'`,
+    [new Date(Date.now() + hours * 3600000).toISOString()]));
+  for (const hours of [11.9, -1]) { await ends(hours); expect(await waiting()).toEqual(lines); }
+  await ends(12.1);
+  expect((await waiting())[0]).toMatch(/^Up to 2 emails, /);
+  await ends(24 * 14);
   await withAdmin(client => client.query("UPDATE esign.requests SET data=data #- '{remindAt}' #- '{signerSecrets,0,reminder}'"));
   await f.stop(service);
   service = await f.start();

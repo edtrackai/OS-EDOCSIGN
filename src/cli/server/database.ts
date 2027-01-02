@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { z } from 'zod';
 import { databaseConnection, serviceDatabaseRole } from '../../config/index.js';
+import { LIMITS } from '../../contract/index.js';
 import { migrate, SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
 
@@ -126,6 +127,10 @@ export async function deleteDatabase(name: string, empty = false) {
 
 const plural = (count: number, one: string, many = one + 's') => `${count} ${count === 1 ? one : many}`;
 
+/** Reminders that are due and can still go out: none does in the last hours before the end of a request, or after it. */
+const DUE_REMINDERS = `r.data->'request'->>'status'='in_progress' AND (r.data->>'remindAt')::timestamptz<=now() AND (s#>>'{reminder,nextAt}')::timestamptz<=now()
+  AND (r.data->'request'->>'expiresAt')::timestamptz>=now()+interval '${LIMITS.reminderQuietHours} hours'`;
+
 /** What is waiting to leave the service, for the person who decides whether it may. */
 export async function waiting(database?: string): Promise<string[]> {
   return withAdmin(async client => {
@@ -134,10 +139,10 @@ export async function waiting(database?: string): Promise<string[]> {
     // A document is finished by a job of its own kind when signers filled something in.
     const documents = Object.entries(counts).reduce((sum, [kind, count]) => kind.startsWith('finalise_') ? sum + count : sum, 0);
     // A reminder becomes a job only in a service that may send. Counting those jobs too would count it twice.
-    const reminders = (await client.query<{ count: number }>(`SELECT count(*)::int AS count FROM esign.requests r CROSS JOIN LATERAL jsonb_array_elements(r.data->'signerSecrets') s
-      WHERE (r.data->>'remindAt')::timestamptz<=now() AND (s#>>'{reminder,nextAt}')::timestamptz<=now()`)).rows[0]!.count;
+    const reminders = (await client.query<{ count: number }>(`SELECT count(*)::int AS count FROM esign.requests r CROSS JOIN LATERAL jsonb_array_elements(r.data->'signerSecrets') s WHERE ${DUE_REMINDERS}`)).rows[0]!.count;
     const emails = (counts.invite_signer ?? 0) + (counts.notify_outcome ?? 0) + reminders, events = (counts.deliver_event ?? 0) + (counts.fan_out_event ?? 0);
-    const lines = [`${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(documents, 'document')} to finish are waiting.`];
+    // A reminder is still left out when its time or the daily allowance runs out before it is let go.
+    const lines = [`${reminders ? 'Up to ' : ''}${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(documents, 'document')} to finish are waiting.`];
     const people = (await client.query<{ email: string; title: string; kind: string }>(`SELECT email,title,kind FROM (
       SELECT person->>'email' AS email,r.data->'request'->>'title' AS title,j.data->>'kind' AS kind,j.due,j.id
       FROM esign.jobs j JOIN esign.requests r ON r.account_id=j.account_id AND r.id=j.data->>'requestId'
@@ -147,7 +152,7 @@ export async function waiting(database?: string): Promise<string[]> {
       SELECT person->>'email',r.data->'request'->>'title','remind_signer',(s#>>'{reminder,nextAt}')::timestamptz,r.id
       FROM esign.requests r CROSS JOIN LATERAL jsonb_array_elements(r.data->'signerSecrets') s
       CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
-      WHERE (r.data->>'remindAt')::timestamptz<=now() AND (s#>>'{reminder,nextAt}')::timestamptz<=now() AND person->>'id'=s->>'signerId'
+      WHERE ${DUE_REMINDERS} AND person->>'id'=s->>'signerId'
       ) waiting ORDER BY due,id,email LIMIT 21`)).rows;
     for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${{ invite_signer: 'invitation', remind_signer: 'reminder' }[kind] ?? 'result'} to ${printable(email)}: ${printable(title)}`);
     if (people.length > 20) lines.push('  and more');

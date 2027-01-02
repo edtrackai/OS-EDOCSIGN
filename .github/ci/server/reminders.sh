@@ -36,7 +36,7 @@ grep -A 1 'The logo and the colour of these accounts will be as they were' "$spa
 client look-is '#174a80'
 [ "$(picture)" = "$before" ] || wrong 'the logo is another one'
 client same first
-server status | grep '^1 email, ' || wrong 'the reminder that is due is not counted'
+server status | grep '^Up to 1 email, ' || wrong 'the reminder that is due is not counted'
 refuses 'reminder to slow@example.com: Document slow' server send-waiting --confirm no
 sleep 40
 [ "$(mails slow@example.com)" = 2 ] || wrong 'a reminder left the restored service'
@@ -55,6 +55,6 @@ override "$folder"
 first restore "$space/kept.backup" --local
 client look-is '#174a80'
 [ "$(picture)" = "$before" ] || wrong 'the logo is another one'
-server status | grep '^1 email, '
+server status | grep '^Up to 1 email, '
 client same first
 no_foreign_tools
