@@ -31,8 +31,9 @@ function refresh() {
   choices.setAttribute('aria-label', words('language.label'));
   for (const each of choices.children) each.setAttribute('aria-pressed', String(each.dataset.language === language()));
   const wanted = preferred();
-  offer.hidden = !wanted || wanted.code === language();
-  if (wanted) { offer.textContent = wanted.offer; offer.lang = wanted.code; }
+  // The list always begins with English, so a second button for it would only say the same again.
+  offer.hidden = !wanted || wanted.code === ENGLISH || wanted.code === language();
+  if (!offer.hidden) { offer.textContent = wanted.offer; offer.lang = wanted.code; }
   draft.hidden = !languages.find(({ code }) => code === language())?.draft;
   draft.textContent = draft.hidden ? '' : words('language.draft');
 }

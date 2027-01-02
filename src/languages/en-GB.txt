@@ -32,7 +32,7 @@ page.busy
 # What the list is called, for people who cannot see it.
 language.label
   text: Language
-# A button for somebody whose browser prefers your language while the page is in another one. Name your own language here, and not English.
+# A button for somebody whose browser prefers your language while the page is in another one. The English one is never shown, because English always stands first in the list. Name your own language here, and not English.
 language.offer
   text: Read this page in English
 # Read out after the change. Name your own language here too.

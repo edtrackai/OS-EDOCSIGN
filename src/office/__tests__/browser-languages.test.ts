@@ -139,9 +139,9 @@ check('the language of the browser is only offered', async () => {
   expect([await spoken(page), await offer.isVisible(), await page.evaluate('document.activeElement.textContent')]).toEqual(['pl', false, 'Polski']);
   await read(page, 'ż-pl ');
   await page.context().close();
-  // Somebody with an English browser gets the way back.
+  // Somebody with an English browser has the way back in the list, and it is there once.
   const back = await visit((await invite('pl')).link); await read(back, 'ż-pl ');
-  expect(await back.locator('#languages .offer').textContent()).toBe('Read this page in English');
+  expect([await back.locator('#languages .offer').isVisible(), await back.locator('#languages button:visible').allTextContents()]).toEqual([false, ['English', 'Polski', 'Română']]);
   await back.context().close();
 });
 
@@ -161,7 +161,7 @@ check('a draft says so, and a text without a translation is marked as English', 
   expect(await page.locator('#languages .draft').textContent()).toMatch(/^ż-ro Draft translation/);
   const sign = page.getByRole('button', { name: 'Sign document', exact: true }), more = page.getByRole('button', { name: 'More', exact: true });
   expect([await sign.getAttribute('lang'), await more.getAttribute('lang'), await spoken(page)]).toEqual(['en-GB', 'en-GB', 'ro']);
-  expect(await page.evaluate('[...document.querySelectorAll("main [lang=en-GB]")].map(node => node.textContent)')).toEqual(['English', 'Read this page in English', 'More', 'Sign document']);
+  expect(await page.evaluate('[...document.querySelectorAll("main [lang=en-GB]")].map(node => node.textContent)')).toEqual(['English', 'More', 'Sign document']);
   await b.shot(page, 'languages-draft');
   await page.getByRole('button', { name: 'English', exact: true }).click(); await read(page);
   expect([await page.locator('#languages .draft').isVisible(), await sign.getAttribute('lang')]).toEqual([false, null]);
