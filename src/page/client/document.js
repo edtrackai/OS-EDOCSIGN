@@ -332,11 +332,13 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   return {show,page,frame,overlay,select,more:rare,
     /** Opens the page of a box and moves it into view, also when the page is enlarged. */
     async reveal(box) {
+      // The screen moves at once. By the time another page has loaded, somebody may be typing further down.
+      frame.scrollIntoView({block:'nearest'});
       if((current!==box.page||!rendered)&&!await show(box.page))return false;
       select(box);
       const scale=cssScale();
       frame.scrollTo((box.x+box.width/2)*scale-frame.clientWidth/2,(box.y+box.height/2)*scale-frame.clientHeight/2);
-      frame.scrollIntoView({block:'nearest'});return true;
+      return true;
     },
     /** The next thing to do for reading: enlarge this page, or open the next one. */
     readNext() {

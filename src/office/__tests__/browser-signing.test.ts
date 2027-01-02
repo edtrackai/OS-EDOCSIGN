@@ -156,6 +156,15 @@ check('Next opens exactly what the bar names, and a new page at its beginning', 
   await page.getByRole('img', { name: 'Document page 2' }).waitFor();
   expect(await top()).toBe(0);
   await until(async () => (await step(page))!.startsWith('Fill in') || undefined);
+  // Somebody asks for a box on another page and types on at once. When that page is there, the field is still on the screen and has every letter.
+  await page.evaluate('[...document.querySelectorAll("button")].find(each => each.getAttribute("aria-label") === "Show on the page: Which pets do you have?").click(); document.querySelector("input[autocomplete=name]").focus()');
+  await page.keyboard.type('Ada');
+  await page.getByRole('img', { name: 'Document page 1' }).waitFor(); await ready(page);
+  await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+  const name = page.getByRole('textbox', { name: 'Your name', exact: true }), seen = (await name.boundingBox())!;
+  expect(await name.inputValue()).toBe('Ada');
+  expect(seen.y).toBeGreaterThanOrEqual(0); expect(seen.y + seen.height).toBeLessThanOrEqual(700);
+  await name.fill('');
   // One field is wrong and another one is empty.
   await page.getByRole('textbox', { name: 'Which pets' }).fill('W'.repeat(100)); await page.keyboard.press('Tab');
   await page.getByText('does not fit in its place').waitFor();
