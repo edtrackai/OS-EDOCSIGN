@@ -304,13 +304,15 @@ const metadataRecord = z
   });
 
 const RESERVED_KEYS = ['__proto__','constructor','prototype'];
-/** Check the original keys before the record parser can discard a reserved property. */
-const withoutReservedKeys=<T extends z.ZodType>(schema:T,kind:string)=>z.preprocess((value,ctx)=>{
-  if(value&&typeof value==='object'&&!Array.isArray(value))for(const key of Object.keys(value))
+/** Check the original keys before the record parser can discard a reserved property, and before it spends time on more than there can be. */
+const withoutReservedKeys=<T extends z.ZodType>(schema:T,kind:string,most:number)=>z.preprocess((value,ctx)=>{
+  const keys=value&&typeof value==='object'&&!Array.isArray(value)?Object.keys(value):[];
+  if(keys.length>most)ctx.addIssue({code:'custom',message:'There can be at most '+most+' keys'});
+  else for(const key of keys)
     if(RESERVED_KEYS.includes(key))ctx.addIssue({code:'custom',path:[key],message:kind+' '+key+' is reserved. Choose another key.'});
   return value;
 },schema);
-export const MetadataSchema = withoutReservedKeys(metadataRecord,'Metadata key');
+export const MetadataSchema = withoutReservedKeys(metadataRecord,'Metadata key',LIMITS.metadataKeys);
 
 function duplicateIndexes(values: string[]): number[] {
   const seen = new Set<string>();
@@ -428,7 +430,7 @@ export const BlankSchema = z
   .strict();
 export type Blank = z.infer<typeof BlankSchema>;
 /** What was filled in, by the key of the blank. An empty text is the same as leaving it out. */
-export const ValuesSchema = withoutReservedKeys(z.record(SignerKeySchema, z.string().max(LIMITS.valueChars)), 'The key')
+export const ValuesSchema = withoutReservedKeys(z.record(SignerKeySchema, z.string().max(LIMITS.valueChars)), 'The key', LIMITS.blanks)
   .refine((values) => Object.values(values).reduce((sum, value) => sum + value.length, 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`);
 export type Values = z.infer<typeof ValuesSchema>;
 /** The same rules for plain text as everywhere else, for one value. */
@@ -606,7 +608,7 @@ const TemplateStartSchema = z
     template: TemplateChoiceSchema,
     people: z.array(z.object({ role: SignerKeySchema, name: looseText(1000).nullish(), email: looseText(1000).nullish() }).strict()).max(LIMITS.signers).optional(),
     /** `null` is the same as leaving it out. */
-    values: withoutReservedKeys(z.record(SignerKeySchema, looseText(LIMITS.valueChars).nullable()), 'The key')
+    values: withoutReservedKeys(z.record(SignerKeySchema, looseText(LIMITS.valueChars).nullable()), 'The key', LIMITS.blanks)
       .refine((values) => Object.values(values).reduce((sum, value) => sum + (value?.length ?? 0), 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`)
       .optional(),
     title: lineSchema(200).min(1).optional(),

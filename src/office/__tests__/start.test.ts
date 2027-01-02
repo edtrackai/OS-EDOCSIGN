@@ -265,3 +265,39 @@ test.skipIf(!databaseUrl)('a start goes away with its session, and after erasing
     for (const { name } of tables) expect((await admin.query(`SELECT count(*)::int AS n FROM esign.${name} row WHERE row::text LIKE '%Findme%'`)).rows[0].n, name).toBe(0);
   } finally { await close(); }
 }, 120_000);
+
+test.skipIf(!databaseUrl)('the largest start that is allowed does not hold up everybody else', async () => {
+  const { t, admin, client, ask, press, close } = await setup();
+  try {
+    const pdf = await PDFDocument.create();
+    for (let n = 0; n < 200; n++) pdf.addPage([400, 600]);
+    const document = await client.uploadPdf(await pdf.save(), 'long.pdf');
+    const roles = Array.from({ length: 20 }, (_, index) => ({ key: 'role' + index, label: 'Role ' + index, order: 1 + index }));
+    const many = Array.from({ length: 50 }, (_, index) => ({ key: 'blank' + index, label: 'Blank ' + index, kind: 'lines', required: false, boxes: [0, 1].map(more => ({ page: 1 + index * 2 + more, x: 10, y: 10, width: 380, height: 500 })) }));
+    await client.createTemplate({ reference: 'large', name: 'Large', documentId: document.id, title: 'Large', roles, blanks: many, placement: { mode: 'signature_page' } } as never);
+    const large = { template: { reference: 'large' }, people: roles.map(({ key }) => ({ role: key, name: 'é'.repeat(1000), email: 'x'.repeat(1000) })), values: Object.fromEntries(many.map(({ key }) => [key, 'ab '.repeat(66)])) };
+    const own = { documentId: document.id, title: 'Long', signers: roles.map(({ key, order }) => ({ key, name: 'Wide name '.repeat(20).trim(), email: 'one@example.com', order })),
+      placement: { mode: 'fields', fields: Array.from({ length: 200 }, (_, index) => ({ signer: 'role' + index % 20, type: index < 20 ? 'signature' : 'name', page: 1 + index, x: 20, y: 20, width: 300, height: 40 })) } };
+    /** The quickest of a few, because a shared test machine can pause. */
+    const quickest = async (work: () => Promise<void>) => {
+      const times: number[] = [];
+      for (let n = 0; n < 4; n++) { await admin.query('DELETE FROM esign.rate_limits'); const before = performance.now(); await work(); times.push(performance.now() - before); }
+      return Math.min(...times);
+    };
+    const times: Record<string, number> = {};
+    for (const [name, start] of Object.entries({ large, own })) {
+      times[name + ' link'] = await quickest(async () => { expect((await ask(start)).status).toBe(201); });
+      const user = await press(name === 'large' ? start : { ...start, signers: own.signers.map(signer => ({ ...signer, name: 'W'.repeat(200) })) });
+      times[name + ' form'] = await quickest(async () => { await form(user); });
+    }
+    // Far more keys than there can be blanks are refused before anything is done with them.
+    const crowd = JSON.stringify({ person: people.ann, start: { ...large, values: Object.fromEntries(Array.from({ length: 150_000 }, (_, index) => ['k' + index, ''])) } });
+    times.crowd = await quickest(async () => {
+      const response = await fetch(t.base + API_ROUTES.createOfficeSession.path, { method: 'POST', headers: { authorization: 'Bearer ' + t.account.apiKey, 'content-type': 'application/json' }, body: crowd });
+      expect(response.status).toBe(400);
+      expect((await response.text()).length).toBeLessThan(1000);
+    });
+    console.log('milliseconds', JSON.stringify(times));
+    for (const [name, time] of Object.entries(times)) expect(time, name).toBeLessThan(400);
+  } finally { await close(); }
+}, 120_000);
