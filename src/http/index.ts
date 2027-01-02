@@ -403,7 +403,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
       // It can also be the proxy itself, with another secret. Then everybody has its address, in the evidence and in the limits, so somebody must see it.
       if (forwarded && clock.now().getTime() >= proxyWarning) {
         proxyWarning = clock.now().getTime() + 60_000;
-        logger.warn('proxy_secret_wrong', { address: req.socket.remoteAddress });
+        logger.warn('proxy_secret_wrong');
       }
       if (forwarded && req.path === c.SYSTEM_ROUTES.ready) return void res.status(421).type('text/plain').send('This came through a proxy that does not send PROXY_SECRET.\n');
     }

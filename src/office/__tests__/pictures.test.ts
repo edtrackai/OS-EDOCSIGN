@@ -199,7 +199,7 @@ picture('the signed document and its certificate', async () => {
   });
   await page.goto(at);
   await page.evaluate(`(async () => {
-    const pdf = await import('/build/pdf.mjs'); pdf.GlobalWorkerOptions.workerSrc = '/build/pdf.worker.mjs';
+    const at = '/build/', pdf = await import(at + 'pdf.mjs'); pdf.GlobalWorkerOptions.workerSrc = at + 'pdf.worker.mjs';
     for (const name of ['sealed', 'certificate']) {
       const sheet = await (await pdf.getDocument({ url: '/' + name, standardFontDataUrl: '/standard_fonts/' }).promise).getPage(1), viewport = sheet.getViewport({ scale: 1080 / 595 });
       const canvas = document.createElement('canvas'); canvas.width = viewport.width; canvas.height = viewport.height; document.body.append(canvas);
