@@ -7,7 +7,7 @@
 - Every signature and every timestamp is checked before a finished file is saved. A document is never finished without its signature when one is set.
 - The certificate and the evidence name the signing certificate. In the API this is the new optional `signingCertificate` of the `completed` event.
 - The service warns 30 days before the certificate ends. With an expired one, nothing can be sent (`signing_certificate_invalid`), and what everybody has signed can be finished after the renewal.
-- Without these settings every finished file stays the same, byte for byte, and nothing else changes for you.
+- Without these settings every finished file stays the same, byte for byte.
 - The worker that reads PDFs no longer gets the settings of the service, which hold its keys and passwords. It never used them.
 - Webhooks have a place of their own in the queue, so that slow finishing cannot hold them up.
 - No migration is needed when you come from 0.4.0 or later.

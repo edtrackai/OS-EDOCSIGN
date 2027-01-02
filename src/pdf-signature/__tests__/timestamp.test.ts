@@ -46,7 +46,7 @@ it('refuses a timestamp about something else, one that answers another question,
 });
 
 /** A timestamp made here, to say things that OpenSSL would not. */
-function homemade(question: Buffer, server: Identity, time = new Date()) {
+function homemade(question: Buffer, server: Identity, time = new Date(), more: Buffer[] = []) {
   const [, imprint, nonce] = children(readDer(question));
   const content = sequence(integer(1), oid('1.2.3.4.1'), imprint!.bytes, integer(7),
     der(0x18, Buffer.from(time.toISOString().replace(/\D/g, '').slice(0, 14) + 'Z')), nonce!.bytes);
@@ -54,7 +54,7 @@ function homemade(question: Buffer, server: Identity, time = new Date()) {
   const attributes = setOf(sequence(OID.contentType, setOf(info)), sequence(OID.messageDigest, setOf(octets(createHash('sha256').update(content).digest()))));
   const inPlace = Buffer.from(attributes); inPlace[0] = 0xa0;
   const signer = sequence(integer(1), issuerAndSerial(server.certificate.raw), sha256, inPlace, ALGORITHMS[server.algorithm].signature, octets(sign('sha256', attributes, server.key)));
-  const token = sequence(OID.signedData, der(0xa0, sequence(integer(3), setOf(sha256), sequence(info, der(0xa0, octets(content))), der(0xa0, server.certificate.raw), setOf(signer))));
+  const token = sequence(OID.signedData, der(0xa0, sequence(integer(3), setOf(sha256), sequence(info, der(0xa0, octets(content))), der(0xa0, server.certificate.raw, ...more), setOf(signer))));
   return sequence(sequence(integer(0)), token);
 }
 
@@ -119,5 +119,16 @@ it('refuses a time that is far from the clock of the service, in both directions
     for (away of [0, -9 * minute, 9 * minute]) await signer.trial();
     for (away of [-11 * minute, 11 * minute, -200 * 1440 * minute, 400 * 1440 * minute])
       await expect(signer.trial(), `${away} ms away`).rejects.toMatchObject({ cause: { code: 'EPDF_TIMESTAMP_ANSWER' } });
+  } finally { await server.close(); }
+});
+
+it('finds out at the start that the answers of a timestamp server are too large for the place', async () => {
+  let more: Buffer[] = [];
+  const server = await serveOnce((_, body, response) => response.end(homemade(body, clock, new Date(), more)));
+  try {
+    const signer = signerFor([identity('Example seal')], { timestampUrl: server.url });
+    await signer.trial();
+    more = Array.from({ length: 40 }, () => Buffer.from(clockRoot.certificate.raw));
+    await expect(signer.trial()).rejects.toMatchObject({ cause: { code: 'EPDF_SIGNATURE_TOO_LARGE' } });
   } finally { await server.close(); }
 });

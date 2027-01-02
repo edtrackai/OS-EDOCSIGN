@@ -180,6 +180,7 @@ and answers with status 200 and:
 - `RS256` is an RSA key with SHA-256 and the padding of PKCS#1 version 1.5. `ES256` is P-256 with SHA-256, `ES384` is P-384 with SHA-384. The certificate decides which one is asked for.
 - An EC signature can be in DER, or the two numbers side by side.
 - `PDF_SIGNING_URL` has to be an `https` address. `http` is only allowed on the same computer, for example `http://127.0.0.1:8790/`.
+- In Docker, `127.0.0.1` is the container itself. Run the adapter as a second container with `network_mode: "service:app"`, as `compose.yaml` does for the mail catcher, or give it an `https` address. Give `PDF_SIGNING_TOKEN` to both.
 - Use a long random token, for example from `openssl rand -hex 32`. Whoever has it can have anything signed in your name.
 - Each answer has 15 seconds. The service checks every signature against your certificate before it saves anything.
 

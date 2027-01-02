@@ -121,12 +121,14 @@ export function createPdfSigner({ certificates, algorithm, signer, timestampUrl 
     return token;
   }
 
-  async function makeSignature(digest: Buffer, signal?: AbortSignal): Promise<Buffer> {
+  async function makeSignature(digest: Buffer, room: number, signal?: AbortSignal): Promise<Buffer> {
     const attributes = signedAttributes(chain[0]!, digest);
     const signature = await askSigner(attributes, signal);
     if (!await fits(attributes, signature)) throw problem('EPDF_SIGNATURE_WRONG');
     const timestamp = timestampUrl ? await askTimestamp(timestampUrl, signature, signal) : undefined;
-    return signedData(chain, algorithm, attributes, signature, timestamp);
+    const made = signedData(chain, algorithm, attributes, signature, timestamp);
+    if (made.length > room) throw problem('EPDF_SIGNATURE_TOO_LARGE');
+    return made;
   }
 
   /** Reads the finished bytes again, as a stranger would. A finished file can never be replaced, so nothing is taken on trust. */
@@ -161,14 +163,12 @@ export function createPdfSigner({ certificates, algorithm, signer, timestampUrl 
       if (state !== 'valid') throw problem(state === 'expired' ? 'EPDF_CERTIFICATE_EXPIRED' : 'EPDF_CERTIFICATE_TOO_EARLY');
     },
     async sign(pdf, signal) {
-      const signature = await makeSignature(await hashAround(hash, pdf), signal);
-      const text = Buffer.from(signature.toString('hex'), 'latin1');
-      if (text.length > pdf.end - pdf.start - 2) throw problem('EPDF_SIGNATURE_TOO_LARGE');
-      pdf.bytes.set(text, pdf.start + 1);
+      const signature = await makeSignature(await hashAround(hash, pdf), (pdf.end - pdf.start - 2) / 2, signal);
+      pdf.bytes.set(Buffer.from(signature.toString('hex'), 'latin1'), pdf.start + 1);
       await assertSigned(pdf);
       return pdf.bytes;
     },
     /** Signs something that is no document, to find a wrong setting before the first real one. */
-    async trial() { await makeSignature(createHash(hash).update('trial').digest()); },
+    async trial() { await makeSignature(createHash(hash).update('trial').digest(), reservedBytes); },
   };
 }
