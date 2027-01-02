@@ -231,7 +231,7 @@ async function details(requestId, message = '') {
     }, () => details(requestId, 'New links are on their way. The earlier links no longer work.')));
     const everyDays = request.reminders ? null : 3;
     button(everyDays ? 'Remind every 3 days' : 'Stop reminders', buttons, () => doing.run('Saving…', () => call('changeOfficeReminders', { requestId, body: { everyDays } }),
-      () => details(requestId, everyDays ? 'Reminders are on. Whoever has not signed gets one every 3 days, at most 5.' : 'Reminders are off. Nobody gets one any more.')));
+      changed => details(requestId, everyDays ? changed.reminders.nextAt ? 'Reminders are on. Whoever has not signed gets one every 3 days, at most 5.' : 'Reminders are on, but none is planned now. “Next reminder” says why.' : 'Reminders are off. Nobody gets one any more.')));
     const reason = control(change, 'Reason for cancelling (the people you contacted are told that it was cancelled)');
     reason.maxLength = 500;
     button('Cancel this document', change, () => doing.run('Cancelling…', async () => {

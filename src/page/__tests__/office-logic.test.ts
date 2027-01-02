@@ -120,6 +120,9 @@ test('says when the next reminder goes out, and why there is none', () => {
   expect(describeReminders(request, [on('invited'), on('reminded')], now)).toBe('none is planned at the moment');
   expect(describeReminders(request, [...Array(5).fill(on('reminded')), on('resent', null), on('invited')], now)).toBe('none, all 5 were sent');
   expect(describeReminders({ ...request, expiresAt: '2027-01-05T23:59:59Z' }, [], now)).toBe('none, because the time to sign ends before that');
+  const undelivered = (people: number, nextAt: string | null = null) => describeReminders({ ...request, reminders: { ...reminders, nextAt, undelivered: people } }, [], now);
+  expect(undelivered(1)).toBe('none. One person gets no more, because the emails could not be delivered. Ask this person yourself, and check the address.');
+  expect(undelivered(2, reminders.nextAt)).toBe(localTime(reminders.nextAt) + '. 2 people get no more, because the emails could not be delivered. Ask them yourself, and check the address.');
   for (const off of [{ reminders: null }, {}]) expect(describeReminders({ expiresAt, signers, ...off }, [], now)).toBe('none, reminders are off');
   expect([undefined, null, 1, 3, 7].map(remindName)).toEqual(['Never', 'Never', 'Every day', 'Every 3 days', 'Every week']);
   expect([remindChoices(null), remindChoices(5), remindChoices(7)]).toEqual([[0, 2, 3, 7], [0, 2, 3, 5, 7], [0, 2, 3, 7]]);

@@ -375,9 +375,11 @@ it.skipIf(!databaseUrl).each([[1, [1, 2, 3, 4, 5, 6]], [10, [10, 11, 21, 31, 41,
     const { id } = await f.ask([1], everyDays);
     f.blockMail(async () => { throw new Error('The answer was lost'); });
     const arrived: number[] = [];
+    expect(await f.state(id)).not.toHaveProperty('undelivered');
     for (let day = 1; day <= 88; day++) { f.advance(DAY); if (await f.turn()) arrived.push(day); }
     expect(arrived).toEqual(days);
-    expect(await f.state(id)).toEqual({ everyDays, sent: 0, nextAt: null });
+    // The sender is told, because nobody else would be.
+    expect(await f.state(id)).toEqual({ everyDays, sent: 0, nextAt: null, undelivered: 1 });
     // Starting again or new links give no more either.
     f.blockMail();
     await f.service.changeReminders(f.caller, id, 2);
@@ -392,6 +394,72 @@ test('days without room in the limits do not count as tries', async () => {
     for (let day = 1; day <= 20; day++) { f.advance(DAY); expect(await f.turn()).toBe(0); }
     expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: at(21) });
   } finally { await f.db.close(); }
+});
+
+test('an account that uses its allowance up every day before the hour of the reminder still reminds people, and the log says that one waited', async () => {
+  const f = await setup(20);
+  try {
+    f.advance(18 * HOUR);
+    const { id } = await f.ask([1]);
+    f.advance(3 * DAY);
+    const spend = (day: number, count = 20) => f.db.store.forAccount(f.caller.accountId, tx => (tx as import('../../store/index.js').EmailAccountTx).reserveEmails(Array.from({ length: count }, (_, i) => 'other' + i + '@example.com'), at(day, 17), 20));
+    await spend(3);
+    expect(await f.turn()).toBe(0);
+    expect(f.warnings).toEqual(['reminder_waits_for_email_allowance']);
+    expect(f.warningFields).toEqual([{ requestId: id }]);
+    // At midnight the new allowance begins.
+    expect(await f.state(id)).toEqual({ everyDays: 3, sent: 0, nextAt: at(4) });
+    f.advance(6 * HOUR);
+    expect(await f.turn()).toBe(1);
+    await spend(4, 19);
+    f.advance(3 * DAY);
+    expect(await f.turn()).toBe(1);
+    expect(await f.state(id)).toMatchObject({ sent: 2 });
+  } finally { await f.db.close(); }
+});
+
+test('the end of a request and new links leave no plan behind, for anybody', async () => {
+  const f = await setup();
+  try {
+    for (const end of ['void', 'decline', 'expire', 'stop', 'resend', 'sign']) {
+      const before = f.messages.length, { id } = await f.ask([1, 1]);
+      const plans = async () => { const r = (await f.db.store.forAccount(f.caller.accountId, tx => tx.getRequest(id)))!; return [r.remindAt, ...r.signerSecrets.map(secret => secret.reminder?.nextAt)]; };
+      expect((await plans()).every(Boolean)).toBe(true);
+      if (end === 'void') await f.service.voidRequest(f.caller, id, 'Over', origin);
+      if (end === 'decline') await f.service.decline(id, f.token(before), {}, origin);
+      if (end === 'expire') { f.advance(91 * DAY); await f.service.expireDue(10); }
+      if (end === 'stop') await f.service.changeReminders(f.caller, id, null);
+      if (end === 'resend') { f.advance(HOUR); await f.service.resendRequest(f.caller, id, origin); }
+      if (end === 'sign') for (const person of [0, 1]) await f.sign(id, f.token(before + person));
+      expect(await plans(), end).toEqual([undefined, null, null]);
+      if (end === 'resend') await f.service.voidRequest(f.caller, id, 'Over', origin);
+    }
+  } finally { await f.db.close(); }
+});
+
+test('one that is on its way when new links go out is not counted for them', async () => {
+  const f = await setup();
+  try {
+    const { id } = await f.ask([1]);
+    f.advance(3 * DAY);
+    const job = await f.held();
+    f.blockMail(async () => { f.blockMail(); await f.service.resendRequest(f.caller, id, origin); });
+    await f.service.runRemindSigner(job);
+    expect(f.reminders()).toHaveLength(1);
+    expect([await f.events(id), await f.state(id)]).toEqual([[], { everyDays: 3, sent: 0, nextAt: null }]);
+  } finally { await f.db.close(); }
+});
+
+test('a job that failed for good does not hold the next reminder up', async () => {
+  const f = await setup();
+  const admin = new pg.Client({ connectionString: f.db.adminUrl });
+  await admin.connect();
+  try {
+    const { id } = await f.ask([1]);
+    await admin.query("INSERT INTO esign.jobs(account_id,id,data,due,failed) VALUES($1,'old',$2,now(),true)", [f.caller.accountId, { kind: 'remind_signer', accountId: f.caller.accountId, requestId: id }]);
+    f.advance(3 * DAY);
+    expect(await f.turn()).toBe(1);
+  } finally { await admin.end(); await f.db.close(); }
 });
 
 test('two workers with the same reminder send it once', async () => {

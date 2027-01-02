@@ -81,10 +81,10 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
       await service!.close();
       const shift = new pg.Client({ connectionString: new URL('/' + name, databaseUrl).toString() });
       await shift.connect();
-      const late = '2027-01-03T00:00:00.000Z';
+      // Only the date is set. That it becomes an email is the work of the service alone.
+      const late = new Date(Date.now() - 3_600_000).toISOString();
       await shift.query(`UPDATE esign.requests SET data=jsonb_set(jsonb_set(data,'{remindAt}',to_jsonb($2::text)),'{signerSecrets,1,reminder,nextAt}',to_jsonb($2::text))||'{"remindEveryDays":1}'
         || jsonb_build_object('request',data->'request'||jsonb_build_object('expiresAt',$3::text)) WHERE id=$1`, [saved.open.id, late, new Date(Date.now() + 10 * 86_400_000).toISOString()]);
-      await shift.query("INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,'job_held',$2,now())", [saved.accountId, { kind: 'remind_signer', accountId: saved.accountId, requestId: saved.open.id, signerId: saved.open.signers[1]!.id, linkGeneration: 1, number: 1, dueAt: late }]);
       await shift.end();
       const options = { logger: createLogger(() => {}), mailer: { async send(message: EmailMessage) { mail.push(message); } } };
       const reminded = () => mail.filter(message => message.subject.startsWith('Reminder: '));

@@ -394,11 +394,11 @@ Without the field nobody is reminded. The office screens suggest every 3 days fo
 
 - Each person gets at most 5 for a request, counted from their own invitation. None goes out in the last 12 hours before the end, or after somebody signed or declined, or after the request was cancelled.
 - `PUT /v1/signature-requests/{requestId}/reminders` with `{ "everyDays": 3 }` starts or changes them, for a draft or a request in progress, and `{ "everyDays": null }` stops them. A change counts from that moment. The same value again changes nothing.
-- The request then has `reminders`: `everyDays`, how many were `sent` to all people together, and `nextAt`, the next one that is planned. It is `null` after you stopped them. A request that never had reminders does not have the field.
+- The request then has `reminders`: `everyDays`, how many were `sent` to all people together, and `nextAt`, the next one that is planned. `undelivered` is the number of people who get no more because the mail server refused too many of them. It is `null` after you stopped them. A request that never had reminders does not have the field.
 - A resend makes new links and starts the days again, but not the 5. A reminder never makes a new link.
 - When the service was off, a reminder that is late is sent once, and the next one is counted from then.
 - Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. When the mail server refuses one, it is tried again a day later, and after further failures at the usual interval.
-- Each reminder that the mail server accepted is in the evidence and on the certificate. There is no webhook for it.
+- A reminder that the mail server accepted is in the evidence and on the certificate. It can be missing there when somebody sent new links, cancelled, signed last or declined at the moment it was on its way, or when the service stopped at that moment. What is recorded did happen. There is no webhook for it.
 - A mail server can send an email and still fail to say so, or the service can stop at that moment. So each person is tried at most 6 times in total, and never twice on one day.
 
 ### Logo and colour

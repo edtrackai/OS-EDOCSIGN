@@ -42,7 +42,10 @@ export const remindChoices = now => [...new Set([0, 2, 3, 7, now ?? 0])].sort((a
 export const endsBefore = (days, expiresAt, now = Date.now()) => days > 0 && now + days * 86_400_000 > Date.parse(expiresAt) - 43_200_000;
 export function describeReminders({ reminders, expiresAt, signers }, history, now) {
   if (!reminders) return 'none, reminders are off';
-  if (reminders.nextAt) return localTime(reminders.nextAt);
+  const refused = reminders.undelivered;
+  const failed = refused && (refused === 1 ? 'One person gets no more' : refused + ' people get no more') + ', because the emails could not be delivered. Ask ' + (refused === 1 ? 'this person' : 'them') + ' yourself, and check the address.';
+  if (reminders.nextAt) return localTime(reminders.nextAt) + (failed ? '. ' + failed : '');
+  if (failed) return 'none. ' + failed;
   if (endsBefore(reminders.everyDays, expiresAt, now)) return 'none, because the time to sign ends before that';
   const active = signers.filter(signer => ['invited', 'viewed'].includes(signer.status)), links = history.slice(history.map(event => event.type).lastIndexOf('resent') + 1);
   // The days count from the moment at which the mail server accepted the email with the link.

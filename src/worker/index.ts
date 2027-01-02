@@ -257,7 +257,8 @@ export function createWorker(deps: WorkerDependencies) {
     start() {
       running ??= Promise.all([
         ...Array.from({ length: 2 }, () => lane(mailKinds)),
-        lane(reminderKinds),
+        // Two, so that one customer with many reminders does not go before everybody else: who has the fewest in work comes next.
+        ...Array.from({ length: 2 }, () => lane(reminderKinds)),
         ...Array.from({ length: 2 }, () => lane(processingKinds)),
         // An outside signer that does not answer can keep both of those waiting. Webhooks go on.
         lane(['fan_out_event']),

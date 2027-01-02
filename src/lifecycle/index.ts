@@ -99,7 +99,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
   /** The request as callers see it. Without the setting it has no `reminders` at all, so older requests stay as they were. */
   const shown = (r: StoredRequest): SignatureRequest => r.remindEveryDays===undefined?r.request:{...r.request,reminders:r.remindEveryDays===null?null:
-    {everyDays:r.remindEveryDays,sent:r.signerSecrets.reduce((sum,s)=>sum+(s.reminder?.sent??0),0),nextAt:nextReminder(r)}};
+    {everyDays:r.remindEveryDays,sent:r.signerSecrets.reduce((sum,s)=>sum+(s.reminder?.sent??0),0),nextAt:nextReminder(r),...undelivered(r)}};
+  const undelivered = (r: StoredRequest) => {
+    const people=r.request.status==='in_progress'?r.signerSecrets.filter(s=>s.tokenHash&&s.reminder&&s.reminder.tries>=LIMITS.reminderTries&&s.reminder.sent<LIMITS.reminders).length:0;
+    return people?{undelivered:people}:{};
+  };
   const officeRequest = (c: Caller,r: StoredRequest): OfficeRequest => ({...shown(r),mine:r.owner!==undefined&&r.owner.id===c.person?.id,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
   const secret = (r: StoredRequest,s: Signer) => r.signerSecrets.find(x=>x.signerId===s.id)! as ContactRecord;
   const outcomeId=(r:StoredRequest,s:Signer)=>r.request.id+'.'+s.id+'.'+r.request.status+
@@ -113,12 +117,13 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   const noReminder = (s: StoredSignerSecret) => { if(s.reminder)s.reminder.nextAt=null; };
   /** Plans this person's next reminder, counted from now. Only for whoever was invited and has not answered, and only while there is one left and time for it. */
-  const planReminder = (r: StoredRequest,s: Signer,days=r.remindEveryDays) => {
+  const planReminder = (r: StoredRequest,s: Signer,nextAt=after((r.remindEveryDays??0)*86400000)) => {
     const sec=secret(r,s),{sent,tries}=sec.reminder??{sent:0,tries:0};
-    if(!days||!r.remindEveryDays||r.request.status!=='in_progress'||!sec.tokenHash||sec.sentGeneration<sec.linkGeneration||sent>=LIMITS.reminders||tries>=LIMITS.reminderTries)return noReminder(sec);
-    const nextAt=after(days*86400000);
+    if(!r.remindEveryDays||r.request.status!=='in_progress'||!sec.tokenHash||sec.sentGeneration<sec.linkGeneration||sent>=LIMITS.reminders||tries>=LIMITS.reminderTries)return noReminder(sec);
     sec.reminder={sent,tries,nextAt:timeToRemind(r,nextAt)?nextAt:null};
   };
+  /** The daily allowances of emails begin again at midnight UTC. */
+  const newAllowance = () => { const day=new Date(now()); day.setUTCHours(24,0,0,0); return day.toISOString(); };
   const timeToRemind = (r: StoredRequest,at: string) => Date.parse(at)<=Date.parse(r.request.expiresAt!)-LIMITS.reminderQuietHours*3600000;
   /** The same value again changes nothing. Otherwise a program that repeats its call each day would put the reminders off for ever. */
   const setReminders = (r: StoredRequest,everyDays: number|null) => {
@@ -955,12 +960,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(!r.remindEveryDays||sec.linkGeneration!==j.linkGeneration||reminder?.nextAt!==j.dueAt||reminder.sent+1!==j.number)return null;
         const linkWorks=matches(sec.tokenHash,token(r,s.id,j.linkGeneration));
         if(!linkWorks)logger.warn('reminder_link_key_changed',{requestId:r.request.id});
-        const ready=linkWorks&&sec.sentGeneration>=sec.linkGeneration&&timeToRemind(r,now())&&await roomForReminder(tx,s);
+        const wanted=linkWorks&&sec.sentGeneration>=sec.linkGeneration&&timeToRemind(r,now()),ready=wanted&&await roomForReminder(tx,s);
+        if(wanted&&!ready)logger.warn('reminder_waits_for_email_allowance',{requestId:r.request.id});
         // Moved on before the email goes out. So whatever happens next, nobody gets this reminder twice on one day. The first one that fails is
         // tried again a day later, and any other after the usual days, because an email can arrive although the mail server seemed to fail.
         const firstFailure=reminder.tries===reminder.sent;
         if(ready)reminder.tries++;
-        planReminder(r,s,ready&&!firstFailure?undefined:1);
+        // Without room it waits for the allowance of the new day, and not for the same hour. Otherwise an account that uses its allowance up every morning would never remind anybody.
+        planReminder(r,s,ready?(firstFailure?after(86400000):undefined):wanted?newAllowance():after(86400000));
         await tx.updateRequest(r);
         return ready?{r,s}:null;
       });
