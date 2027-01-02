@@ -1,3 +1,5 @@
+import type { ApiScope } from './model.js';
+
 /**
  * Every error the service can return to a caller. The code is the stable part of
  * the contract; the message is a fixed English sentence and never carries
@@ -77,7 +79,7 @@ export const ERROR_DEFINITIONS = {
   member_limit: { status: 409, message: 'This account already has the largest allowed number of people.' },
   last_manager: { status: 409, message: 'This is the last manager with a device that works. Add another manager first, and wait until that person has set up a device.' },
   webhook_endpoint_limit: { status: 409, message: 'This account already has the largest allowed number of webhook endpoints.' },
-  webhook_url_not_allowed: { status: 422, message: 'This webhook address is not allowed.' },
+  webhook_url_not_allowed: { status: 422, message: 'This webhook address is not allowed. It must be a public https address.' },
 
   // 429 / 500 / 503
   email_limit: { status: 429, message: 'The email limit has been reached. Try again later.' },
@@ -101,6 +103,10 @@ export interface ErrorIssue {
 export interface ErrorBody {
   error: { code: ErrorCode; message: string; requestId?: string; issues?: ErrorIssue[]; issueCount?: number };
 }
+
+/** For a caller with a valid key only: names the scope that it lacks. The path of the issue is the scope, so that it also stands in short messages. */
+export const missingScope = (scope: ApiScope) =>
+  new EsignError('insufficient_scope', { issues: [{ path: scope, message: `This key needs the scope ${scope}. The scopes of a key cannot be changed, so make a new key with it.` }] });
 
 /** The only error type modules throw on purpose. Anything else becomes `internal_error`. */
 export class EsignError extends Error {

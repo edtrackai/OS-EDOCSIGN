@@ -119,6 +119,8 @@ class Signing:
         Makes the customer's account, or changes its name, and registers the webhook when it is missing.
         The first `link`, `upload_document` or `create_and_send` for a customer does this by itself.
         """
+        if not customer.get("name"):
+            raise _wrong_input('The name of the customer is needed to make its account: {"id": ..., "name": ...}')
         self.call("PUT", "/v1/accounts/" + quote(_customer_id(customer), safe=""), body={"name": customer["name"]})
         if self._webhook:
             self._register_webhook(customer)
@@ -207,6 +209,9 @@ class Signing:
                 code, issues = error["code"], error.get("issues")
             except (ValueError, LookupError, TypeError):  # for example a page of a proxy in front of the service
                 code = issues = None
+            # The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
+            said = str(error.get("message") or "") if isinstance(code, str) else ""
+            said = "" if self._key in said else re.sub(r"\s+", " ", said)[:300]
             code = code if isinstance(code, str) else "unexpected_answer"
             issues = [issue for issue in issues if isinstance(issue, dict) and "path" in issue] if isinstance(issues, list) else []
             given = answer.get("Retry-After")
@@ -217,7 +222,7 @@ class Signing:
             if not safe or tries >= most or wait > LONGEST_WAIT:
                 request_id = answer.get("X-Request-Id")
                 words = ["The signing service answered", str(status), code, *(str(issue["path"]) for issue in issues)]
-                raise SigningError(" ".join(words) + (f" (request id {request_id})" if request_id else ""), code, status, issues, request_id, retry_after)
+                raise SigningError(" ".join(words) + (f" (request id {request_id})" if request_id else "") + (": " + said if said else ""), code, status, issues, request_id, retry_after)
             time.sleep(wait)
 
     def _ask(self, request, timeout):
@@ -287,7 +292,15 @@ class _Patient:
 
 
 class _Http(_Patient, http.client.HTTPConnection):
-    pass
+    def connect(self):
+        # Python on Windows tries "localhost" with IPv6 first, and that costs two seconds for each call when nothing answers there.
+        if self.host == "localhost":
+            self.host = "127.0.0.1"
+            try:
+                return super().connect()
+            except ConnectionRefusedError:
+                self.host = "::1"
+        super().connect()
 
 
 class _Https(_Patient, http.client.HTTPSConnection):

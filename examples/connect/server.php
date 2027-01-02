@@ -4,7 +4,7 @@
 //   SIGNING_URL=http://localhost:3000 SIGNING_API_KEY=esk_... php examples/connect/server.php
 //
 // The key needs the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.
-// Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
+// Then open the address that it prints. PORT is 4000 when you leave it out. The signing service must list this address in OFFICE_FRAME_ORIGINS.
 // Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
 // which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 declare(strict_types=1);
@@ -75,8 +75,9 @@ $signedFolder = getenv('SIGNED_FOLDER') ?: private_folder();
 if (PHP_SAPI === 'cli') {
     $startKey = bin2hex(random_bytes(24));
     putenv('START_KEY=' . $startKey);
-    echo "Open http://localhost:4000/?key=$startKey\n";
-    $server = proc_open([PHP_BINARY, '-S', 'localhost:4000', __FILE__], [STDIN, STDOUT, STDERR], $pipes);
+    $port = (int) (getenv('PORT') ?: 4000);
+    echo "Open http://localhost:$port/?key=$startKey\n";
+    $server = proc_open([PHP_BINARY, '-S', "localhost:$port", __FILE__], [STDIN, STDOUT, STDERR], $pipes);
     // PHP does nothing between two pages. In your software a small script does this, which cron starts every minute.
     while (proc_get_status($server)['running']) {
         if ($publicUrl) {

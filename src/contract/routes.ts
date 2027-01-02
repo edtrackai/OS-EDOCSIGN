@@ -241,10 +241,10 @@ export function pageUrl(baseUrl: string, page: 'sign' | 'place' | 'files', reque
   return url.toString();
 }
 
-/** The link to the office screens. The code goes after `#`, like the token above. */
+/** The link to the office screens. The code goes after `#`, like the token above. `tells` says that the screens tell the page around them when they are there. */
 export function officeUrl(baseUrl: string, code: string): string {
   const url = new URL(PAGE_ROUTES.office, baseUrl);
-  url.hash = new URLSearchParams({ c: code }).toString();
+  url.hash = new URLSearchParams({ c: code, tells: '1' }).toString();
   return url.toString();
 }
 

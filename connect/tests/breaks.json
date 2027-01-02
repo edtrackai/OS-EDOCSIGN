@@ -1,5 +1,10 @@
 {
   "node": [
+    { "without": "hiding the key that somebody repeats", "from": " && !error.message.includes(this.#key)", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "one line for the sentence", "from": "said.replace(/\\s+/g, ' ')", "to": "said", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the longest sentence", "from": ".slice(0, 300)", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the rule that only the service has a sentence", "from": "typeof error?.code === 'string' && typeof error.message", "to": "typeof error?.message", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the check for the name", "from": "if (!customer.name) throw", "to": "if (false) throw", "red": "a new customer without a name is refused with a sentence that says so" },
     { "without": "the check for https", "from": "    if (!fits(url, /^(https:\\/\\/[^\\s/@?#\\\\]+|http:\\/\\/(localhost|127\\.0\\.0\\.1|\\[::1\\])(:\\d+)?)\\/?$/))", "to": "    if (!url)", "red": "the key only travels over https, or stays on this computer" },
     { "without": "the check of the whole address, so that other text may follow localhost", "from": "|\\[::1\\])(:\\d+)?)\\/?$/", "to": "|\\[::1\\])(:\\d+)?)/", "red": "the key only travels over https, or stays on this computer" },
     { "without": "the check of the key", "from": "if (!fits(key, /^[\\x21-\\x7e]+$/))", "to": "if (!key)", "red": "a wrong key is refused and never printed" },
@@ -49,6 +54,11 @@
     { "without": "waiting for the first of two calls", "from": "code === 'idempotency_in_progress' ? 10 :", "to": "code === 'idempotency_in_progress' ? 1 :", "red": "a button that was pressed twice waits for the answer of the first call" }
   ],
   "php": [
+    { "without": "hiding the key that somebody repeats", "from": " && !str_contains($error['message'], $this->key->getValue())", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "one line for the sentence", "from": "preg_replace('~\\s+~', ' ', $said)", "to": "$said", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the longest sentence", "from": "substr(preg_replace('~\\s+~', ' ', $said), 0, 300)", "to": "preg_replace('~\\s+~', ' ', $said)", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the rule that only the service has a sentence", "from": "is_string($error['code'] ?? null) && ", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the check for the name", "from": "if (!is_string($customer['name'] ?? null) || $customer['name'] === '') {", "to": "if (false) {", "red": "a new customer without a name is refused with a sentence that says so" },
     { "without": "more time for a file", "from": "$file || str_contains($path, '/files/') ? 60 : 10", "to": "10", "red": "a file has more time than another call" },
     { "without": "leaving out a proxy for this computer", "from": "if (str_starts_with($this->url, 'http:')) {", "to": "if (false) {", "red": "the first link for a new customer makes the account" },
     { "without": "the type of a logo", "from": "(str_starts_with($body, \"\\x89\") ? 'image/png' : 'application/pdf')", "to": "'application/pdf'", "red": "reminders, a logo and a colour" },
@@ -100,6 +110,12 @@
     { "without": "refusing JSON that was already read", "from": "public static function readWebhook(array $headers, string $rawBody, #[\\SensitiveParameter] array $secrets, ?int $now = null): array\n    {", "to": "public static function readWebhook(array $headers, mixed $rawBody, #[\\SensitiveParameter] array $secrets, ?int $now = null): array\n    {\n        if (is_array($rawBody)) return $rawBody;", "red": "JSON that was already read is refused, because its signature cannot be checked" }
   ],
   "python": [
+    { "without": "hiding the key that somebody repeats", "from": "\"\" if self._key in said else ", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "one line for the sentence", "from": "re.sub(r\"\\s+\", \" \", said)", "to": "said", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the longest sentence", "from": "[:300]", "to": "", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the rule that only the service has a sentence", "from": " if isinstance(code, str) else \"\"\n", "to": "\n", "red": "the sentence of an error is one short line of the service, and never shows the key" },
+    { "without": "the check for the name", "from": "if not customer.get(\"name\"):", "to": "if False:", "red": "a new customer without a name is refused with a sentence that says so" },
+    { "without": "trying 127.0.0.1 first", "from": "if self.host == \"localhost\":", "to": "if False:", "red": "a service on this computer answers at once, also when localhost is slow to find" },
     { "without": "reading the answer to a file that was refused early", "from": "{**headers, \"Connection\": \"keep-alive\"}, **more)\n        except OSError:\n            pass", "to": "headers, **more)\n        except OSError:\n            raise", "red": "the answer to a large file is read, also when the service did not want all of it" },
     { "without": "the clock before anything is sent", "from": "if time.monotonic() > self._end:", "to": "if False:", "red": "a service that is not there, or too slow, is an error in time" },
     { "without": "more time for a file", "from": "60 if file or \"/files/\" in path else 10", "to": "10", "red": "a file has more time than another call" },

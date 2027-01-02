@@ -137,6 +137,9 @@ class Signing
      */
     public function addCustomer(array $customer): void
     {
+        if (!is_string($customer['name'] ?? null) || $customer['name'] === '') {
+            throw self::wrongInput("The name of the customer is needed to make its account: ['id' => ..., 'name' => ...]");
+        }
         $this->call('PUT', '/v1/accounts/' . rawurlencode(self::customerId($customer)), null, ['name' => $customer['name']]);
         if ($this->webhook) {
             $this->registerWebhook($customer);
@@ -248,8 +251,11 @@ class Signing
             $most = $code === 'idempotency_in_progress' ? 10 : (in_array($status, [429, 502, 503, 504], true) ? 2 : 1);
             if (!$safe || $tries >= $most || $wait > self::LONGEST_WAIT) {
                 $requestId = $answer['x-request-id'] ?? null;
+                // The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
+                $said = is_string($error['code'] ?? null) && is_string($error['message'] ?? null) && !str_contains($error['message'], $this->key->getValue()) ? $error['message'] : '';
+                $said = $said === '' ? '' : ': ' . substr(preg_replace('~\s+~', ' ', $said), 0, 300);
                 $words = ['The signing service answered', $status, $code, ...array_filter(array_column($issues, 'path'), 'is_string')];
-                throw new SigningError(implode(' ', $words) . ($requestId ? " (request id $requestId)" : ''), $code, $status, $issues, $requestId, $retryAfter);
+                throw new SigningError(implode(' ', $words) . ($requestId ? " (request id $requestId)" : '') . $said, $code, $status, $issues, $requestId, $retryAfter);
             }
             sleep($wait);
         }

@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>My software</title>
+<button id="fetch">Fetch signed documents</button> <span id="note"></span>
+<div id="signing" style="height: 90vh"></div>
+<script type="module">
+  import { showSigning } from './osedocsign-frame.js';
+  // guide: page
+  async function ask(path) {
+    const answer = await fetch(path, { method: 'POST' });
+    if (!answer.ok) throw new Error('The program says why, in its terminal');
+    return answer.json();
+  }
+  showSigning(document.querySelector('#signing'), () => ask('/signing-link'));
+  document.querySelector('#fetch').onclick = async () => {
+    document.querySelector('#note').textContent = (await ask('/signed')).join(', ') || 'Nothing is signed yet.';
+  };
+  // guide: end
+</script>

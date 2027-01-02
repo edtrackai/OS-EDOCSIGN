@@ -280,7 +280,7 @@ jobs:
       fail-fast: false
       matrix:
         browser: [firefox, webkit]
-        file: [browser, browser-faults, browser-corrections, browser-templates, browser-blanks, browser-batches, browser-button, browser-boxes, browser-signing, browser-reminders, browser-look, browser-languages, browser-sign-in]
+        file: [browser, browser-frame, browser-faults, browser-corrections, browser-templates, browser-blanks, browser-batches, browser-button, browser-boxes, browser-signing, browser-reminders, browser-look, browser-languages, browser-sign-in]
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
       OFFICE_BROWSER: ${{ matrix.browser }}
@@ -354,6 +354,12 @@ jobs:
           }
           await browser.close();
           JS
+      - name: Follow the short way in docs/connect.md, word for word
+        run: |
+          export CHROME_EXECUTABLE=$(command -v google-chrome)
+          for language in node php python; do node connect/tests/short-way.mjs "$language"; done
+      - if: failure()
+        run: docker compose logs --tail 60 app
       - if: always()
         run: docker compose down
 

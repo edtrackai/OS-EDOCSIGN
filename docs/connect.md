@@ -17,6 +17,117 @@ For Node, PHP and Python there is a file to copy that does the talking:
 They need no packages. Each program has a place for your login (until then, only the address that it prints in the terminal opens it), the sidebar item, buttons on a record and the webhook.
 For others, see [Another language](#another-language).
 
+## From nothing to the first signed document
+
+About ten minutes, on your own computer. You need what [the local trial](../README.md#running-it) needs, and Node, PHP or Python for your program. On Windows, use Git Bash.
+No real email is sent. Type everything in one terminal, in the folder of OS-EDOCSIGN.
+
+**1. Start the signing service**, if it does not run yet:
+
+```sh
+bash scripts/compose-demo.sh
+```
+
+**2. Say which page may show the screens.** Your program will have the address `http://localhost:5050`. This writes it into `OFFICE_FRAME_ORIGINS` in the file `.env`, and starts the service with it:
+
+```sh
+sed -i.old 's|^OFFICE_FRAME_ORIGINS=.*|OFFICE_FRAME_ORIGINS=http://localhost:5050|' .env && rm .env.old
+docker compose up -d app
+```
+
+`docker compose restart app` is not enough: it goes on with the old settings.
+
+**3. Make a key** for your program. It is only shown once; here the terminal remembers it for the next step. The warnings about an unencrypted database are right for the trial, where the
+database is on the same computer.
+
+```sh
+account_id=$(docker compose exec -T app node dist/index.js create-account "My product")
+key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "My product's server" \
+  accounts:manage,sessions:create,sessions:create_manager,documents:write,requests:write,requests:read,templates:write,webhooks:manage)
+export SIGNING_API_KEY=$(printf '%s' "$key_result" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0, "utf8")).plaintext)')
+```
+
+**4. Start the smallest program.** It is three files: [your program](../examples/first), the file that talks to the service, and the file for the browser.
+
+```sh
+mkdir -p ../my-software
+cp examples/first/first.mjs examples/first/page.html examples/connect/osedocsign-frame.js connect/node/osedocsign.mjs ../my-software/
+cd ../my-software
+node first.mjs
+```
+
+Or with PHP:
+
+```sh
+mkdir -p ../my-software
+cp examples/first/first.php examples/first/page.html examples/connect/osedocsign-frame.js connect/php/OsEdocsign.php ../my-software/
+cd ../my-software
+php -S localhost:5050 first.php
+```
+
+Or with Python (on Windows the last line is `python first.py`):
+
+```sh
+mkdir -p ../my-software
+cp examples/first/first.py examples/first/page.html examples/connect/osedocsign-frame.js connect/python/osedocsign.py ../my-software/
+cd ../my-software
+python3 first.py
+```
+
+**5. Sign.** Open http://localhost:5050. Press **New document**, choose any PDF, name yourself as the person who signs, with any email address, and send it.
+Open http://localhost:8025, where all emails of the trial arrive, and sign with the link. Back in your program, press **Fetch signed documents**:
+the signed PDF is now in the folder `my-software`.
+
+This is all that your server does:
+
+<!-- examples/first/first.mjs: signing -->
+```js
+const signing = new Signing({ url: SIGNING_URL, key: SIGNING_API_KEY });
+// In your software these two come from your own login, never from the browser.
+const person = { id: 'user-1', name: 'Ann Example' }, customer = { id: 'customer-1', name: 'Example Ltd' };
+```
+<!-- examples/first/first.mjs: work -->
+```js
+const work = {
+  '/signing-link': () => signing.link(person, customer),
+  // Asks for what is signed, and saves each signed PDF beside this program.
+  '/signed': async () => {
+    const { data } = await signing.call('GET', '/v1/signature-requests?status=completed', { customer });
+    for (const { id } of data) await writeFile(id + '.pdf', (await signing.files(id, customer)).sealed);
+    return data.map(({ id, title }) => `${title}: ${id}.pdf`);
+  },
+};
+```
+
+And this is all that your page does:
+
+<!-- examples/first/page.html: page -->
+```js
+async function ask(path) {
+  const answer = await fetch(path, { method: 'POST' });
+  if (!answer.ok) throw new Error('The program says why, in its terminal');
+  return answer.json();
+}
+showSigning(document.querySelector('#signing'), () => ask('/signing-link'));
+document.querySelector('#fetch').onclick = async () => {
+  document.querySelector('#note').textContent = (await ask('/signed')).join(', ') || 'Nothing is signed yet.';
+};
+```
+
+The same in [PHP](../examples/first/first.php) and [Python](../examples/first/first.py).
+
+**What is different in your real software:**
+
+| In this trial | On a server |
+|---|---|
+| The service is `http://localhost:3000`, or the port that you chose with `TRIAL_PORT`. Then give your program `SIGNING_URL=http://localhost:3100`, for example. | It has an https address of its own: [Set up the signing service](#1-set-up-the-signing-service). |
+| You change `.env` and run `docker compose up -d app`. | `sudo osedocsign allow https://app.example.com` |
+| You make the key with `docker compose exec`. | `sudo osedocsign product "My product"` |
+| Whoever opens the page is Ann Example. | The person and the customer come [from your login](#2-ask-for-a-link-on-your-server). |
+| You press a button to ask for results. | A webhook [tells your server](#4-get-the-results). |
+
+The rest of this page explains each part and what else there is. The programs in the table above have the login, the buttons on a record and the webhook too.
+
 ## 1. Set up the signing service
 
 Run one copy of the service for each product ([Running it](../README.md#running-it)), on its own address.
@@ -35,22 +146,31 @@ or to make templates, make another key for the same product:
 
 ```sh
 sudo osedocsign new-key "My product" \
-  --scopes accounts:manage,sessions:create,documents:write,requests:write,requests:read,templates:write,webhooks:manage
+  --scopes accounts:manage,sessions:create,sessions:create_manager,documents:write,requests:write,requests:read,templates:write,webhooks:manage
 ```
 
-Otherwise do it as follows. Say which address may show the screens. Without this setting no other website can.
+In the local trial, [the short way](#from-nothing-to-the-first-signed-document) has the commands. In any other installation do it as follows.
+
+Say which address may show the screens: exactly what the browser shows for your software, with the port when there is one, and without a path. Several have a comma between them.
+Write it into the file with the settings of the service and start the service again, with Docker by `docker compose up -d` and not by `restart`, which goes on with the old settings.
 
 ```sh
 OFFICE_FRAME_ORIGINS=https://app.example.com
 ```
 
-Make one account and one key for your product:
+**When a grey face says "refused to connect" where the screens should be**, this setting is wrong. After a few seconds the browser file of step 3 puts a sentence in its place, with the address to add.
+
+Make one account and one key for your product. The commands run where the service runs, with its settings. In the folder of an installation as in the
+[production example](../README.md#production-deployment-example) that is:
 
 ```sh
-node dist/index.js create-account "My product"
-node dist/index.js create-key ACCOUNT_ID "My product's server" \
-  accounts:manage,sessions:create,documents:write,requests:write,requests:read,templates:write,webhooks:manage
+account_id=$(docker compose --env-file .env.production -f compose.production.example.yaml exec -T app node dist/index.js create-account "My product")
+docker compose --env-file .env.production -f compose.production.example.yaml exec -T app node dist/index.js create-key "$account_id" "My product's server" \
+  accounts:manage,sessions:create,sessions:create_manager,documents:write,requests:write,requests:read,templates:write,webhooks:manage
 ```
+
+In the local trial the same commands begin with `docker compose exec -T app`, and without any container with `node --env-file=.env`.
+The answer is JSON, and the key is its `plaintext`. It is not shown again. The scopes of a key cannot be changed either: make a new one when you need more.
 
 This key serves all your customers. Each customer gets an account of their own in the signing service, under the
 id your software already has for that customer, and everything in an account is kept apart from every other account.
@@ -58,7 +178,7 @@ Your server names the customer on every call. A call without it is refused.
 
 **Never send the key to a browser.** Whoever has it can open the documents of all your customers, so keep it where
 you keep your other server secrets, and give it only the scopes it needs: `accounts:manage,sessions:create` is enough to open the
-screens. Add `sessions:create_manager` only if you want to open sessions for managers, who see every document of their company.
+screens. Leave out `sessions:create_manager` if you never open sessions for managers, who see every document of their company.
 
 Does only one company use your software? Then make the key without `accounts:manage` and leave the customer out of
 every call. The key then works in that one account and nowhere else.
@@ -111,6 +231,8 @@ software, so that another website cannot make your user's browser call it. The e
 framework's own protection against forged requests (CSRF) is fine too.
 
 When something goes wrong, every call throws a `SigningError` with the `status`, the `code` (in PHP: `errorCode`) and the `issues` of the service, and never with the key in it.
+Its message is one line for your log, for example `The signing service answered 403 insufficient_scope sessions:create_manager (request id …): This API key does not have the required scope.`
+It has the fixed sentence of the service and the names of the wrong fields, and nothing about a person. The `issues` say more, for example which scope the key needs, but their sentences can have the name of somebody who signs, or words of the document: show them to the person who works on it, and do not log them.
 Each request waits ten seconds at most, and 60 for an upload and for each finished file. A `timeout` that you give holds for all of them. With the code `no_answer` the call may have arrived all the same. A busy service is asked once more when that cannot do anything twice.
 
 ## 3. Show the screens, in your page
@@ -141,6 +263,21 @@ If you write this part yourself:
 You can also open the link in a new tab instead of a frame. `OFFICE_FRAME_ORIGINS` is not needed then.
 
 ## 4. Get the results
+
+**On your own computer no webhook can arrive**, because the service only calls public https addresses. It refuses others, such as `http://localhost:5050`.
+Leave the webhook out there and ask instead. Your `metadata` is in the answer:
+
+```js
+const { data } = await signing.call('GET', '/v1/signature-requests?status=completed', { customer });
+```
+```php
+$data = $signing->call('GET', '/v1/signature-requests?status=completed', $customer)['data'];
+```
+```python
+data = signing.call("GET", "/v1/signature-requests?status=completed", customer)["data"]
+```
+
+The newest come first, 25 at a time: add `&limit=100`, and with `&cursor=` the `nextCursor` of the answer for the next ones. `files(id, customer)` fetches the files of one.
 
 The service calls your server when a request was completed, declined, cancelled or has expired. For that, give the object a public https address of
 your software with `{customer}` in it. The key needs the scope `webhooks:manage`, and `requests:read` to fetch the files.
@@ -180,7 +317,7 @@ In PHP, `stored($name, $change)` stands for your database: it returns what is sa
 Every customer then gets a webhook at the next link, also the ones you have already. Each has a secret of its own, which the service shows only once:
 **save it in your database** and keep the earlier ones too. One process registers one webhook for a customer. When two processes make the same
 new customer at the same moment, there can be two: both work, and every event comes twice with the same `id`. If a webhook cannot be registered, the link fails with that error,
-on purpose: otherwise nobody would notice that no webhook ever comes. 403 `insufficient_scope` means that the key has no `webhooks:manage`.
+on purpose: otherwise nobody would notice that no webhook ever comes. 403 `insufficient_scope webhooks:manage` means that the key does not have this scope.
 
 If your software lost all secrets of a customer, the next link gives the webhook a new one. Until then it answers 400, and the service sends each
 event again for almost three days. If that took longer, ask with `request(id, customer)` for the documents that you still wait for.
@@ -321,19 +458,24 @@ Give `start` in the third value of `link`. It names one document, in one of two 
 | `values` | The texts for the blanks, by their key. A date is `2027-01-31`, an amount is `1250.50`. |
 | `documentId` | A PDF that your server uploaded, or one that this same person uploaded in the screens. |
 | `signers` | Everybody who signs, complete, or nobody at all: then the person says who signs. |
-| `placement` | Where they sign, and what they fill in themselves. Without it, a page for the signatures is added at the end. |
+| `placement` | Where they sign, and what they fill in themselves. Without it, a page for the signatures is added at the end. Positions are in points (72 to an inch), counted from the top left corner of the page. |
 | `title`, `message`, `expiresInDays`, `senderName` | Optional, but a PDF needs its `title`. `senderName` is the name of the account when you leave it out. |
 | `remindEveryDays` | Reminds people who have not signed every so many days (1 to 30), at most 5 times. Without it, as the template says, and otherwise never. The person sees it before sending and can change it. |
 
 **What happens when something is wrong.** A mistake in your software is refused at once, and `issues` in the answer has the path, for
 example `start.values.rent`: a template or PDF that does not exist, a role or blank the template does not have, or a date or
-amount in another format. What is missing or does not fit in `people` and `values` is not refused. The form opens with what you gave, and marks
-the first place that needs attention.
+amount in another format.
+
+With a **template**, what is missing or does not fit in `people` and `values` is not refused. The form opens with what you gave, and marks
+the first place that needs attention. With **your own PDF** it is refused: everybody in `signers` needs a name and a right email address, and otherwise the link fails
+with `start.signers.0.email`, for example. So when your record has no address yet, leave `signers` and `placement` out, and the person fills it in on the screen.
 
 **Pressing the button again** finds the document that was made before, for the same person, the same `start` and the same
 `metadata`. A draft opens again, also after it was corrected. When it was sent, the screens show where it stands and offer to make another one. This
 works for 30 days. If anything in `start` or `metadata` is different, or the template has a new version, it is another document.
 So put the id of your record in `metadata`, and nothing that changes each time, such as the time of day.
+
+**A colleague who presses the button** makes a second document, because the first one belongs to somebody else. Save in your record that it was sent, and show that instead of the button.
 
 **Your own PDF:** keep the `documentId` with your record and use it again. Most programs write the time into each PDF they make, so a
 PDF that is made again is a new document, and pressing the button again would make a second draft.
@@ -493,7 +635,7 @@ If your software signs on a page of its own, show the words of `consent` and bot
 
 ## Another language
 
-[`cases.json`](../connect/cases.json) lists what the files above do. To open the screens, two calls are enough:
+[`cases.json`](../connect/cases.json) lists what the files above do. To open the screens, two calls are enough. In the local trial the address is `http://localhost:3000`:
 
 ```sh
 curl -X POST https://signing.example.com/v1/office-sessions \

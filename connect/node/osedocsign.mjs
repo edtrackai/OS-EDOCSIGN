@@ -113,6 +113,7 @@ export class Signing {
    * The first `link`, `uploadDocument` or `createAndSend` for a customer does this by itself.
    */
   async addCustomer(customer) {
+    if (!customer.name) throw wrongInput('The name of the customer is needed to make its account: { id, name }');
     await this.call('PUT', '/v1/accounts/' + encodeURIComponent(customerId(customer)), { body: { name: customer.name } });
     if (this.#webhook) await this.#registerWebhook(customer);
   }
@@ -198,8 +199,10 @@ export class Signing {
       // A busy service is asked once more. When somebody pressed a button twice, the second call waits for the answer of the first.
       const most = code === 'idempotency_in_progress' ? 10 : [429, 502, 503, 504].includes(status) ? 2 : 1;
       if (!safe || tries >= most || wait > LONGEST_WAIT) {
+        // The service has one fixed sentence for each code, with no names in it. Something in between could repeat what it was sent.
+        const said = typeof error?.code === 'string' && typeof error.message === 'string' && !error.message.includes(this.#key) ? error.message : '';
         const words = ['The signing service answered', status, code, ...issues.map(issue => issue.path), requestId && `(request id ${requestId})`];
-        throw new SigningError(words.filter(Boolean).join(' '), { code, status, issues, requestId, retryAfter });
+        throw new SigningError(words.filter(Boolean).join(' ') + (said && ': ' + said.replace(/\s+/g, ' ').slice(0, 300)), { code, status, issues, requestId, retryAfter });
       }
       await pause(wait * 1000);
     }

@@ -58,6 +58,8 @@ function ended() {
 }
 /** Only the addresses listed by the operator can show this page, and no message carries anything private. */
 function tell(message) { if (window.parent !== window) window.parent.postMessage(message, '*'); }
+// The page around this one cannot see that a browser refused to show it. It can only see that this did not come.
+tell({ type: 'osedocsign:opened' });
 /**
  * Runs one action at a time and shows what went wrong next to the button. `next` is what follows on the
  * screen. It is skipped when the person went to another screen in the meantime.

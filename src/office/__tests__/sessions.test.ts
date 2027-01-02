@@ -84,7 +84,9 @@ test.skipIf(!databaseUrl)('a link works once, a session ends in every way it sho
 
     // Only a key with the extra right can name a manager.
     const plain = await key(null);
-    await refused(t.send('POST', API_ROUTES.createOfficeSession.path, plain.plaintext, { person: people.ann, role: 'manager' }), 403, 'insufficient_scope');
+    const denied = await t.send('POST', API_ROUTES.createOfficeSession.path, plain.plaintext, { person: people.ann, role: 'manager' });
+    expect((await denied.clone().json() as { error: { issues: { path: string }[] } }).error.issues.map(issue => issue.path)).toEqual(['sessions:create_manager']);
+    await refused(Promise.resolve(denied), 403, 'insufficient_scope');
     const onlyManager = await t.service.keys.createKey({ accountId: t.account.accountId, label: 'Odd', scopes: ['sessions:create_manager'], expiresAt: null });
     await refused(t.send('POST', API_ROUTES.createOfficeSession.path, onlyManager.plaintext, { person: people.ann }), 403, 'insufficient_scope');
     for (const body of [{}, { person: { ...people.ann, id: '' } }, { person: { ...people.ann, id: ' ann' } }, { person: { ...people.ann, id: 'ann ' } }, { person: people.ann, role: 'owner' }, { person: { ...people.ann, admin: true } }, { person: people.ann, extra: 1 }])
