@@ -23,6 +23,9 @@ import type {
   OfficeRole,
   OfficeSendInput,
   OfficeSessionLink,
+  OfficeStart,
+  OfficeStartForm,
+  StoredOfficeStart,
   OfficeTemplate,
   OfficeTemplateDraftInput,
   OfficeView,
@@ -114,6 +117,8 @@ export interface Caller {
    * everything else looks the same as a record that does not exist.
    */
   person?: OfficePerson & { role: OfficeRole };
+  /** The session of that person. */
+  sessionId?: string;
 }
 
 /** Network facts recorded in the evidence trail, taken from the connection and never from the body. */
@@ -189,6 +194,8 @@ export interface StoredRequest {
   owner?: OfficePerson;
   /** The account's name when it was sent, for the certificate. Absent for a draft and for requests from before version 0.3. */
   accountName?: string;
+  /** Made from what an office session was opened with. A correction keeps it, so the same button finds the newest one. */
+  startKey?: string;
   request: SignatureRequest;
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
@@ -227,6 +234,10 @@ export interface StoredOfficeSession {
   person: OfficePerson;
   role: OfficeRole;
   metadata: Record<string, string>;
+  /** What the connecting software filled in. Erased when the draft is made and when the session ends. */
+  start?: StoredOfficeStart;
+  /** The same for the same person, `start` and `metadata`. It is a hash, and stays when `start` is erased. */
+  startKey?: string;
   codeHash: string;
   codeExpiresAt: string;
   createdAt: string;
@@ -362,6 +373,10 @@ export interface AccountTx {
   startOfficeSession(sessionId: string, tokenHash: string, now: string): Promise<boolean>;
   touchOfficeSession(sessionId: string, now: string): Promise<void>;
   endOfficeSession(sessionId: string, now: string): Promise<void>;
+  /** What the session was opened with. Nobody else can use or erase it until this transaction ends. Null once it was used or the session ended. */
+  lockOfficeStart(sessionId: string): Promise<StoredOfficeStart | null>;
+  /** Erases it, in the transaction that makes the draft. */
+  eraseOfficeStart(sessionId: string): Promise<void>;
   /** Ends every open session and unused link of one person. Returns how many. */
   /** With `except`, sessions in that role go on. */
   endOfficeSessionsOf(personId: string, now: string, except?: OfficeRole): Promise<number>;
@@ -389,6 +404,9 @@ export interface AccountTx {
    */
   beginIdempotent(key: string, fingerprint: string, now: string, owner?: string): Promise<IdempotencyRecord | null>;
   finishIdempotent(key: string, response: { status: number; body: unknown }, owner?: string): Promise<void>;
+  /** The newest request for the same start. Takes the place of an earlier answer, and gives the reservation of a slower one up. */
+  pointStart(startKey: string, requestId: string, now: string): Promise<void>;
+  findStarted(startKey: string): Promise<string | null>;
   /** Frees only an unanswered reservation belonging to this owner. */
   abandonIdempotent(key: string, owner?: string): Promise<void>;
 }
@@ -491,6 +509,8 @@ export interface PdfEngine {
   canPrintName(name: string): boolean;
   /** Exact UTC date label printed in a date box. */
   formatDate(instant: string): string;
+  /** Throws `invalid_request` with the path `values.<key>` for an unknown key and for a date or amount in a wrong format. */
+  assertValueFormats(blanks: readonly Blank[], values: Values): void;
   /** Exact text printed in a blank, including substitutions for unsupported glyphs. */
   formatValue(text: string): string;
   /** Throws `invalid_request` when a box is off its page or too small for any text, or a symbol cannot be printed. */
@@ -553,6 +573,19 @@ export interface SigningService {
   readFile(caller: Caller, requestId: string, file: RequestFile): Promise<FileDownload>;
   createPlacementSession(caller: Caller, requestId: string): Promise<PlacementSession>;
 
+  /**
+   * Checks what the connecting software wants to open the screens with, and pins the version of the template. Throws for
+   * mistakes of that software, with paths below `start`. What is missing or wrong in the user's own record is not refused.
+   */
+  checkStart(caller: Caller, personId: string, start: OfficeStart, tx: AccountTx): Promise<StoredOfficeStart>;
+  /** For `createFromStart`. Throws `invalid_request` when the person has to complete something first. */
+  planStart(caller: OfficeCaller, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
+  /** Makes the draft and erases what the session was opened with. With `first`, the caller keeps the answer under the start key. */
+  createFromStart(caller: OfficeCaller, origin: RequestOrigin, tx: AccountTx, filled: FilledDocument | undefined, first: boolean): Promise<{ id: string }>;
+  /** The form to complete. Only for the session itself. */
+  describeStart(caller: OfficeCaller): Promise<Omit<OfficeStartForm, 'template'> & { template?: TemplateUse }>;
+  canStart(caller: OfficeCaller): Promise<boolean>;
+
   /** Office screens. Each needs `caller.person`, and a sender can only reach their own records. */
   createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
   createOfficeDraftFromTemplate(caller: Caller, input: OfficeTemplateDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
@@ -613,6 +646,8 @@ export interface OfficeCaller extends Caller {
   /** When the session ends at the latest. */
   expiresAt: string;
   metadata: Record<string, string>;
+  /** Only when the session was opened with a `start`. */
+  startKey?: string;
 }
 
 /** Opens the office screens for people the connecting software has already signed in. */
@@ -634,7 +669,7 @@ export interface TemplateService {
   /** A sender does not see what was put away. */
   list(caller: Caller): Promise<TemplateSummary[]>;
   get(caller: Caller, templateId: string, version?: number): Promise<Template>;
-  getForOffice(caller: Caller, templateId: string): Promise<OfficeTemplate>;
+  getForOffice(caller: Caller, templateId: string, version?: number): Promise<OfficeTemplate>;
   /** With blanks and `tx`, needs the answer of `planCheck` for the same input. */
   create(caller: Caller, input: CreateTemplateInput, tx?: AccountTx, checked?: TemplateInput): Promise<Template>;
   save(caller: Caller, templateId: string, input: SaveTemplateInput, tx?: AccountTx, checked?: TemplateInput): Promise<Template>;

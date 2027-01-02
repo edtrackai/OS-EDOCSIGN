@@ -223,7 +223,8 @@ function validBody(name: string, side: Prepared): unknown {
     case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
     case 'saveAccount': return { name: 'Customer Ltd' };
-    case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' } };
+    case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' },
+      start: { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
     case 'voidRequest': return { reason: 'No longer needed' };

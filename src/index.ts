@@ -68,7 +68,7 @@ export async function startService(config: Config, options: {
     });
     const keys = createApiKeyService({ store, clock, ids });
     const webhooks = createWebhookService({ store, clock, ids, logger, encryptionKey: config.encryptionKey, ...options.webhook });
-    const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl });
+    const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
     const app = createHttpApp({ signing, keys, office, templates, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });

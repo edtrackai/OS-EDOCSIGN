@@ -90,6 +90,8 @@ export const OFFICE_ROUTES = {
   startOffice: { method: 'POST', path: '/office/session', status: 201 },
   openOffice: { method: 'GET', path: '/office/session', status: 200 },
   endOffice: { method: 'DELETE', path: '/office/session', status: 204 },
+  /** Makes the draft that the session was opened with. Without an idempotency key, pressing the same button again finds the same one. */
+  openOfficeStart: { method: 'POST', path: '/office/session/start', status: 200 },
   uploadOfficeDocument: { method: 'POST', path: '/office/documents', status: 201 },
   createOfficeDraft: { method: 'POST', path: '/office/requests', status: 201 },
   listOfficeRequests: { method: 'GET', path: '/office/requests', status: 200 },

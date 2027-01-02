@@ -1,4 +1,4 @@
-import type { CreateRequestFromTemplateInput, CreateSignatureRequestInput, CreateTemplateInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput, SaveTemplateInput, Template, TemplateSummary } from '../../src/contract/index.js';
+import type { CreateOfficeSessionInput, CreateRequestFromTemplateInput, CreateSignatureRequestInput, CreateTemplateInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput, SaveTemplateInput, Template, TemplateSummary } from '../../src/contract/index.js';
 export function sha256(bytes: Uint8Array): string;
 export function createClient(options: { baseUrl: string; apiKey: string; account?: string }): {
   uploadPdf(bytes: Uint8Array, filename: string, key?: string): Promise<Document>;
@@ -21,7 +21,7 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   archiveTemplate(id: string): Promise<TemplateSummary>;
   restoreTemplate(id: string): Promise<TemplateSummary>;
   saveAccount(reference: string, name: string): Promise<CustomerAccount>;
-  createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
+  createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string>; start?: CreateOfficeSessionInput['start'] }): Promise<{ url: string; expiresAt: string }>;
   endOfficeSessions(personId: string): Promise<unknown>;
   addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
   listWebhooks(): Promise<WebhookEndpoint[]>;

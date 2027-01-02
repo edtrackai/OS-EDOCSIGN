@@ -436,13 +436,17 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async touchOfficeSession(id,now){
       await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{lastUsedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL AND data->>'lastUsedAt'<$2",[id,now]);
     },
+    async lockOfficeStart(id){
+      return (await q("SELECT data->'start' AS start FROM esign.office_sessions WHERE id=$1 AND data->>'endedAt' IS NULL FOR UPDATE",[id])).rows[0]?.start??null;
+    },
+    async eraseOfficeStart(id){await q("UPDATE esign.office_sessions SET data=data-'start' WHERE id=$1",[id]);},
     async endOfficeSession(id,now){
-      await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL",[id,now]);
+      await q("UPDATE esign.office_sessions SET data=jsonb_set(data-'start','{endedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL",[id,now]);
     },
     async endOfficeSessionsOf(personId,now,except){
       // One at a time for each person, so that two links made at the same moment cannot both stay valid in different roles.
       await q('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['office:'+account+':'+personId]);
-      return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND ($3::text IS NULL OR data->>'role'<>$3)",[personId,now,except??null])).rowCount??0;
+      return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data-'start','{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND ($3::text IS NULL OR data->>'role'<>$3)",[personId,now,except??null])).rowCount??0;
     },
     async lastEvidenceAt(id){
       return (await q("SELECT data->>'occurredAt' AS at FROM esign.evidence WHERE request_id=$1 ORDER BY seq DESC LIMIT 1",[id])).rows[0]?.at??null;
@@ -496,6 +500,13 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async finishIdempotent(key,response,owner) {
       const result=await q("UPDATE esign.idempotency SET data=jsonb_set(data,'{response}',$2::jsonb) WHERE id=$1 AND data->>'owner' IS NOT DISTINCT FROM $3::text AND data->'response'='null'::jsonb",[key,response,owner??null]);
       if(!result.rowCount)throw new EsignError('idempotency_in_progress');
+    },
+    async pointStart(key,requestId,now) {
+      await q('INSERT INTO esign.idempotency (account_id,id,data,started) VALUES($1,$2,$3,$4) ON CONFLICT (account_id,id) DO UPDATE SET data=excluded.data,started=excluded.started',
+        [account,key,{fingerprint:key,response:{status:200,body:{id:requestId}}},now]);
+    },
+    async findStarted(key) {
+      return (await q("SELECT data->'response'->'body'->>'id' AS id FROM esign.idempotency WHERE id=$1",[key])).rows[0]?.id??null;
     },
     async abandonIdempotent(key,owner) {
       await q("DELETE FROM esign.idempotency WHERE id=$1 AND data->>'owner' IS NOT DISTINCT FROM $2::text AND data->'response'='null'::jsonb",[key,owner??null]);
@@ -779,6 +790,8 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
       await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,id]);
     }
     await admin.query("DELETE FROM esign.idempotency WHERE account_id=$1 AND data->'response'->'body'->>'id'=$2",[accountId,id]);
+    // Links and sessions that were opened from the same record can still hold the same personal details.
+    await admin.query("UPDATE esign.office_sessions SET data=data-'start' WHERE account_id=$1 AND data ? 'start'",[accountId]);
     await admin.query('INSERT INTO esign.deletions VALUES($1,$2,$3,$4,$5)',[accountId,kind,id,now,reason.trim()]);
     await admin.query('COMMIT');
   }catch(error){

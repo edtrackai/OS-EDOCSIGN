@@ -41,15 +41,26 @@ function moneyText(value: string, symbol = ''): string | undefined {
   return symbol + (/\p{L}$/u.test(symbol) ? ' ' : '') + whole.replace(/\B(?=(?:\d{3})+$)/g, ',') + (part ? '.' + part.padEnd(2, '0') : '');
 }
 
+const dateHint = ': Give a date that exists, as year, month and day, for example 2027-01-31';
+const moneyHint = ': Write the amount with digits only and a point before the pennies or cents, for example 1250.50';
+const unknownKeys = (blanks: readonly Blank[], input: Values): ErrorIssue[] => Object.keys(input).filter((key) => !blanks.some((blank) => blank.key === key))
+  .map((key) => ({ path: 'values.' + key, message: 'The template has no blank with this key' }));
+/** What only a mistake in the connecting software can cause. Everything else is for the person who fills in the form. */
+export function assertValueFormats(blanks: readonly Blank[], input: Values): void {
+  refuse([...unknownKeys(blanks, input), ...blanks.flatMap(({ key, label, kind }) => {
+    const value = Object.hasOwn(input, key) ? input[key]!.trim() : '';
+    return value && kind === 'date' && !dateText(value) ? [{ path: 'values.' + key, message: label + dateHint }]
+      : value && kind === 'money' && !moneyText(value) ? [{ path: 'values.' + key, message: label + moneyHint }] : [];
+  })]);
+}
+
 /**
  * Reads what was filled in and works out every printed line. The service alone decides whether a text fits.
  * Refuses with the path `values.<key>`, and leaves empty texts out of the result.
  */
 export function layoutValues(blanks: readonly Blank[], input: Values): { values: Values; lines: PrintedLine[] } {
-  const issues: ErrorIssue[] = [], lines: PrintedLine[] = [], values: [string, string][] = [];
+  const issues = unknownKeys(blanks, input), lines: PrintedLine[] = [], values: [string, string][] = [];
   let left = LIMITS.printedChars;
-  for (const key of Object.keys(input)) if (!blanks.some((blank) => blank.key === key))
-    issues.push({ path: 'values.' + key, message: 'The template has no blank with this key' });
   for (const { key, label, kind, required, size, symbol, boxes } of blanks) {
     const wrong = (message: string) => { issues.push({ path: 'values.' + key, message }); };
     const given = Object.hasOwn(input, key) ? input[key]! : '', several = kind === 'lines';
@@ -59,8 +70,7 @@ export function layoutValues(blanks: readonly Blank[], input: Values): { values:
     if (!value) { if (required) wrong(`${label} has to be filled in`); continue; }
     const text = kind === 'date' ? dateText(value) : kind === 'money' ? moneyText(value, symbol) : value;
     if (text === undefined) {
-      wrong(label + (kind === 'date' ? ': Give a date that exists, as year, month and day, for example 2027-01-31'
-        : ': Write the amount with digits only and a point before the pennies or cents, for example 1250.50'));
+      wrong(label + (kind === 'date' ? dateHint : moneyHint));
       continue;
     }
     values.push([key, value]);

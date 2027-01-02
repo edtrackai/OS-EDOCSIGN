@@ -178,7 +178,7 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     if(answer)await store.forAccount(caller.accountId,tx=>tx.finishIdempotent(answer.key,{status:answer.status,body:result},answer.owner));
     return result;
   }};
-  const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost' });
+  const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost', checkStart: () => { throw new Error('Unexpected start'); } });
   const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, templates: {} as unknown as TemplateService, store,
     webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits,
     officeBodyLimits:serverOptions?.officeBodyLimits, officeAnswerLimits:serverOptions?.officeAnswerLimits, officeUploadLimits:serverOptions?.officeUploadLimits });

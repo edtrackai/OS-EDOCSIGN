@@ -1,14 +1,14 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
-import type { Clock, FoundOfficeSession, IdGenerator, OfficeSessionService, Store, StoredOfficeSession } from '../contract/index.js';
+import type { Clock, FoundOfficeSession, IdGenerator, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const TOKEN = /^ost_[A-Za-z0-9_-]{43}$/;
 /** Using a session is written down at most this often. */
 const TOUCH_MS = 60_000;
 
-export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
-  store: Store; clock: Clock; ids: IdGenerator; baseUrl: string;
+export function createOfficeSessionService({ store, clock, ids, baseUrl, checkStart }: {
+  store: Store; clock: Clock; ids: IdGenerator; baseUrl: string; checkStart: SigningService['checkStart'];
 }): OfficeSessionService {
   const now = () => clock.now().toISOString();
   const after = (instant: string, ms: number) => new Date(Date.parse(instant) + ms).toISOString();
@@ -28,19 +28,22 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
   });
 
   return {
-    async create(caller, { person: { email, ...who }, role, metadata }) {
+    async create(caller, { person: { email, ...who }, role, metadata, start: wanted }) {
       const person = email ? { ...who, email } : who;
       if (caller.person || !caller.scopes.includes('sessions:create') ||
           (role === 'manager' && !caller.scopes.includes('sessions:create_manager'))) throw new EsignError('insufficient_scope');
+      if (wanted && 'documentId' in wanted && !caller.scopes.includes('documents:write')) throw new EsignError('insufficient_scope');
       const code = randomBytes(32).toString('base64url');
       const createdAt = now();
       const codeExpiresAt = after(createdAt, LIMITS.officeCodeSeconds * 1000);
       await store.forAccount(caller.accountId, async tx => {
+        const start = wanted && await checkStart(caller, person.id, wanted, tx);
         // A person has one role. Somebody who is no longer a manager must not go on as one in an older page.
         await tx.endOfficeSessionsOf(person.id, createdAt, role);
         await tx.insertOfficeSession({
           id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId,
           ...(caller.keyAccountId === undefined ? {} : { keyAccountId: caller.keyAccountId }), person, role, metadata,
+          ...(start ? { start, startKey: 'office-start:' + hash(JSON.stringify([person.id, start, metadata])) } : {}),
           codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
         });
       });
@@ -57,7 +60,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
       const startedAt = now();
       if (!await store.forAccount(session.accountId, tx => tx.startOfficeSession(session.id, hash(token), startedAt)))
         throw new EsignError('office_session_ended');
-      return { token, view: await describe(session, lastMoment({ ...session, startedAt }, found.keyExpiresAt)) };
+      return { token, view: { ...await describe(session, lastMoment({ ...session, startedAt }, found.keyExpiresAt)), ...(session.startKey ? { start: true as const } : {}) } };
     },
     async authenticate(token) {
       if (!TOKEN.test(token)) return null;
@@ -70,7 +73,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
       if (Date.parse(lastMoment(session, found.keyExpiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) return null;
       if (instant - used >= TOUCH_MS) await store.forAccount(session.accountId, tx => tx.touchOfficeSession(session.id, now()));
       return { accountId: session.accountId, apiKeyId: session.apiKeyId, scopes: [], sessionId: session.id,
-        person: { ...session.person, role: session.role }, metadata: session.metadata,
+        person: { ...session.person, role: session.role }, metadata: session.metadata, ...(session.startKey ? { startKey: session.startKey } : {}),
         expiresAt: lastMoment(session, found.keyExpiresAt) };
     },
     async view(caller) {

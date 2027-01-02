@@ -3,7 +3,7 @@ import { boxFits, boxIssue } from './placement-check.mjs';
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
-import { assertBlanks, formatValue, layoutValues } from './blanks.js';
+import { assertBlanks, assertValueFormats, formatValue, layoutValues } from './blanks.js';
 import { EsignError, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
@@ -148,7 +148,7 @@ export function createPdfEngine(): PdfEngine {
       if (!typedSignatureSupported(name, supported)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'Type a name using supported letters without symbols, or draw your signature.'}]});
       for(const box of boxes.length ? boxes : [signaturePageMarkBox]) if(!layoutText(name.normalize('NFC'),box)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'The typed name is too long to print clearly. Use a shorter name, draw your signature, or ask the sender for a larger box.'}]});
     },
-    formatName, canPrintName, formatDate, formatValue, assertBlanks, layoutValues,
+    formatName, canPrintName, formatDate, formatValue, assertBlanks, assertValueFormats, layoutValues,
     async assertNoWordsCovered(presented, presentedSha256, pages, blanks) {
       const places = blanks.flatMap(({ label, boxes }, index) => boxes.map((box, place) => ({ label, box, path: `blanks.${index}.boxes.${place}` })));
       const found = await run<{ box: BlankBox; words: string }[]>('words', presented, { presentedSha256, pages, boxes: places.map(({ box }) => box) });

@@ -5,6 +5,7 @@
  * travel in `metadata` and come back unchanged.
  */
 import { z } from 'zod';
+import type { ErrorIssue } from './errors.js';
 
 export const LIMITS = {
   documentBytes: 20 * 1024 * 1024,
@@ -538,13 +539,14 @@ function checkPeople(value: { people: { role: string }[]; extraPeople: { key: st
   if (value.people.length + value.extraPeople.length > LIMITS.signers)
     ctx.addIssue({ code: 'custom', path: ['extraPeople'], message: `At most ${LIMITS.signers} people can sign` });
 }
+const TemplateChoiceSchema = z.union([
+  z.object({ id: idSchema('template'), version: TemplateVersionSchema.optional() }).strict(),
+  z.object({ reference: TemplateReferenceSchema, version: TemplateVersionSchema.optional() }).strict(),
+], { error: 'Name the template by its id or by its reference, and add a version only to use an earlier one' });
 /** What is left out of `title`, `message` and `expiresInDays` comes from the template. An empty `message` sends none. */
 export const CreateRequestFromTemplateSchema = z
   .object({
-    template: z.union([
-      z.object({ id: idSchema('template'), version: TemplateVersionSchema.optional() }).strict(),
-      z.object({ reference: TemplateReferenceSchema, version: TemplateVersionSchema.optional() }).strict(),
-    ], { error: 'Name the template by its id or by its reference, and add a version only to use an earlier one' }),
+    template: TemplateChoiceSchema,
     ...FromTemplateShape,
     title: lineSchema(200).min(1).optional(),
     message: textSchema(2000).optional(),
@@ -558,6 +560,8 @@ export const CreateRequestFromTemplateSchema = z
   .strict()
   .superRefine(checkPeople);
 export type CreateRequestFromTemplateInput = z.infer<typeof CreateRequestFromTemplateSchema>;
+/** This is the document that the session was opened with, completed by the person. It can be made once. */
+const FromStartSchema = z.literal(true).optional();
 /** Always makes a draft, from exactly the version the person saw. */
 export const OfficeTemplateDraftSchema = z
   .object({
@@ -566,6 +570,7 @@ export const OfficeTemplateDraftSchema = z
     title: lineSchema(200).min(1),
     message: textSchema(2000),
     expiresInDays: ExpiryDaysSchema,
+    fromStart: FromStartSchema,
   })
   .strict()
   .superRefine(checkPeople);
@@ -588,6 +593,53 @@ export type OfficePerson = z.infer<typeof OfficePersonSchema>;
 export const OfficeRoleSchema = z.enum(['sender', 'manager']);
 export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 
+/** Text from the user's own record. It may be wrong or missing, so it is only checked strictly when the draft is made. */
+const looseText = (max: number) => z.string().max(max).regex(/^[^\0\p{Cs}]*$/u, 'Use plain text');
+const StartShape = {
+  message: textSchema(2000).optional(),
+  expiresInDays: ExpiryDaysSchema.optional(),
+  /** Without it, the name of the account. */
+  senderName: lineSchema(200).min(1).optional(),
+};
+const TemplateStartSchema = z
+  .object({
+    template: TemplateChoiceSchema,
+    people: z.array(z.object({ role: SignerKeySchema, name: looseText(1000).nullish(), email: looseText(1000).nullish() }).strict()).max(LIMITS.signers).optional(),
+    /** `null` is the same as leaving it out. */
+    values: withoutReservedKeys(z.record(SignerKeySchema, looseText(LIMITS.valueChars).nullable()), 'The key')
+      .refine((values) => Object.values(values).reduce((sum, value) => sum + (value?.length ?? 0), 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`)
+      .optional(),
+    title: lineSchema(200).min(1).optional(),
+    ...StartShape,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    for (const index of duplicateIndexes(value.people?.map((person) => person.role) ?? []))
+      ctx.addIssue({ code: 'custom', path: ['people', index, 'role'], message: 'Each role can have only one person' });
+  });
+const DocumentStartSchema = z
+  .object({
+    documentId: idSchema('document'),
+    title: lineSchema(200).min(1),
+    signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers).optional(),
+    placement: PlacementInputSchema.optional(),
+    ...StartShape,
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    for (const index of duplicateIndexes(value.signers?.map((signer) => signer.key) ?? []))
+      ctx.addIssue({ code: 'custom', path: ['signers', index, 'key'], message: 'Each signer needs a different key' });
+    if (value.placement && !value.signers) ctx.addIssue({ code: 'custom', path: ['placement'], message: 'Boxes need the signers they belong to' });
+    else if (value.placement) checkBoxes(value.placement, value.signers!, 'signers', true, ctx);
+  });
+/** What the office screens open with: a template, or a PDF that the connecting software uploaded. */
+export const OfficeStartSchema = z.union([DocumentStartSchema, TemplateStartSchema]);
+export type OfficeStart = z.infer<typeof OfficeStartSchema>;
+/** As it is kept with the session: the exact version of the template, and no empty entries. */
+export type StoredOfficeStart = z.infer<typeof DocumentStartSchema> | (Omit<z.infer<typeof TemplateStartSchema>, 'template' | 'people' | 'values'> & {
+  template: TemplateUse; people: { role: string; name: string; email: string }[]; values: Values;
+});
+
 export const CreateOfficeSessionSchema = z
   .object({
     /** An email address of `null` is the same as none. */
@@ -595,6 +647,8 @@ export const CreateOfficeSessionSchema = z
     role: OfficeRoleSchema.default('sender'),
     /** Saved with every request made in this session, and sent back in webhooks. */
     metadata: MetadataSchema.default({}),
+    /** Opens the screens with this document filled in, ready to check and send. */
+    start: OfficeStartSchema.optional(),
   })
   .strict();
 export type CreateOfficeSessionInput = z.infer<typeof CreateOfficeSessionSchema>;
@@ -613,6 +667,8 @@ export const OfficeViewSchema = z.object({
   role: OfficeRoleSchema,
   /** When the session ends at the latest. It ends sooner when it is not used. */
   expiresAt: IsoInstantSchema,
+  /** Only when the session was made with a `start`. */
+  start: z.literal(true).optional(),
 });
 export type OfficeView = z.infer<typeof OfficeViewSchema>;
 
@@ -633,9 +689,12 @@ export const OfficeDraftSchema = z
     replaces: idSchema('request').optional(),
     /** Only to correct a draft whose PDF was filled in: fills in the same version of the template again. Without it the PDF stays as it is. */
     values: ValuesSchema.optional(),
+    fromStart: FromStartSchema,
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.fromStart && value.replaces)
+      ctx.addIssue({ code: 'custom', path: ['fromStart'], message: 'A correction does not use what the session was opened with' });
     if (value.values && !value.replaces)
       ctx.addIssue({ code: 'custom', path: ['values'], message: 'Only the correction of a filled-in draft can have values' });
     for (const index of duplicateIndexes(value.signers.map((signer) => signer.key)))
@@ -740,6 +799,17 @@ export type OfficeRequest = SignatureRequest & {
   /** For a draft that was filled in from a template: what can be filled in, to correct it. Only when one request is asked for. */
   blanks?: Blank[];
 };
+
+/**
+ * The answer when the screens were opened with a document. Either the newest request that was made from it, or
+ * the form with what is known and what is wrong with it. `again` says whether another one can be made.
+ */
+export type OfficeStarted =
+  | { request: OfficeRequest; again: boolean }
+  | { form: OfficeStartForm; issues: ErrorIssue[] };
+export type OfficeStartForm = { title: string; message: string; expiresInDays: number; senderName: string } & (
+  | { template: OfficeTemplate; people: { role: string; name: string; email: string }[]; values: Values }
+  | { documentId: string; filename: string; signers: SignerInput[]; placement: PlacementInput });
 
 // --- detached proof and signed files ---------------------------------------
 

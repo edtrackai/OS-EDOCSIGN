@@ -16,10 +16,10 @@ export async function officeFixture() {
   const service = await f.start();
   const account = await f.account(service);
   const base = f.config.baseUrl;
-  async function send(method: string, path: string, token: string, body?: unknown, key: string = randomUUID()) {
+  async function send(method: string, path: string, token: string, body?: unknown, key: string | null = randomUUID()) {
     const pdf = body instanceof Uint8Array;
     return fetch(base + path, {
-      method, headers: { authorization: 'Bearer ' + token, 'idempotency-key': key,
+      method, headers: { authorization: 'Bearer ' + token, ...(key === null ? {} : { 'idempotency-key': key }),
         ...(body === undefined ? {} : { 'content-type': pdf ? 'application/pdf' : 'application/json' }) },
       body: body === undefined ? undefined : pdf ? Buffer.from(body) : JSON.stringify(body),
     });
@@ -38,7 +38,7 @@ export async function officeFixture() {
     return use((await response.json() as { token: string }).token);
   }
   function use(token: string) {
-    const call = (name: OfficeRouteName, params: Record<string, string> = {}, body?: unknown, key?: string) => {
+    const call = (name: OfficeRouteName, params: Record<string, string> = {}, body?: unknown, key: string | null = name === 'openOfficeStart' ? null : randomUUID()) => {
       const route = OFFICE_ROUTES[name];
       return send(route.method, route.path.replace(/:(\w+)/g, (_, part: string) => params[part]!) + (params.query ?? ''), token, body, key);
     };

@@ -10,7 +10,7 @@ import {
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -21,7 +21,7 @@ const matches = (stored: string | null, token: string) => {
   const expected = Buffer.from(stored ?? '0'.repeat(64),'hex');
   return expected.length === 32 && timingSafeEqual(expected,Buffer.from(hash(token),'hex')) && stored !== null;
 };
-const required = <T>(value: T | null | undefined, code: 'not_found' | 'link_invalid' | 'not_ready' = 'not_found'): T => {
+const required = <T>(value: T | null | undefined, code: 'not_found' | 'link_invalid' | 'not_ready' | 'invalid_state' = 'not_found'): T => {
   if (value == null) throw new EsignError(code);
   return value;
 };
@@ -348,21 +348,25 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const made=await work?.();
     return store.forAccount(c.accountId,tx=>create(tx,made));
   };
-  /** `template` also allows its PDF, which belongs to whoever made the template. Only pass one that was read from the store. */
-  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement'],template?:TemplateRecord) => {
-    const d=await (template?document(tx,input.documentId):ownDocument(tx,c,input.documentId));
+  /** `first` leaves it to the caller to keep the request as the answer for `startKey`. */
+  type StartUse={startKey?:string;allowed?:boolean;first?:boolean};
+  /** `template` also allows its PDF, which belongs to whoever made the template. Only pass one that was read from the store. `allowed` allows a PDF without one. */
+  const insertDraft = async (tx:AccountTx,c:Caller,o:RequestOrigin,input:Omit<CreateSignatureRequestInput,'senderConfirmation'|'send'>,statement:EvidenceEvent['statement'],template?:TemplateRecord,{startKey,allowed=false,first=false}:StartUse={}) => {
+    const d=await (template||allowed?document(tx,input.documentId):ownDocument(tx,c,input.documentId));
     // Whoever uses a filled-in PDF again still signs what was made from that template.
     template??=d.filled;
     // Both creation paths take the account reservation before locking the document.
     await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
     const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
-    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
+    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),...(startKey?{startKey}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
       senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,...(template?{template}:{}),
       expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:[...signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),...codedValues(template?.values)],
       hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
       placementRevision:0,placementTokenHash:null,placementTokenExpiresAt:null,placementTokenCreatedAt:null,sealedBlobKey:null,certificateBlobKey:null,proof:null};
     r.request.placement=placement(r,d,input.placement);
     await tx.insertRequest(r);
+    // Whoever presses the same button again gets this one, and not an earlier one.
+    if(startKey&&!first)await tx.pointStart(startKey,r.request.id,now());
     await evidence(tx,r,'created',{...actor(c,o),statement,...(template?{template}:{})});
     return r;
   };
@@ -385,17 +389,17 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const {use,made}=await readTemplate(tx,input);
     return made.blanks?.length?filling(tx,c,use,made,input.values):null;
   };
-  const fromTemplate = async (tx:AccountTx,c:Caller,o:RequestOrigin,wanted:FromTemplate,statement:EvidenceEvent['statement'],filled?:FilledDocument) => {
+  const fromTemplate = async (tx:AccountTx,c:Caller,o:RequestOrigin,wanted:FromTemplate,statement:EvidenceEvent['statement'],filled?:FilledDocument,use?:StartUse) => {
     const {people,extraPeople,signaturePage,senderName,title,message,expiresInDays,metadata}=wanted;
     // The PDF was made from this version, also when somebody saved a newer one since.
-    const {use,made}=await readTemplate(tx,filled?{...wanted,template:{id:filled.document.filled!.id,version:filled.document.filled!.version}}:wanted);
+    const {use:from,made}=await readTemplate(tx,filled?{...wanted,template:{id:filled.document.filled!.id,version:filled.document.filled!.version}}:wanted);
     if(!filled){
       if(made.blanks?.length)throw new EsignError('internal_error');
       pdf.layoutValues([],wanted.values??{});
     }else await tx.insertFilledDocument(filled);
     const signers=[...made.roles.map(({key,order})=>{const {name,email}=people.find(({role})=>role===key)!;return {key,name,email,order};}),...extraPeople];
     return insertDraft(tx,c,o,{documentId:filled?.document.id??made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
-      placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,metadata},statement,filled?.document.filled??use);
+      placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,metadata},statement,filled?.document.filled??from,use);
   };
   /** The version that a draft was filled in from, which also counts when the template was put away since. */
   const correctable=async(tx:AccountTx,old:StoredRequest,draft:{documentId:string}):Promise<StoredTemplateVersion>=>{
@@ -414,7 +418,87 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const {values:wanted}=pdf.layoutValues(made.blanks??[],values);
     return isDeepStrictEqual(wanted,old.request.template!.values)?null:filling(tx,c,old.request.template!,made,values);
   };
+  /** What the session was opened with, for the transaction that uses it up. */
+  const takeStart=async(tx:AccountTx,c:Caller,same:(start:StoredOfficeStart)=>boolean)=>{
+    const start=c.sessionId===undefined?null:await tx.lockOfficeStart(c.sessionId);
+    state(start!==null&&same(start));
+    await tx.eraseOfficeStart(c.sessionId!);
+    return (c as OfficeCaller).startKey!;
+  };
+  /** The prepared document as the screens would send it. Nothing is checked here. */
+  type Prepared={title:string;message:string;expiresInDays:number;senderName:string};
+  type PreparedDocument=Prepared&Pick<CreateSignatureRequestInput,'documentId'|'signers'|'placement'>;
+  type PreparedTemplate=Prepared&{template:TemplateUse;people:{role:string;name:string;email:string}[];values:Values};
+  const preparedStart=async(tx:AccountTx,start:StoredOfficeStart):Promise<PreparedDocument|PreparedTemplate>=>{
+    const {senderName=(await tx.getAccount()).name,expiresInDays,message}=start;
+    if('documentId' in start){
+      const {documentId,title,signers=[],placement={mode:'signature_page' as const}}=start;
+      return {documentId,title,message:message??'',senderName,signers,placement,expiresInDays:expiresInDays??LIMITS.expiryDaysDefault};
+    }
+    const {template,values,title}=start;
+    if(required(await tx.getTemplate({id:template.id})).archived)throw new EsignError('template_archived');
+    const made=required(await tx.getTemplateVersion(template));
+    // One entry for each role, in the order of the form.
+    const people=[...made.roles].sort((a,b)=>a.order-b.order).map(({key})=>({name:'',email:'',...start.people.find(({role})=>role===key),role:key}));
+    return {template,people,values,title:title??made.title,message:message??made.message??'',senderName,expiresInDays:expiresInDays??made.expiresInDays};
+  };
+  const readStart=async(tx:AccountTx,start:StoredOfficeStart):Promise<PreparedDocument|OfficeTemplateDraftInput>=>{
+    const wanted=await preparedStart(tx,start);
+    if('documentId' in wanted){
+      if(!wanted.signers.length)throw new EsignError('invalid_request',{issues:[{path:'signers.0.name',message:'Say who signs the document'}]});
+      pdf.assertPlacement((await document(tx,wanted.documentId)).pages,wanted.placement,wanted.signers);
+      return wanted;
+    }
+    return parse(OfficeTemplateDraftSchema,wanted);
+  };
   return {
+    async checkStart(c,personId,wanted,tx){
+      const below=(path:string,message:string,code:ErrorCode='invalid_request')=>new EsignError(code,{issues:[{path:'start.'+path,message}]});
+      const at=(path:string,work:()=>void)=>{
+        try{work();}catch(error){throw error instanceof EsignError?new EsignError(error.code,{issues:error.issues?.map(issue=>({...issue,path:'start.'+path+issue.path}))}):error;}
+      };
+      if('documentId' in wanted){
+        const d=await tx.getDocument(wanted.documentId);
+        // Also for a manager: the software has to open what it made itself, not what somebody else uploaded.
+        if(!d||(d.ownerId!==undefined&&d.ownerId!==personId))throw below('documentId','There is no such PDF','not_found');
+        const {placement}=wanted;
+        if(placement)at('placement.',()=>pdf.assertPlacement(d.pages,placement,[]));
+        return wanted;
+      }
+      const {template:choice,people=[],values:given={},...rest}=wanted;
+      const template=await tx.getTemplate(choice);
+      if(!template)throw below('template','There is no such template','not_found');
+      if(template.archived)throw below('template','This template was put away','template_archived');
+      const use={id:template.id,version:choice.version??template.version},made=await tx.getTemplateVersion(use);
+      if(!made)throw below('template.version','The template has no such version','not_found');
+      people.forEach(({role},index)=>{if(!made.roles.some(({key})=>key===role))throw below(`people.${index}.role`,'The template has no role with this key');});
+      const values=Object.fromEntries(Object.entries(given).filter((entry):entry is [string,string]=>entry[1]!==null));
+      at('',()=>pdf.assertValueFormats(made.blanks??[],values));
+      return {...rest,template:use,people:people.map(({role,name,email})=>({role,name:name??'',email:email??''})),values};
+    },
+    async planStart(c,tx){
+      const start=await tx.lockOfficeStart(c.sessionId);
+      if(!start)return null;
+      const wanted=await readStart(tx,start);
+      return 'template' in wanted?planFilling(tx,c,wanted):null;
+    },
+    async createFromStart(c,o,tx,filled,first){
+      const start=await tx.lockOfficeStart(c.sessionId),startKey=c.startKey;
+      // Somebody asked twice, and the other call was faster.
+      const id=!start&&startKey!==undefined?await tx.findStarted(startKey):null;
+      if(id)return {id};
+      if(!start)throw new EsignError('invalid_state');
+      const wanted=await readStart(tx,start),{metadata}=c;
+      await tx.eraseOfficeStart(c.sessionId);
+      const r='template' in wanted?await fromTemplate(tx,c,o,{...wanted,metadata},null,filled,{startKey:startKey!,first})
+        :await insertDraft(tx,c,o,{...wanted,message:wanted.message||undefined,metadata},null,undefined,{startKey:startKey!,allowed:true,first});
+      return {id:r.request.id};
+    },
+    describeStart:c=>store.forAccount(c.accountId,async tx=>{
+      const wanted=await preparedStart(tx,required(await tx.lockOfficeStart(c.sessionId),'invalid_state'));
+      return 'documentId' in wanted?{...wanted,filename:(await document(tx,wanted.documentId)).filename}:wanted;
+    }),
+    canStart:c=>store.forAccount(c.accountId,async tx=>await tx.lockOfficeStart(c.sessionId)!==null),
     async uploadDocument(c,{filename,bytes},answer?:import('../store/index.js').UploadAnswer) {
       if(bytes.length>LIMITS.documentBytes) throw new EsignError('document_too_large');
       const inspected=await pdf.inspect(bytes);
@@ -456,9 +540,13 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     planCorrection,
     async createOfficeDraft(c,input,metadata,o,existingTx,before){
       const person=office(c);
-      const wanted=parse(OfficeDraftSchema,input),{replaces,values,...draft}=wanted;
+      const wanted=parse(OfficeDraftSchema,input),{replaces,values,fromStart,...draft}=wanted;
       const create=async(tx:AccountTx,filled?:FilledDocument)=>{
-        if(!replaces)return officeRequest(c,await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
+        if(!replaces){
+          // The PDF that the software made belongs to nobody. What the session was opened with allows it, once.
+          const startKey=fromStart&&await takeStart(tx,c,start=>'documentId' in start&&start.documentId===draft.documentId);
+          return officeRequest(c,await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null,undefined,startKey?{startKey,allowed:true}:{}));
+        }
         // One step, so the old draft is never lost without its correction and a sent document is never cancelled.
         const old=await lock(tx,c,replaces);
         if(old.owner?.id!==person.id)throw new EsignError('not_found');
@@ -468,7 +556,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(filled){await correctable(tx,old,draft);await tx.insertFilledDocument(filled);}
         // With another PDF it is no longer the template's document.
         const template=filled?.document.filled??(draft.documentId===old.request.documentId?old.request.template:undefined);
-        const r=await insertDraft(tx,c,o,{...draft,documentId:filled?.document.id??draft.documentId,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template);
+        const r=await insertDraft(tx,c,o,{...draft,documentId:filled?.document.id??draft.documentId,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template,{...(old.startKey?{startKey:old.startKey}:{}),allowed:draft.documentId===old.request.documentId});
         await terminate(tx,old,'voided',{...actor(c,o),reason:'Replaced by a corrected draft'});
         return officeRequest(c,r);
       };
@@ -477,7 +565,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     async createOfficeDraftFromTemplate(c,input,metadata,o,existingTx,before){
       office(c);
       const wanted=parse(OfficeTemplateDraftSchema,input);
-      return planned(c,existingTx,before,tx=>planFilling(tx,c,wanted),async(tx,filled)=>officeRequest(c,await fromTemplate(tx,c,o,{...wanted,metadata},null,filled)));
+      return planned(c,existingTx,before,tx=>planFilling(tx,c,wanted),async(tx,filled)=>{
+        const startKey=wanted.fromStart&&await takeStart(tx,c,start=>'template' in start&&isDeepStrictEqual(start.template,wanted.template));
+        return officeRequest(c,await fromTemplate(tx,c,o,{...wanted,metadata},null,filled,startKey?{startKey}:{}));
+      });
     },
     async readOfficeDocument(c,id){
       if(office(c).role!=='manager')throw new EsignError('insufficient_scope');

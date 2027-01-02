@@ -66,8 +66,8 @@ export function createTemplateService({ store, blobs, pdf, clock, ids }: {
     list: caller => store.forAccount(caller.accountId, async tx => (await tx.listTemplates())
       .filter(template => caller.person?.role !== 'sender' || !template.archived).map(template => TemplateSummarySchema.parse(template))),
     get: (caller, id, version) => store.forAccount(caller.accountId, tx => read(tx, id, version)),
-    getForOffice: (caller, id) => store.forAccount(caller.accountId, async (tx): Promise<OfficeTemplate> => {
-      const template = await read(tx, id);
+    getForOffice: (caller, id, version) => store.forAccount(caller.accountId, async (tx): Promise<OfficeTemplate> => {
+      const template = await read(tx, id, version);
       // It is not in a sender's list either.
       if (template.archived && caller.person?.role !== 'manager') throw new EsignError('not_found');
       const { filename, pages, presentedSha256 } = found(await tx.getDocument(template.documentId));

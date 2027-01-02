@@ -148,11 +148,19 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
     throw error;
   }
   if (!result.success) throw new c.EsignError('invalid_request', {
-    issues: result.error.issues.flatMap(issue => issue.code === 'unrecognized_keys'
-      ? issue.keys.map(key => ({ path: [...issue.path, key].join('.'), message: 'Unknown field' }))
-      : [{ path: issue.path.join('.'), message: issue.message }]),
+    issues: issuesOf(result.error.issues),
   });
   return result.data;
+}
+function issuesOf(issues: readonly z.core.$ZodIssue[], above: readonly PropertyKey[] = []): c.ErrorIssue[] {
+  return issues.flatMap(issue => {
+    const path = [...above, ...issue.path];
+    if (issue.code === 'unrecognized_keys') return issue.keys.map(key => ({ path: [...path, key].join('.'), message: 'Unknown field' }));
+    // When several shapes are possible, the one with the fewest mistakes is the one that was meant.
+    if (issue.code === 'invalid_union' && issue.message === 'Invalid input' && issue.errors.length)
+      return issue.errors.map(each => issuesOf(each, path)).sort((a, b) => a.length - b.length)[0]!;
+    return [{ path: path.join('.'), message: issue.message }];
+  });
 }
 
 function readBody(req: Request, res: Response, kind: BodyKind = 'ordinary'): Promise<void> {
@@ -440,6 +448,18 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
       throw error;
     }
   }
+  /** The answer that is kept only names the request, because the request can be sent, corrected or cancelled before somebody asks again. */
+  async function openStart(caller: c.OfficeCaller, key: string, startKey: string, creation: Creation): Promise<c.OfficeStarted> {
+    try {
+      const { id } = (await createIdempotent(caller, key, startKey, 200, creation)).body as { id: string };
+      return { request: await signing.getOfficeRequest(caller, id), again: await signing.canStart(caller) };
+    } catch (error) {
+      if (!(error instanceof c.EsignError) || error.code !== 'invalid_request' || !error.issues) throw error;
+      // The person completes it. This answer goes to their session only and is kept nowhere.
+      const { template, ...form } = await signing.describeStart(caller);
+      return { form: { ...form, ...(template ? { template: await templates.getForOffice(caller, template.id, template.version) } : {}) } as c.OfficeStartForm, issues: error.issues };
+    }
+  }
   /** What makes a new record. With `plan`, a PDF may have to be worked on first, which takes an upload place. */
   interface Creation {
     create: (account: c.AccountTx, made?: any) => Promise<unknown>;
@@ -656,6 +676,14 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         return;
       }
       const slot = slotFor(req, res, caller, stillAllowed);
+      if (name === 'openOfficeStart') {
+        const { startKey } = caller;
+        if (!startKey) throw new c.EsignError('invalid_state');
+        const key = req.get(c.IDEMPOTENCY_HEADER) === undefined ? startKey : ownKey();
+        await answerOffice(res, caller, async () => { send(res, route.status, await openStart(caller, key, startKey, { slot,
+          plan: account => signing.planStart(caller, account), create: (account, filled) => signing.createFromStart(caller, network, account, filled, key === startKey) })); });
+        return;
+      }
       const creating = (): Creation | undefined => {
         switch (name) {
           case 'createOfficeDraft': { const input = parse(c.OfficeDraftSchema, req.body); return { slot, plan: account => signing.planCorrection(caller, input, account), create: (account, filled) => signing.createOfficeDraft(caller, input, caller.metadata, network, account, filled) }; }
