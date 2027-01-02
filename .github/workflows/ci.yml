@@ -137,13 +137,24 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - id: packages
+        run: echo "key=poppler-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-packages
+          key: ${{ steps.packages.outputs.key }}
       - name: Install the two checkers
         run: |
-          sudo install -m 644 .github/ci/apt.conf /etc/apt/apt.conf.d/99-ci-slow-mirror
-          sudo apt-get -qq update
-          sudo apt-get -qq install -y poppler-utils
+          sudo bash .github/ci/system-packages.sh "$HOME/ci-packages" bash -c 'apt-get -qq update && apt-get -qq install -y poppler-utils'
           python3 -m venv /tmp/pyhanko
           /tmp/pyhanko/bin/pip install --quiet pyhanko==0.38.3 pyhanko-certvalidator==0.33.2
+      - if: steps.kept.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-packages
+          key: ${{ steps.packages.outputs.key }}
       - run: pnpm exec vitest run src/pdf-signature/__tests__/samples.test.ts
       - run: /tmp/pyhanko/bin/python .github/ci/check-signed-pdfs.py "$SIGNED_SAMPLES"
 
@@ -226,8 +237,24 @@ jobs:
           cache: pnpm
       - run: bash .github/ci/pull.sh postgres:16 axllent/mailpit:v1.27.8 node:22-bookworm-slim
       - run: bash scripts/compose-demo.sh
+      # The same container image and browser need the same packages, so they are downloaded once.
+      - id: packages
+        run: |
+          bash .github/ci/pull.sh node:22-bookworm
+          echo "key=webkit-${{ hashFiles('.github/ci/webkit.sh') }}-$(docker image inspect --format '{{.Id}}' node:22-bookworm)" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-packages
+          key: ${{ steps.packages.outputs.key }}
       - name: Run pinned WebKit journey
         run: bash .github/ci/webkit.sh
+      - if: steps.kept.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/ci-packages
+          key: ${{ steps.packages.outputs.key }}
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -259,7 +286,25 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The same machine image and browser need the same packages, so they are downloaded once.
+      - id: packages
+        run: echo "key=office-$OFFICE_BROWSER-$(node -p 'require("playwright-core/package.json").version')-$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/ci-packages
+            ~/.cache/ms-playwright
+          key: ${{ steps.packages.outputs.key }}
       - run: bash .github/ci/install-office-browser.sh "$OFFICE_BROWSER"
+      - if: steps.kept.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/ci-packages
+            ~/.cache/ms-playwright
+          key: ${{ steps.packages.outputs.key }}
       - name: Start local PostgreSQL
         run: |
           sudo systemctl start postgresql

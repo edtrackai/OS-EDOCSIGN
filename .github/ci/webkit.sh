@@ -19,14 +19,16 @@ API_KEY=$(docker compose exec -T app node dist/index.js create-key "$account" 'B
 export API_KEY BASE_URL=http://localhost:3000 MAIL_URL=http://localhost:8025
 
 # A browser can crash with the small shared memory that Docker gives by default.
+# The workflow keeps the system packages for the next run.
+mkdir -p "$HOME/ci-packages"
 docker run --rm -i --init --ipc=host --network host \
   --mount "type=bind,source=$PWD,target=/app,readonly" --workdir /app \
   --mount "type=bind,source=$browser_dir,target=/browser" \
+  --mount "type=bind,source=$HOME/ci-packages,target=/packages" \
   -e API_KEY -e BASE_URL -e MAIL_URL node:22-bookworm bash -se <<'CONTAINER'
 set -euo pipefail
 export PLAYWRIGHT_MODULE=/browser/node_modules/playwright
 export PLAYWRIGHT_BROWSERS_PATH=/browser/browsers
-install -m 644 .github/ci/apt.conf /etc/apt/apt.conf.d/99-ci-slow-mirror
-node "$PLAYWRIGHT_MODULE/cli.js" install-deps webkit
+bash .github/ci/system-packages.sh /packages node "$PLAYWRIGHT_MODULE/cli.js" install-deps webkit
 node scripts/page-browser-journeys.mjs webkit 18.4 --real-service iphone
 CONTAINER
