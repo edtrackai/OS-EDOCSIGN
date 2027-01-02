@@ -42,7 +42,7 @@ async function open(name: string, size: { width: number; height: number }, { pag
 const ready = (page: Page) => page.locator('.reading p[role=status]').first().filter({ hasText: /^Page \d+ of \d+\. / }).waitFor();
 const next = (page: Page) => page.getByRole('button', { name: 'Next', exact: true });
 /** A press right after Next is ignored, so somebody who means it comes a moment later. */
-const moment = (page: Page) => page.waitForTimeout(700);
+const moment = async (page: Page) => { await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))'); await page.waitForTimeout(700); };
 const step = (page: Page) => page.locator('#next-step').textContent();
 const focused = (page: Page) => page.evaluate('document.activeElement.getAttribute("aria-label") || document.activeElement.parentElement.textContent') as Promise<string>;
 const covered = `(() => { const bar = document.querySelector('.next-bar'), at = document.activeElement.getBoundingClientRect(); return !bar.contains(document.activeElement) && getComputedStyle(bar).visibility !== 'hidden' && document.activeElement.className !== 'page-frame' && at.bottom > bar.getBoundingClientRect().top + 1 && at.top < bar.getBoundingClientRect().bottom; })()`;
@@ -132,6 +132,22 @@ check('nobody can sign while the page of the document is not there', async () =>
   await page.evaluate('goOn()');
   await until(async () => await step(page) === 'Ready to sign' || undefined);
   await sign.click();
+  await page.getByRole('heading', { name: 'Signature recorded' }).waitFor();
+  expect(sends).toHaveLength(1);
+});
+
+check('a page that hangs after Next signs only once somebody could see the last step', async () => {
+  const { page, sends } = await almost('hangs');
+  // Next, then nothing is drawn for a second, and only then the second press.
+  const press = `document.activeElement.click()`;
+  await page.evaluate(`document.querySelector('.next-bar button').click(); for (const end = performance.now() + 1000; performance.now() < end;); ${press}`);
+  expect(await page.evaluate('document.activeElement.textContent')).toBe('Sign document');
+  // Whoever goes on pressing while it hangs again has not seen it either.
+  await page.evaluate(`${press}; for (const end = performance.now() + 1000; performance.now() < end;); ${press}`);
+  await page.waitForTimeout(300);
+  expect([sends, await step(page)]).toEqual([[], 'Ready to sign']);
+  await moment(page);
+  await page.keyboard.press('Enter');
   await page.getByRole('heading', { name: 'Signature recorded' }).waitFor();
   expect(sends).toHaveLength(1);
 });

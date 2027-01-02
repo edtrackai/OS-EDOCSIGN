@@ -11,7 +11,13 @@ export function nextBar(parent) {
   const text = element('p', '', bar); text.id = 'next-step';
   let step, ready = false, busy = false, moved = -Infinity, led;
   const seen = new Map();
-  const go = button(words('bar.next'), bar, () => { step?.go(); led = document.activeElement; moved = performance.now(); }, true); go.setAttribute('aria-describedby', text.id);
+  /** The time begins when the browser has drawn the page again. A page that hangs has not shown anybody yet where they are. */
+  let waits = 0;
+  function begin() {
+    const mine = ++waits; moved = Infinity;
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (mine === waits) moved = performance.now(); }));
+  }
+  const go = button(words('bar.next'), bar, () => { step?.go(); led = document.activeElement; begin(); }, true); go.setAttribute('aria-describedby', text.id);
   function place() { bar.classList.toggle('away', Boolean(busy || seen.get('always') || (ready && seen.get('ready')))); }
   const watches = [];
   // The time of the press counts, not the time when a busy page gets to it or when the key is let go.
@@ -23,7 +29,7 @@ export function nextBar(parent) {
     if (event.type !== 'click' && !event.repeat) { early = soon; return; }
     if (event.type === 'click' ? !soon && !early : event.key !== 'Enter') return;
     // Whoever goes on pressing fast waits again. A short pause is enough.
-    if (event.type === 'click') { early = false; moved = event.timeStamp; }
+    if (event.type === 'click') { early = false; begin(); }
     event.preventDefault(); event.stopImmediatePropagation();
   }
   const presses = ['click', 'keydown', 'pointerdown'];
