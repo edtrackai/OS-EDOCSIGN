@@ -13,6 +13,10 @@
  * A fourth argument, `requestId => …`, is called when a document was sent. Use it only to refresh your page:
  * whether it was sent and signed is what your server hears from the signing service.
  *
+ * With `confirmEveryMinutes` in the link, give a fifth argument. Your server then has to say again and again that the
+ * person still has access. If it answers 401 or 403, the screens are removed:
+ *   { confirmEveryMinutes: 15, keepOpen: () => fetch('/signing-open', { method: 'POST' }) }
+ *
  * A link works once and only for a minute, so a new one is fetched every time the screens open.
  */
 const WORDS = {
@@ -21,7 +25,7 @@ const WORDS = {
   ended: 'The signing screens were closed, because they were not used for a while or your access changed. Documents you saved or sent are safe.',
   again: 'Open again',
 };
-export function showSigning(container, getLink, words = {}, sent = () => {}) {
+export function showSigning(container, getLink, words = {}, sent = () => {}, { confirmEveryMinutes = 15, keepOpen } = {}) {
   const say = { ...WORDS, ...words };
   let frame = null, origin = null, closed = false;
 
@@ -55,7 +59,14 @@ export function showSigning(container, getLink, words = {}, sent = () => {}) {
     if (event.data?.type === 'osedocsign:session-ended') notice(say.ended);
     if (event.data?.type === 'osedocsign:sent') sent(event.data.requestId);
   }
+  // Three times in each period, so that one lost answer does not close the screens.
+  const timer = keepOpen && setInterval(async () => {
+    const asked = frame;
+    if (!asked) return;
+    const status = await Promise.resolve().then(keepOpen).then(response => response?.status, () => 0);
+    if (frame === asked && (status === 401 || status === 403)) notice(say.ended);
+  }, confirmEveryMinutes * 60_000 / 3);
   window.addEventListener('message', receive);
   void open();
-  return { close() { closed = true; frame = null; window.removeEventListener('message', receive); container.replaceChildren(); } };
+  return { close() { closed = true; frame = null; clearInterval(timer); window.removeEventListener('message', receive); container.replaceChildren(); } };
 }

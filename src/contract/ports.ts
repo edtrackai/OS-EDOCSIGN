@@ -17,6 +17,7 @@ import type {
   EvidenceEvent,
   IdKind,
   ListRequestsQuery,
+  ConfirmOfficeSessionsInput,
   CreateOfficeSessionInput,
   CustomerAccount,
   Blank,
@@ -250,6 +251,9 @@ export interface StoredOfficeSession {
   startedAt: string | null;
   lastUsedAt: string | null;
   endedAt: string | null;
+  /** Only when the connecting software promised to confirm it. Counts from the opening, and then from each confirmation. */
+  confirmEveryMinutes?: number;
+  confirmedAt?: string;
 }
 
 /** A session together with the state of the key that made it. */
@@ -384,6 +388,9 @@ export interface AccountTx {
   /** Ends every open session and unused link of one person. Returns how many. */
   /** With `except`, sessions in that role go on. */
   endOfficeSessionsOf(personId: string, now: string, except?: OfficeRole): Promise<number>;
+
+  /** Only open sessions that this key made and that did not run out yet. Returns how many. */
+  confirmOfficeSessionsOf(input: ConfirmOfficeSessionsInput & { apiKeyId: string; now: string }): Promise<number>;
 
   /** There is no update or delete for evidence, on purpose. */
   appendEvidence(requestId: string, event: EvidenceEvent): Promise<void>;
@@ -688,6 +695,8 @@ export interface OfficeSessionService {
   /** A manager needs a key that also holds `sessions:create_manager`. */
   create(caller: Caller, input: CreateOfficeSessionInput): Promise<OfficeSessionLink>;
   endForPerson(caller: Caller, personId: string): Promise<number>;
+  /** The connecting software says that the person may go on. It never brings back a session that ended or ran out. */
+  confirmForPerson(caller: Caller, input: ConfirmOfficeSessionsInput): Promise<number>;
   /** Swaps the code from the link for a token. Throws `office_session_ended` for a code that is wrong, used or too old. */
   start(code: string): Promise<{ token: string; view: OfficeView }>;
   /** Null for a token that is wrong, idle for too long or ended, or whose key no longer works. */

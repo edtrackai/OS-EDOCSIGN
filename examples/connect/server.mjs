@@ -38,10 +38,14 @@ async function signing({ signingUrl, apiKey, customer }, method, path, body, hea
 
 /**
  * Asks the signing service for a one-time link. Run this on your server only: the API key must never reach a browser.
- * With `start`, the screens open with that document ready to check and send.
+ * With `start`, the screens open with that document ready to check and send. With `confirmEveryMinutes`, they end by
+ * themselves unless `confirmOffice` is called within that time.
  */
-export const officeLink = ({ person, role = 'sender', metadata = {}, start, ...service }) =>
-  signing(service, 'POST', '/v1/office-sessions', { person, role, metadata, start }); // { url, expiresAt }
+export const officeLink = ({ person, role = 'sender', metadata = {}, start, confirmEveryMinutes = 15, ...service }) =>
+  signing(service, 'POST', '/v1/office-sessions', { person, role, metadata, start, confirmEveryMinutes }); // { url, expiresAt }
+
+/** Says that this person may still use the screens, in the role they have now. */
+const confirmOffice = ({ person, role = 'sender', ...service }) => signing(service, 'POST', '/v1/office-sessions/confirm', { personId: person.id, role });
 
 /** The same PDF is stored once, however often it is sent. */
 const upload = (user, filename, pdf) => signing(user, 'POST', '/v1/documents?filename=' + encodeURIComponent(filename), pdf, { 'Idempotency-Key': createHash('sha256').update(pdf).digest('hex') });
@@ -119,12 +123,14 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser, record = exa
     try {
       const file = files[req.url];
       if (req.method === 'GET' && file) return answer(200, await readFile(new URL(file[0], import.meta.url)), file[1]);
-      if (req.method === 'POST' && Object.hasOwn(links, req.url)) {
+      if (req.method === 'POST' && (req.url === '/signing-open' || Object.hasOwn(links, req.url))) {
         // Another website must not be able to make your user's browser ask for links.
         if (!['same-origin', undefined].includes(req.headers['sec-fetch-site'])) return answer(403, '{}');
         // Always take the person from your own login, never from what the browser sends.
         const user = await signedInUser(req);
         if (!user) return answer(401, '{}');
+        // The open page asks this every few minutes. Somebody who lost access got the 401 above, and the screens end.
+        if (req.url === '/signing-open') return answer(200, JSON.stringify(await confirmOffice({ signingUrl, apiKey, ...user })));
         // Your software also checks here that this person may use this record.
         return answer(200, JSON.stringify(await links[req.url]({ signingUrl, apiKey, ...user })));
       }

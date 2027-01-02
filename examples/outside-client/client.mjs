@@ -69,6 +69,8 @@ export function createClient({ baseUrl, apiKey, account }) {
     restoreTemplate: (id) => call('POST', `/v1/templates/${id}/restore`),
     saveAccount: (reference, name) => call('PUT', `/v1/accounts/${encodeURIComponent(reference)}`, { json: { name } }),
     createOfficeLink: (person, options = {}) => call('POST', '/v1/office-sessions', { json: { person, ...options } }),
+    /** For a link made with `confirmEveryMinutes`: says that the person may go on, in the role they have now. */
+    confirmOfficeSessions: (personId, role) => call('POST', '/v1/office-sessions/confirm', { json: { personId, role } }),
     endOfficeSessions: (personId) => call('POST', '/v1/office-sessions/end', { json: { personId } }),
     addWebhook: (url, events) => call('POST', '/v1/webhook-endpoints', { json: { url, events } }),
     listWebhooks: () => call('GET', '/v1/webhook-endpoints'),

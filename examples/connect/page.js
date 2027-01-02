@@ -14,7 +14,7 @@ function show(container, path, sent) {
     const response = await fetch(path, { method: 'POST' });
     if (!response.ok) throw new Error('No link');
     return response.json();
-  }, {}, sent);
+  }, {}, sent, { confirmEveryMinutes: 15, keepOpen: () => fetch('/signing-open', { method: 'POST' }) });
 }
 signing.addEventListener('click', () => { if (screens && signing.hasAttribute('aria-current')) return; go(signing); show(main, '/signing-link'); });
 home.addEventListener('click', () => { go(home); add(main, 'p', 'This stands for your own software.'); });

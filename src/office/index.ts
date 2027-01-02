@@ -20,8 +20,10 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
   const keyWorks = (found: FoundOfficeSession) => found.keyRevokedAt === null &&
     (found.keyExpiresAt === null || Date.parse(found.keyExpiresAt) > clock.now().getTime());
   const lastMoment = (session: StoredOfficeSession, keyExpiresAt: string | null) => {
-    const end = after(session.startedAt!, LIMITS.officeMaxHours * 3_600_000);
-    return keyExpiresAt !== null && Date.parse(keyExpiresAt) < Date.parse(end) ? new Date(keyExpiresAt).toISOString() : end;
+    const ends = [after(session.startedAt!, LIMITS.officeMaxHours * 3_600_000)];
+    if (keyExpiresAt !== null) ends.push(keyExpiresAt);
+    if (session.confirmEveryMinutes) ends.push(after(session.confirmedAt ?? session.startedAt!, session.confirmEveryMinutes * 60_000));
+    return new Date(Math.min(...ends.map(end => Date.parse(end)))).toISOString();
   };
   const describe = async (session: StoredOfficeSession, expiresAt: string) => ({
     accountName: (await store.forAccount(session.accountId, tx => tx.getAccount())).name,
@@ -29,7 +31,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
   });
 
   return {
-    async create(caller, { person: { email, ...who }, role, metadata, start: wanted }) {
+    async create(caller, { person: { email, ...who }, role, metadata, start: wanted, confirmEveryMinutes }) {
       const person = email ? { ...who, email } : who;
       if (caller.person || !caller.scopes.includes('sessions:create') ||
           (role === 'manager' && !caller.scopes.includes('sessions:create_manager'))) throw new EsignError('insufficient_scope');
@@ -44,6 +46,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
         await tx.insertOfficeSession({
           id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId,
           ...(caller.keyAccountId === undefined ? {} : { keyAccountId: caller.keyAccountId }), person, role, metadata,
+          ...(confirmEveryMinutes ? { confirmEveryMinutes } : {}),
           ...(start ? { start, startKey: 'office-start:' + hash(canonical([person.id, start, metadata])) } : {}),
           codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
         });
@@ -51,6 +54,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
       return { url: officeUrl(baseUrl, code), expiresAt: codeExpiresAt };
     },
     endForPerson: (caller, personId) => store.forAccount(caller.accountId, tx => tx.endOfficeSessionsOf(personId, now())),
+    confirmForPerson: (caller, input) => store.forAccount(caller.accountId, tx => tx.confirmOfficeSessionsOf({ ...input, apiKeyId: caller.apiKeyId, now: now() })),
     async start(code) {
       const digest = hash(code);
       const found = await store.system.findOfficeSessionByCode(digest);
@@ -71,7 +75,11 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
       if (!found || !session || !matches(session.tokenHash, digest) || session.endedAt !== null || !keyWorks(found)) return null;
       const instant = clock.now().getTime();
       const used = Date.parse(session.lastUsedAt!);
-      if (Date.parse(lastMoment(session, found.keyExpiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) return null;
+      if (Date.parse(lastMoment(session, found.keyExpiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) {
+        // It ran out, which is the same as ended. This also erases what the connecting software had filled in.
+        await store.forAccount(session.accountId, tx => tx.endOfficeSession(session.id, now()));
+        return null;
+      }
       if (instant - used >= TOUCH_MS) await store.forAccount(session.accountId, tx => tx.touchOfficeSession(session.id, now()));
       return { accountId: session.accountId, apiKeyId: session.apiKeyId, scopes: [], sessionId: session.id,
         person: { ...session.person, role: session.role }, metadata: session.metadata, ...(session.startKey ? { startKey: session.startKey } : {}),

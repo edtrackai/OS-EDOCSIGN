@@ -538,8 +538,10 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
       if (!key.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
       const caller = await accountOf(req, key, name);
       // First the customer's own limit, so that one busy customer does not use up what the others need.
-      if (caller.keyAccountId) await limit('api-key:' + sha(token) + ':' + caller.accountId, 120);
-      await limit('api-key:' + sha(token), key.scopes.includes('accounts:manage') ? 600 : 120);
+      // Confirmations come by themselves from every open page. They have a limit of their own, so that they never use up the one for the work.
+      const confirming = name === 'confirmOfficeSessions', bucket = (confirming ? 'api-confirm:' : 'api-key:') + sha(token);
+      if (caller.keyAccountId) await limit(bucket + ':' + caller.accountId, confirming ? 600 : 120);
+      await limit(bucket, confirming ? 1200 : key.scopes.includes('accounts:manage') ? 600 : 120);
       // A body can take minutes to arrive. A key that was revoked in the meantime must not finish with it.
       const stillAllowed = async () => { if (!await keys.authenticate(token)) throw new c.EsignError('unauthorized'); };
       validatePath(req);
@@ -553,7 +555,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
       }
-      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res);
           await stillAllowed();
@@ -586,6 +588,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
             return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
           }
           case 'createOfficeSession': return office.create(caller, parse(c.CreateOfficeSessionSchema, body));
+          case 'confirmOfficeSessions': return { confirmed: await office.confirmForPerson(caller, parse(c.ConfirmOfficeSessionsSchema, body)) };
           case 'endOfficeSessions': return { ended: await office.endForPerson(caller, parse(c.EndOfficeSessionsSchema, body).personId) };
           case 'createWebhookEndpoint': return webhooks.createEndpoint(caller, parse(c.CreateWebhookEndpointSchema, body));
           case 'listWebhookEndpoints': return webhooks.listEndpoints(caller);

@@ -143,6 +143,30 @@ check('using the page keeps the session open', async () => {
   expect(asked).toBe(1);
 });
 
+check('the open page keeps asking whether the person may go on, and the screens go when they may not', async () => {
+  const user = b.state.user;
+  const page = await b.software({ clock: true }), office = await b.screens(page);
+  const answers: number[] = [];
+  page.on('response', response => { if (response.url().endsWith('/signing-open')) answers.push(response.status()); });
+  await page.clock.fastForward(5 * 60_000);
+  await until(() => answers.length || undefined);
+  // One lost answer closes nothing.
+  await page.route('**/signing-open', route => route.fulfill({ status: 502, body: '{}' }));
+  await page.clock.fastForward(5 * 60_000);
+  await until(() => answers.length === 2 || undefined);
+  await page.unroute('**/signing-open');
+  expect(await office.getByRole('button', { name: 'New document' }).isVisible()).toBe(true);
+  try {
+    b.state.user = null;
+    await page.clock.fastForward(5 * 60_000);
+    await page.getByText('The signing screens were closed').waitFor();
+    expect([answers, await page.locator('iframe').count()]).toEqual([[200, 502, 401], 0]);
+    // Nothing asks any more once the screens are gone.
+    await page.clock.fastForward(20 * 60_000);
+    expect(answers).toHaveLength(3);
+  } finally { b.state.user = user; }
+});
+
 check('the example listens only to its own frame, and refuses requests from another website', async () => {
   const page = await b.software(), office = await b.screens(page);
   const end = { type: 'osedocsign:session-ended' };

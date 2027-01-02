@@ -49,6 +49,7 @@ export const API_ROUTES = {
 
   /** Opens the office screens for one of the caller's users. Call it from a server, never from a browser. */
   createOfficeSession: { method: 'POST', path: '/v1/office-sessions', scope: 'sessions:create', status: 201 },
+  confirmOfficeSessions: { method: 'POST', path: '/v1/office-sessions/confirm', scope: 'sessions:create', status: 200 },
   endOfficeSessions: { method: 'POST', path: '/v1/office-sessions/end', scope: 'sessions:create', status: 200 },
 
   createWebhookEndpoint: { method: 'POST', path: '/v1/webhook-endpoints', scope: 'webhooks:manage', status: 201 },

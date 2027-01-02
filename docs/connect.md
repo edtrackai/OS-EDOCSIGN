@@ -63,6 +63,7 @@ not needed each time the screens open. The name is shown in the screens and prin
 | `person.id` | Your own number or name for this user, as text (`"42"`, not `42`). It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
 | `person.name`, `person.email` | Recorded with each document this person makes and sends. The email address can be left out or `null`. |
 | `role` | `sender` (the normal choice) sees only their own documents and can use the templates of the account. `manager` sees all documents in the account, and makes and changes the templates. |
+| `confirmEveryMinutes` | Optional, 5 to 60. The session ends by itself unless your server confirms it within this time. We recommend 15. See [Sessions](#sessions). |
 | `start` | Optional. Opens the screens with one document ready to check and send. See [A button on your own record](#a-button-on-your-own-record). |
 | `metadata` | Optional. Copied to each document made in this session and returned by the API, so you can match it to your own record. |
 
@@ -95,7 +96,7 @@ function signing_for($customer, string $path, array|string $body, array $headers
         signing_call('PUT', '/v1/accounts/' . rawurlencode($customer->id), ['name' => $customer->name]);
         [$status, $answer] = $ask();
     }
-    return $status === 201 ? $answer : null;
+    return $status < 300 ? $answer : null;
 }
 
 function signing_link($user, $customer, array $more = []): ?string {
@@ -315,9 +316,43 @@ It is never in the link and never in a log. The PDF and the draft itself stay, a
   `POST /v1/office-sessions/end` with `{"personId":"user-42"}` and the same `X-Signing-Account`. Opening a link in another role does this for the
   earlier role by itself, but until then the old one goes on, so call it as well when you take the manager role away.
 - Revoking the key ends every session opened with it, for all customers.
+- Does your software have no moment at which it notices that somebody lost access? Then let open screens end by themselves, as below.
 - The frame uses no cookies, so it also works where browsers block third-party cookies. It keeps no names,
   documents or passwords in the browser, only the positions of boxes that are not saved yet, until the tab is
   closed. Loading the page again needs a new link, which the browser file above asks for.
+
+### Screens that end by themselves
+
+Ask for the link with `"confirmEveryMinutes": 15`. The open page then asks **your server** every five minutes, your server checks that this
+person may still use the screens, and only then confirms it. Without a confirmation the session ends after at most 15 minutes,
+and every further call is refused. Blocking the question in the browser therefore only makes it end sooner. What is on the screen at that moment stays readable until the
+page is used again, unless your page removes it, as the browser file does.
+
+```js
+showSigning(container, getLink, {}, () => {}, { confirmEveryMinutes: 15, keepOpen: () => fetch('/signing-open', { method: 'POST' }) });
+```
+
+Behind `/signing-open`, answer 401 or 403 when the person is signed out or lost access: the browser file then removes the screens at once. Otherwise
+confirm. Take the person and the role from your login **now**, not from when the link was made: a manager who became a sender is then not confirmed as a manager.
+Protect the address like the one for the link.
+
+```js
+// Node, with the function `signing` from examples/connect/server.mjs
+await signing({ signingUrl, apiKey, customer }, 'POST', '/v1/office-sessions/confirm', { personId: user.id, role: 'sender' });
+```
+
+```php
+signing_for($customer, '/v1/office-sessions/confirm', ['personId' => (string) $user->id, 'role' => 'sender']);
+```
+
+```python
+signing_for(customer, "/v1/office-sessions/confirm", {"personId": str(user.id), "role": "sender"})
+```
+
+- The answer is `{"confirmed":1}`, the number of open sessions that go on. It is `0` when there is none, and a session that ended never comes back: the person opens the screens again.
+- Only sessions that were made with the same key are confirmed. After you change the key, people open the screens once more.
+- A computer that was asleep for longer than that also has to open the screens again. Saved documents stay, and so do boxes that were placed but not saved, until the tab is closed.
+- Confirmations have a limit of their own: 600 each minute for a customer and 1200 for a key.
 
 ## Before you go live
 
@@ -327,5 +362,5 @@ It is never in the link and never in a log. The PDF and the draft itself stay, a
 - [ ] `OFFICE_FRAME_ORIGINS` lists only your own addresses.
 - [ ] A finished file can be downloaded from inside your page in Chrome, Firefox and Safari.
 - [ ] A "Send for signing" button checks that this person may use this record, and pressing it twice shows one document.
-- [ ] Sessions are ended when somebody signs out or loses access.
+- [ ] Sessions are ended when somebody signs out or loses access, or they end by themselves with `confirmEveryMinutes`.
 - [ ] You have read [what is not included](../README.md#not-included-and-not-tested) and tried the whole journey with disposable documents.

@@ -233,6 +233,7 @@ function validBody(name: string, side: Prepared, g?: ReturnType<typeof generator
     case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' },
       start: g?.chance(0.5) ? { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box, initials], inputs } }
         : { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
+    case 'confirmOfficeSessions': return { personId: 'user-1', role: 'sender' };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
     case 'voidRequest': return { reason: 'No longer needed' };

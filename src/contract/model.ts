@@ -61,6 +61,8 @@ export const LIMITS = {
   officeCodeSeconds: 60,
   /** An office session ends after this long without use, */
   officeIdleMinutes: 30,
+  officeConfirmMinMinutes: 5,
+  officeConfirmMaxMinutes: 60,
   /** and always after this long. */
   officeMaxHours: 8,
 } as const;
@@ -753,6 +755,8 @@ export const CreateOfficeSessionSchema = z
     metadata: MetadataSchema.default({}),
     /** Opens the screens with this document filled in, ready to check and send. */
     start: OfficeStartSchema.optional(),
+    /** The session ends by itself when your server does not say within this time that the person may still use it. Without it, only the other ends count. */
+    confirmEveryMinutes: z.number().int().min(LIMITS.officeConfirmMinMinutes).max(LIMITS.officeConfirmMaxMinutes).optional(),
   })
   .strict();
 export type CreateOfficeSessionInput = z.infer<typeof CreateOfficeSessionSchema>;
@@ -762,6 +766,10 @@ export const OfficeSessionLinkSchema = z.object({ url: z.url(), expiresAt: IsoIn
 export type OfficeSessionLink = z.infer<typeof OfficeSessionLinkSchema>;
 
 export const EndOfficeSessionsSchema = z.object({ personId: PersonIdSchema }).strict();
+/** With `role`, a session in another role is left out, so it ends when a manager became a sender in the meantime. */
+export const ConfirmOfficeSessionsSchema = z.object({ personId: PersonIdSchema, role: OfficeRoleSchema.optional() }).strict();
+export type ConfirmOfficeSessionsInput = z.infer<typeof ConfirmOfficeSessionsSchema>;
+export const ConfirmedOfficeSessionsSchema = z.object({ confirmed: z.number().int().min(0) });
 export const EndedOfficeSessionsSchema = z.object({ ended: z.number().int().min(0) });
 
 export const StartOfficeSessionSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();

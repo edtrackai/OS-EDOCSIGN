@@ -31,6 +31,7 @@ const cases={
   createRequestFromTemplate:{path:()=>'/v1/signature-requests/from-template',body:a=>a.fromTemplate({id:a.template.id}),idempotent:true},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
   createOfficeSession:{path:()=>'/v1/office-sessions',body:a=>({person:{id:'user-1',name:'Office user',email:a.accountId.slice(0,10)+'@example.com'}})},
+  confirmOfficeSessions:{path:()=>'/v1/office-sessions/confirm',body:()=>({personId:'user-1'})},
   endOfficeSessions:{path:()=>'/v1/office-sessions/end',body:()=>({personId:'user-1'})},
   createWebhookEndpoint:{path:()=>'/v1/webhook-endpoints',body:a=>({url:'https://example.com/scoped-'+a.accountId,events:['request.completed']})},
   listWebhookEndpoints:{path:()=>'/v1/webhook-endpoints'},

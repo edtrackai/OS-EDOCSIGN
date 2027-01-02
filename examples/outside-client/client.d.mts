@@ -21,7 +21,8 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   archiveTemplate(id: string): Promise<TemplateSummary>;
   restoreTemplate(id: string): Promise<TemplateSummary>;
   saveAccount(reference: string, name: string): Promise<CustomerAccount>;
-  createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string>; start?: CreateOfficeSessionInput['start'] }): Promise<{ url: string; expiresAt: string }>;
+  createOfficeLink(person: { id: string; name: string; email?: string | null }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string>; start?: CreateOfficeSessionInput['start']; confirmEveryMinutes?: number }): Promise<{ url: string; expiresAt: string }>;
+  confirmOfficeSessions(personId: string, role?: 'sender' | 'manager'): Promise<{ confirmed: number }>;
   endOfficeSessions(personId: string): Promise<unknown>;
   addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
   listWebhooks(): Promise<WebhookEndpoint[]>;

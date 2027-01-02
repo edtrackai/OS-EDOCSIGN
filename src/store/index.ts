@@ -448,6 +448,13 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       await q('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',['office:'+account+':'+personId]);
       return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data-'start','{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND ($3::text IS NULL OR data->>'role'<>$3)",[personId,now,except??null])).rowCount??0;
     },
+    async confirmOfficeSessionsOf({personId,role,apiKeyId,now}){
+      return (await q(`UPDATE esign.office_sessions SET data=jsonb_set(data,'{confirmedAt}',to_jsonb($2::text))
+        WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND data->>'apiKeyId'=$3 AND ($4::text IS NULL OR data->>'role'=$4)
+          AND coalesce(data->>'confirmedAt',data->>'startedAt')::timestamptz+(data->>'confirmEveryMinutes')::integer*interval '1 minute'>$2::timestamptz
+          AND (data->>'lastUsedAt')::timestamptz+$5*interval '1 minute'>$2::timestamptz
+          AND (data->>'startedAt')::timestamptz+$6*interval '1 hour'>$2::timestamptz`,[personId,now,apiKeyId,role??null,LIMITS.officeIdleMinutes,LIMITS.officeMaxHours])).rowCount??0;
+    },
     async lastEvidenceAt(id){
       return (await q("SELECT data->>'occurredAt' AS at FROM esign.evidence WHERE request_id=$1 ORDER BY seq DESC LIMIT 1",[id])).rows[0]?.at??null;
     },

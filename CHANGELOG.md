@@ -8,6 +8,7 @@
 - In the API, `placement` can have `inputs` and boxes of the type `initials`, also in templates and in the `start` of an office session. `signers[].answers` has what was filled in, only when one request is read.
 - "Change the details" keeps what signers are asked for. When a name no longer fits its box in such a draft, the correction is refused instead of moving the signatures to a page at the end.
 - Requests without the new boxes stay exactly as they were, with the same words to agree to.
+- Open office screens can end soon after somebody lost access. `POST /v1/office-sessions` takes an optional `confirmEveryMinutes`, and your server says with `POST /v1/office-sessions/confirm` that the person may go on. Without the new field nothing changes. The browser file in `examples/connect` asks your server when you give it `keepOpen`.
 
 ## 0.7.0
 
