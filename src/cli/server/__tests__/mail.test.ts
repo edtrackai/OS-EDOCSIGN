@@ -29,7 +29,8 @@ it('signs in with any password, sends the test message, and explains what is wro
   const password = `a$b#c'd"e\\f g`;
   const mail = await server(password);
   try {
-    await checkMail(mail);
+    expect(await checkMail(mail)).toBe('The mail server takes the user name and the password.');
+    expect(await checkMail({ ...mail, smtp: { ...mail.smtp, user: undefined, pass: undefined } })).toMatch(/^The mail server answers\. No SMTP_USER is set/);
     expect(mail.seen.some(line => line.startsWith('MAIL'))).toBe(false);
     await checkMail(mail, 'operator@example.com');
     expect(mail.seen).toContain('RCPT TO:<operator@example.com>');

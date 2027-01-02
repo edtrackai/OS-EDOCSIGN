@@ -1365,7 +1365,6 @@ command_check_mail() {
   changes_note
   # The reason is on the screen already.
   tools check-mail "${args[@]}" || exit 1
-  say 'The mail server takes the user name and the password.'
   if [ "${#args[@]}" = 1 ]; then say "It also took a test email for ${args[0]}. Look whether it arrives, also among unwanted mail."
   else say 'To see whether an email arrives: osedocsign check-mail you@example.com'; fi
 }
