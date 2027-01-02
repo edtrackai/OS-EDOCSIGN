@@ -12,6 +12,7 @@ const styles = {
   large: { size: 14, height: 19, colour: ink, before: 1 },
   value: { size: 10.5, height: 14, colour: ink, before: 1 },
   note: { size: 9, height: 12.5, colour: quiet, before: 6 },
+  empty: { size: 10.5, height: 14, colour: quiet, before: 1 },
   who: { size: 9, height: 12, colour: quiet, before: 0 },
   small: { size: 8, height: 11, colour: ink, before: 1 },
 };
@@ -134,6 +135,32 @@ function readable(instant) {
   const date = new Date(instant), iso = date.toISOString();
   return `${date.getUTCDate()} ${months[date.getUTCMonth()]} ${date.getUTCFullYear()}, ${iso.slice(11, 19)} UTC`;
 }
+/** More of the same than this is shortened: the first one, how many there were in between, and the last one. */
+const repeated = 5;
+/**
+ * The events to print, with their numbers. A request can collect tens of thousands of them, by reminders over months or
+ * when boxes are saved again and again, and a certificate with all of them would never be finished. What somebody
+ * accepted or signed is never shortened.
+ */
+function shorten(evidence) {
+  const groups = new Map();
+  for (const [index, event] of evidence.entries()) {
+    const { type, signerId, apiKeyId, person, documentSha256, statement, signature, files, template } = event;
+    const key = statement || signature || files || template ? index : JSON.stringify([type, signerId, apiKeyId, person, documentSha256]);
+    if (groups.has(key)) groups.get(key).push({ index, event });
+    else groups.set(key, [{ index, event }]);
+  }
+  const shown = [];
+  for (const group of groups.values()) {
+    if (group.length <= repeated) { shown.push(...group); continue; }
+    const between = group.slice(1, -1);
+    shown.push(group[0], { ...between[0], more: between.length, until: between.at(-1).event.occurredAt }, group.at(-1));
+  }
+  return shown.sort((a, b) => a.index - b.index);
+}
+/** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
+const agentLetters = 400;
+
 const descriptions = { document_delivered: 'document released for download', link_opened: 'signing link used', signed: 'signature recorded', invited: 'invitation accepted by mail server', invite_failed: 'invitation send attempt failed', sent: 'request started', resent: 'replacement links issued', declined: 'decline recorded', completed: 'completion recorded' };
 const describe = type => descriptions[type] ?? type.replaceAll('_', ' ');
 const capital = text => text[0].toUpperCase() + text.slice(1);
@@ -145,10 +172,10 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   const numbers = new Map(input.signers.map(({ signerId }, index) => [signerId, index + 1]));
   const fact = (label, value) => { write('label', label); write('value', value); };
   const text = (label, value, style = 'value') => { write('label', label); quote(style, value); };
-  const lines = value => { for (const line of value.split('\n')) quote('value', quoted(line)); };
+  const lines = value => { for (const line of value.split('\n')) if (line) quote('value', quoted(line)); else write('empty', '(empty line)'); };
   const last = new Map(input.signers.map(signer => [signer.signerId, input.evidence.find(event => event.type === 'document_delivered' && event.signerId === signer.signerId
     && event.documentSha256 === input.presentedSha256 && Date.parse(event.occurredAt) <= Date.parse(signer.signedAt))]));
-  const count = input.signers.length;
+  const count = input.signers.length, events = shorten(input.evidence);
 
   write('title', 'Certificate of recorded electronic signatures');
   write('note', 'The service records signing-link use, submitted signatures and statements. The service has not verified the identities of the people using the links.');
@@ -197,12 +224,13 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('section', 'What the service recorded');
-  for (const [index, event] of input.evidence.entries()) together(() => {
-    write('label', `${index + 1}.  ${readable(event.occurredAt)}`);
-    write('value', capital(describe(event.type)));
+  for (const { index, event, more, until } of events) together(() => {
+    write('label', more ? `${readable(event.occurredAt)} to ${readable(until)}` : `${index + 1}.  ${readable(event.occurredAt)}`);
+    write('value', capital(describe(event.type)) + (more ? `, ${more} more times` : ''));
     if (event.signerId) quote('who', numbers.has(event.signerId) ? `Signer ${numbers.get(event.signerId)}: ${name(input.signers[numbers.get(event.signerId) - 1].name)}` : `Signer: ${name(event.signerId)}`);
     if (event.person) quote('who', `Person named by the connected software: ${name(event.person.name)} (${event.person.email === undefined ? name(event.person.id) : quoted(event.person.email)})`);
     if (event.apiKeyId) write('who', 'An API key was used');
+    if (more) write('who', 'The evidence kept by the service has each of them.');
   });
 
   newPage();
@@ -252,19 +280,23 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('block', 'Events');
-  for (const [index, event] of input.evidence.entries()) together(() => {
+  for (const { index, event, more, until } of events) together(() => {
     const { signature, template, files } = event;
-    write('record', `Event ${index + 1}: ${describe(event.type)}`);
-    detail('Event ID', event.id);
-    detail('Time', `${event.occurredAt} UTC`);
+    write('record', more ? `${more} more events: ${describe(event.type)}` : `Event ${index + 1}: ${describe(event.type)}`);
+    if (more) { detail('First of them', `${event.occurredAt} UTC`); detail('Last of them', `${until} UTC`); }
+    else { detail('Event ID', event.id); detail('Time', `${event.occurredAt} UTC`); }
     if (event.signerId) detail('Signer ID', event.signerId);
     if (event.person) detail('ID given by the connected software', name(event.person.id));
     if (event.apiKeyId) detail('API key used', event.apiKeyId);
     if (!event.signerId && !event.apiKeyId && !event.statement) detail('Actor identifier', 'Unavailable');
     detail('Presented document SHA-256', event.documentSha256);
+    if (more) { write('small', 'The evidence kept by the service has each of them, with its ID, IP address and browser.'); return; }
     detail('IP address recorded', event.ip ?? 'Unavailable');
     for (const line of event.reason?.split('\n') ?? []) detail('Reason', quoted(line));
-    if (event.userAgent) detail('User-agent reported by the client', quoted(event.userAgent));
+    if (event.userAgent) {
+      const letters = [...event.userAgent];
+      detail('User-agent reported by the client' + (letters.length > agentLetters ? `, the first ${agentLetters} of ${letters.length} letters` : ''), quoted(letters.slice(0, agentLetters).join('')));
+    }
     if (template) detail('Made from template', `${template.id}, version ${template.version}`);
     if (signature) {
       detail('Method', signature.method);

@@ -56,7 +56,7 @@ function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certif
     (template?.values ? `SHA-256 of the document that the service made from template ${template.id}, version ${template.version}, and the texts filled in` : 'Uploaded original SHA-256') + input.originalSha256);
   has(part(lines, 'The proof', sections).text, `detached Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact ${template?.values ? 'filled-in' : 'original'} document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.`);
   if (certificate) has(part(lines, 'Digital signature of the service', sections).text, 'It is not the personal signature of anybody named here.', quoted(certificate.subject), quoted(certificate.issuer), certificate.serialNumber, certificate.sha256);
-  if (template?.values) for (const [key, value] of Object.entries(template.values)) has(part(lines, 'Texts filled in before sending', sections).text, `Filled in for ${key}` + value.split('\n').map(quoted).join(''));
+  if (template?.values) for (const [key, value] of Object.entries(template.values)) has(part(lines, 'Texts filled in before sending', sections).text, `Filled in for ${key}` + value.split('\n').map(line => line ? quoted(line) : '(empty line)').join(''));
 
   const mostly = input.evidence.filter(({ type }) => type === 'signed');
   input.signers.forEach((signer, n) => {
@@ -74,7 +74,7 @@ function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certif
     if (signature.initials) has(block + answersOf(n), 'Initials typed' + quoted(signature.initials));
     for (const asked of input.placement.mode === 'fields' ? input.placement.inputs!.filter(({ signerId }) => signerId === signer.signerId) : []) {
       const answer = signature.answers![asked.key]!, printed = { moving: quoted('1 February 2026'), deposit: quoted('£1,250.50') }[asked.key];
-      has(answersOf(n), `Filled in for “${asked.label}”` + (answer === true ? 'Ticked' : answer === false ? 'Not ticked' : answer === '' ? 'Left empty' : answer.split('\n').map(quoted).join('') + (printed ? 'Printed as ' + printed : '')));
+      has(answersOf(n), `Filled in for “${asked.label}”` + (answer === true ? 'Ticked' : answer === false ? 'Not ticked' : answer === '' ? 'Left empty' : answer.split('\n').map(line => line ? quoted(line) : '(empty line)').join('') + (printed ? 'Printed as ' + printed : '')));
     }
   });
   /** With the answers, which come after everything else about this signer. */
@@ -151,7 +151,7 @@ it('gives nobody a way to write something that looks like a sentence or a title 
         if (text.slice(index).startsWith(claim)) expect(open, text).toBeGreaterThan(0);
         expect(open, text).toBeGreaterThanOrEqual(0);
       }
-      if (size > 9.1 && !/^“/.test(text) && x < 57) expect(text).toMatch(/^(Certificate of recorded electronic signatures|Signer \d( of 2)?|Filled in by this signer|Texts filled in before sending|What the service recorded|Technical details|The proof|Statements|Signers|Events|All 2 signers have signed|\d+ January 2026, [\d:]+ UTC|[\d.]+|Ticked|Created|Request started|Invitation accepted by mail server|Signing link used|Document released for download|Signature recorded|Event \d+: [a-z ]+\d?)$/);
+      if (size > 9.1 && !/^“/.test(text) && x < 57) expect(text).toMatch(/^(Certificate of recorded electronic signatures|Signer \d( of 2)?|Filled in by this signer|Texts filled in before sending|What the service recorded|Technical details|The proof|Statements|Signers|Events|All 2 signers have signed|\(empty line\)|\d+ January 2026, [\d:]+ UTC|[\d.]+|Ticked|Created|Request started|Invitation accepted by mail server|Signing link used|Document released for download|Signature recorded|Event \d+: [a-z ]+\d?)$/);
     }
     expect(lines.filter(({ text, size }) => text === 'Technical details' && size > 14.5)).toHaveLength(1);
   }
@@ -215,3 +215,43 @@ it('keeps the picture of a signature small and easy to see, whatever was sent', 
     expect(picture.dict.lookup(PDFName.of('Width'), PDFNumber).asNumber() * picture.dict.lookup(PDFName.of('Height'), PDFNumber).asNumber()).toBeLessThanOrEqual(width * height);
   }
 }, 30_000);
+
+it('shortens what was recorded again and again, and never what somebody accepted or signed', async () => {
+  const input = await cases.same_time!(), event = input.evidence[0]!, first = input.signers[0]!.signerId, hour = (n: number) => new Date(Date.UTC(2026, 1, 1, n)).toISOString();
+  const agent = '\u0080'.repeat(1000);
+  const more: EvidenceEvent[] = Array.from({ length: 30_000 }, (_, n) => ({ ...event, id: 'more_' + n, occurredAt: hour(n), type: 'placement_changed', apiKeyId: null, statement: null, reason: 'Placement link' }));
+  // Five of the same are all printed, from six on the ones in between are counted. Another person is not the same.
+  for (const [signerId, count] of [[first, 6], [input.signers[1]!.signerId, 5]] as const)
+    for (let n = 0; n < count; n++) more.push({ ...event, id: `resent_${signerId}_${n}`, occurredAt: hour(40_000 + n), type: 'resent', signerId, statement: null, userAgent: agent, ip: '203.0.113.' + n });
+  const statements = Array.from({ length: 6 }, (_, n): EvidenceEvent => ({ ...event, id: 'accepted_' + n, occurredAt: hour(50_000 + n), type: 'sent', statement: { version: 'v' + n, text: 'Accepted words ' + n, agreedBy: 'Person ' + n } }));
+  input.confirmedBy = 'Person 0';
+  input.evidence = [...input.evidence.filter(({ type }) => type !== 'placement_changed' && type !== 'resent'), ...more, ...statements];
+  const start = performance.now(), { certificate } = await engine.seal(input), seconds = (performance.now() - start) / 1000;
+  console.log('Finished 30,000 events', JSON.stringify({ seconds: Math.round(seconds * 10) / 10, certificate: certificate.length }));
+  expect(seconds).toBeLessThan(15);
+  expect(certificate.length).toBeLessThan(100_000);
+  const { lines } = await read(certificate), text = joined(lines), has = (fact: string) => expect(text, fact).toContain(bare(fact));
+  has(`${spoken(hour(1))} to ${spoken(hour(29_998))} Placement changed, 29998 more times The evidence kept by the service has each of them.`);
+  has(`29998 more events: placement changed First of them: ${hour(1)} UTC Last of them: ${hour(29_998)} UTC Actor identifier: Unavailable`);
+  for (const id of ['more_0', 'more_29999', `resent_${first}_0`, `resent_${first}_5`, ...[0, 1, 2, 3, 4].map(n => `resent_${input.signers[1]!.signerId}_${n}`), ...statements.map(({ id }) => id)]) has('Event ID: ' + id + 'Time:');
+  for (const id of ['more_1', 'more_29998', `resent_${first}_1`, `resent_${first}_4`]) expect(text).not.toContain(bare(`Event ID: ${id}Time:`));
+  has(`Replacement links issued, 4 more times Signer 1: “Maya Example”`);
+  for (let n = 0; n < 6; n++) has(`Name recorded with acceptance: “Person ${n}” Version: v${n} “Accepted words ${n}”`);
+  has('User-agent reported by the client, the first 400 of 1000 letters: “' + '[U+80]'.repeat(400) + '”');
+}, 60_000);
+
+it('finishes with the most events that are printed in full, for 20 people with the longest browser texts', async () => {
+  const input = await finished(Array.from({ length: LIMITS.signers }, (_, n) => ({ name: '王'.repeat(20) + n, typed: 'Signer ' + n }))), event = input.evidence[0]!;
+  // The last kind is one that this version does not know yet. It still has to be printed.
+  const types = ['invited', 'invite_failed', 'resent', 'link_opened', 'document_delivered', 'reminded'] as EvidenceEvent['type'][];
+  input.evidence = input.evidence.filter(({ type }) => !types.includes(type));
+  for (const type of types) for (const [person, { signerId }] of input.signers.entries()) for (let n = 0; n < 5; n++)
+    input.evidence.push({ ...event, id: `${type}_${person}_${n}`, type, signerId, statement: null, ip: '192.0.2.1', reason: 'Link generation ' + n, userAgent: '\u0080'.repeat(1024) });
+  const start = performance.now(), { certificate } = await engine.seal(input), seconds = (performance.now() - start) / 1000, { lines, feet } = await read(certificate);
+  console.log('Finished the most events in full', JSON.stringify({ events: input.evidence.length, seconds: Math.round(seconds * 10) / 10, certificate: certificate.length, pages: feet.length }));
+  expect(seconds).toBeLessThan(25);
+  // The room that is set aside for a request has 1 MiB for everything that is not a drawing.
+  expect(certificate.length).toBeLessThan(900_000);
+  expect(lines.filter(({ text }) => text.startsWith('Event ID: '))).toHaveLength(input.evidence.length);
+  expect(lines.filter(({ text }) => text === 'Reminded')).toHaveLength(100);
+}, 90_000);
