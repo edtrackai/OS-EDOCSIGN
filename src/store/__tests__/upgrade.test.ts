@@ -40,7 +40,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real do
   try {
     await loader.query(dump.split('\n').filter(line => !line.startsWith('\\')).join('\n'));
     await loader.end();
-    const migration = new pg.Client({ connectionString: url.toString() });
+    const migration = new pg.Client({ connectionString: url.toString(), options: '-c search_path=pg_catalog' });
     await migration.connect();
     const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : [])];
     const contents = async () => {

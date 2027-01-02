@@ -16,6 +16,8 @@ export async function database() {
   await admin.query(`CREATE DATABASE ${name}`);
   const url = new URL(databaseUrl!);
   url.pathname = '/' + name;
+  // Nothing is found without its schema, as in the installation. So every test also shows that all names have theirs.
+  url.searchParams.set('options', '-c search_path=pg_catalog');
   const migration = new pg.Client({connectionString:url.toString()});
   await migration.connect();
   await migrate(migration,role);

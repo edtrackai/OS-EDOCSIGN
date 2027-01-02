@@ -3,15 +3,16 @@ import { expect, it } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { realIds } from '../index.js';
 import { fixture, origin } from './fixture.js';
-import type { Job } from '../../contract/index.js';
+import type { EmailMessage, Job } from '../../contract/index.js';
+import { MailDeliveryError, type CancellableMailer } from '../../mail/index.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 type Reminder = Extract<Job, { kind: 'remind_signer' }>;
 const test = it.skipIf(!databaseUrl);
 
 /** The clock starts at midnight on 1 January 2026. */
-async function setup(accountEmailsPerDay?: number) {
-  const f = await fixture(undefined, accountEmailsPerDay);
+async function setup(accountEmailsPerDay?: number, mailer?: CancellableMailer) {
+  const f = await fixture(undefined, accountEmailsPerDay, mailer);
   const take = async () => {
     const claimed = await f.db.store.system.claimJobs(100, 60, ['remind_signer']);
     for (const { id, attempt } of claimed) await f.db.store.system.completeClaim(id, attempt);
@@ -128,6 +129,54 @@ test('has the logo with the name next to it and the button in the colour of the 
     expect(await f.turn()).toBe(1);
     expect(f.reminders()[1]).not.toHaveProperty('logo');
     expect(f.reminders()[1]!.html).toMatch(/^<p>A signing request[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p>https:[^<]+<\/p>$/);
+  } finally { await admin.end(); await f.db.close(); }
+});
+
+test('goes again without a logo that the mail server refuses, and that is one try, one email and one record', async () => {
+  const tried: EmailMessage[] = [];
+  let stuck: Promise<void> | undefined;
+  const f = await setup(undefined, { async send(message) {
+    tried.push(message);
+    if (message.logo) throw new MailDeliveryError('EMESSAGE', 554);
+    await stuck;
+  } });
+  const admin = new pg.Client({ connectionString: f.db.adminUrl });
+  await admin.connect();
+  const budget = async (id: string) => (await admin.query("SELECT data#>'{signerSecrets,0,reminder}' AS reminder FROM esign.requests WHERE id=$1", [id])).rows[0].reminder;
+  const pictures = () => tried.splice(0).map(message => [message.subject.startsWith('Reminder: '), !!message.logo]);
+  const twice = [[true, true], [true, false]];
+  const used = async (day: string) => (await admin.query("SELECT recipient='' AS account,hits FROM esign.email_allowances WHERE day=$1 ORDER BY recipient", [day])).rows;
+  try {
+    await admin.query('INSERT INTO esign.looks VALUES($1,NULL,$2,300,100)', [f.caller.accountId, Buffer.from('picture')]);
+    const { id } = await f.ask([1]);
+    pictures();
+    f.advance(3 * DAY);
+    await f.turn();
+    expect(pictures()).toEqual(twice);
+    expect(await budget(id)).toEqual({ sent: 1, tries: 1, nextAt: at(6) });
+    expect(await used('2026-01-04')).toEqual([{ account: true, hits: 1 }, { account: false, hits: 1 }]);
+    expect(await f.events(id)).toHaveLength(1);
+
+    // The service stops between the two: the first was refused, and nobody knows what happened to the second.
+    f.advance(3 * DAY);
+    const job = await f.held();
+    let release = () => {};
+    stuck = new Promise(resolve => { release = resolve; });
+    const stopped = f.service.runRemindSigner(job);
+    await expect.poll(() => tried.length).toBe(2);
+    stuck = undefined;
+    // Another worker gets the same job, and looks for new ones too. Nothing goes out, and nothing is recorded that nobody knows.
+    await f.service.runRemindSigner(job); await f.turn();
+    expect(pictures()).toEqual(twice);
+    expect(await budget(id)).toEqual({ sent: 1, tries: 2, nextAt: at(7) });
+    expect(await f.events(id)).toHaveLength(1);
+    // A day later it goes out once more. The answer to the old one comes after that, and does not count again.
+    f.advance(DAY);
+    await f.turn();
+    expect(pictures()).toEqual(twice);
+    release(); await stopped;
+    expect(await budget(id)).toEqual({ sent: 2, tries: 3, nextAt: at(10) });
+    expect((await f.events(id)).map(event => event.occurredAt)).toEqual([at(3), at(7)]);
   } finally { await admin.end(); await f.db.close(); }
 });
 
