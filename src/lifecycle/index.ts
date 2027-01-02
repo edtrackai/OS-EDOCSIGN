@@ -398,7 +398,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const message={
       messageId,to:{name:s.name,email:s.email},subject,
       text:url?text+'\n'+url:text,
-      html:'<p>'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+(url?link(escapeHtml(url))+'<p>'+escapeHtml(url)+'</p>':''),
+      // Links, hashes and long words break, so that a phone never has to show a page wider than its screen.
+      html:'<p style="overflow-wrap:anywhere;word-break:break-word">'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':''),
     };
     if(!logo)return mailer.send(message,signal);
     try{await mailer.send({...message,html:top+message.html,logo:logo.png},signal);}

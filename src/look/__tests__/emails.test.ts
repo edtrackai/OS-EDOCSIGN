@@ -10,7 +10,7 @@ import { LOGO_CID } from '../../contract/index.js';
 
 const picture = drawPng(300, 100, x => [x % 256, 30, 90, 255]);
 
-test.skipIf(!databaseUrl)('an email without a look is exactly as it was before', async () => {
+test.skipIf(!databaseUrl)('an email without a look has no logo, no button and no attachment', async () => {
   const f = await integration();
   try {
     const service = await f.start(), { client } = await f.account(service);
@@ -18,7 +18,7 @@ test.skipIf(!databaseUrl)('an email without a look is exactly as it was before',
     const link = await until(() => f.mailbox('plain@example.com')), mail = f.mail[0]!;
     const words = mail.text.slice(0, -link.length - 1);
     expect(Object.keys(mail)).toEqual(['messageId', 'to', 'subject', 'text', 'html']);
-    expect(mail.html).toBe(`<p>${words.replaceAll('\n', '<br>')}</p><p><a href="${link}">Open the document to sign</a></p><p>${link}</p>`);
+    expect(mail.html).toBe(`<p style="overflow-wrap:anywhere;word-break:break-word">${words.replaceAll('\n', '<br>')}</p><p><a href="${link}">Open the document to sign</a></p><p style="word-break:break-all;overflow-wrap:anywhere">${link}</p>`);
     expect(Object.keys(mailOptions('sender@example.com', mail))).toEqual(['from', 'to', 'subject', 'text', 'html', 'messageId', 'disableFileAccess', 'disableUrlAccess']);
   } finally { await f.close(); }
 }, 30_000);
@@ -44,7 +44,7 @@ test.skipIf(!databaseUrl)('every email has the logo with the name next to it and
     await until(() => f.mailbox('colour@example.com'));
     const mail = f.mail.find(each => each.to.email === 'colour@example.com')!;
     expect(mail).not.toHaveProperty('logo');
-    expect([mail.html.startsWith('<p>'), mail.html.includes('<img'), mail.html.includes('#174a80')]).toEqual([true, false, true]);
+    expect([mail.html.startsWith('<p '), mail.html.includes('<img'), mail.html.includes('#174a80')]).toEqual([true, false, true]);
   } finally { await f.close(); }
 }, 40_000);
 

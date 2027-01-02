@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import type { Page } from 'playwright-core';
 import { until } from '../../__tests__/integration-fixture.js';
@@ -130,6 +131,60 @@ check('an account without a look has pages as before', async () => {
   expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(23, 74, 128)');
   await page.close();
 });
+
+check('no email is wider than a phone, with a look and without', async () => {
+  for (const [name, dressed] of [['narrow-plain', false], ['narrow-look', true]] as const) {
+    if (dressed) { await b.client.saveLogo(await wide()); await b.client.saveLook('#0b5d4e'); } else { await b.client.deleteLogo(); await b.client.saveLook(null); }
+    const { link } = await invite(name), page = await visit(link);
+    await ready(page); await sign(page);
+    const mine = () => b.f.mail.filter(each => each.to.email === name + '@example.com');
+    await until(() => mine().some(each => each.text.includes('/files/')) || undefined);
+    await page.close();
+    for (const mail of mine()) {
+      expect(Boolean(mail.logo)).toBe(dressed);
+      const letter = await b.browser.newPage({ viewport: { width: 390, height: 500 } });
+      await letter.setContent('<!doctype html><meta name="viewport" content="width=device-width">' + mail.html.replace('cid:' + LOGO_CID, 'data:image/png;base64,' + Buffer.from(mail.logo ?? []).toString('base64')));
+      const [needed, there] = await letter.evaluate('[document.documentElement.scrollWidth, document.documentElement.clientWidth]') as [number, number];
+      expect(needed, mail.subject).toBeLessThanOrEqual(there);
+      await shot(letter, `email-${name}-${mail.text.includes('/files/') ? 'files' : 'sign'}`);
+      await letter.close();
+    }
+  }
+});
+
+/** The contrast that people really see: of the strongest colour in the letters of a button against its ground, both taken from a picture. */
+async function seenContrast(page: Page, name: string) {
+  const picture = (await page.getByRole('button', { name, exact: true }).first().screenshot({ caret: 'initial' })).toString('base64'), reader = await b.browser.newPage();
+  const result = await reader.evaluate(`(async () => {
+    const image = new Image(); image.src = 'data:image/png;base64,${picture}'; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const g = canvas.getContext('2d'); g.drawImage(image, 0, 0);
+    // Without the border and the round corners.
+    const edge = 8, { data } = g.getImageData(edge, edge, image.width - 2 * edge, image.height - 2 * edge);
+    const light = at => [0.2126, 0.7152, 0.0722].reduce((sum, part, i) => { const v = data[at + i] / 255; return sum + part * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); }, 0);
+    const ground = light(0); let best = 1;
+    for (let at = 0; at < data.length; at += 4) { const own = light(at); best = Math.max(best, (Math.max(own, ground) + 0.05) / (Math.min(own, ground) + 0.05)); }
+    return best;
+  })()`) as number;
+  await reader.close();
+  return result;
+}
+check('letters can be read on the picture itself, in hard colours, light and dark', async () => {
+  await b.client.deleteLogo();
+  const { link } = await invite('contrast'), seen: Record<string, number> = {};
+  for (const colour of ['#0b5d4e', '#c2410c', '#ffffff', '#0000ff', '#767676']) {
+    await b.client.saveLook(colour);
+    for (const dark of [false, true]) {
+      const page = await visit(link, { dark });
+      await ready(page);
+      for (const name of ['More', 'Make text readable', 'Next']) seen[[colour, dark ? 'dark' : 'light', name].join(' ')] = Math.round(await seenContrast(page, name) * 100) / 100;
+      await page.close();
+    }
+  }
+  if (process.env.OFFICE_SCREENSHOTS) writeFileSync(process.env.OFFICE_SCREENSHOTS + '/look-contrast.json', JSON.stringify(seen, null, 1));
+  expect(Object.entries(seen).filter(([, value]) => value < 4.5)).toEqual([]);
+  // Taking a picture in WebKit adds a style, which the page refuses. The other tests here notice a style of our own.
+}, /^Refused to apply a stylesheet/);
 
 check('shows both in the office screens', async () => {
   for (const [name, logo, colour] of [['wide', wide, '#0b5d4e'], ['square', square, '#c2410c'], ['white', white, '#ffd400']] as const) {
