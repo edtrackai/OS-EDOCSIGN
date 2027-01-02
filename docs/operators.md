@@ -82,14 +82,31 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
   **Before 0.12.0 it had the number 1000 in every container**, and so the first user of the server could read the keys: see
   [When somebody may have read the keys](#when-somebody-may-have-read-the-keys).
 - **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
-  but there is no signature to check. Read the change notes before you upgrade.
+  but there is no signature to check. You can [compare a download](#compare-a-download-with-the-project) with the project. Read the change notes before you upgrade.
 - Whoever has an export and its password, or a file in `backups`, has all documents and keys.
+
+### Compare a download with the project
+
+The downloads have no checksum and no signature. What you can check is that the files are exactly those of one commit of the project. Do it in the folder
+where you unpacked the download, before you run anything from it, and write its version instead of `VERSION`:
+
+```sh
+git clone --quiet --depth 1 --branch vVERSION https://github.com/edtrackai/OS-EDOCSIGN.git osedocsign-check
+diff -r --exclude=.git osedocsign-check osedocsign-download && echo 'The same files'
+git -C osedocsign-check rev-parse HEAD
+```
+
+If `diff` names a file, do not use the download. The last line is the commit. It should be the one that GitHub shows for this version under
+[Tags](https://github.com/edtrackai/OS-EDOCSIGN/tags).
+
+This finds a download that was damaged, or that came from somewhere else and is not ours. It does not help against somebody who controls the project on GitHub,
+because both copies come from there. If you wrote down the commit of a version earlier and it is another one now, somebody has moved the tag: do not install it.
 
 ### When somebody may have read the keys
 
 Before 0.12.0, in every container of the service, also with the Compose examples, a user of the server with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
-On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. The upgrade changes both on a server made with the script. With the Compose examples
-it changes only the service: in `compose.yaml`, which is for trials, a program with the number 999 can still read the database. Look who has these numbers:
+On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. The upgrade changes both on a server made with the script. In `compose.yaml`, which is for trials,
+0.12.0 changes the service and 0.16.0 the database. Look who has these numbers:
 
 ```sh
 getent passwd 1000 999
