@@ -88,7 +88,8 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
 ### When somebody may have read the keys
 
 Before 0.12.0, in every container of the service, also with the Compose examples, a user of the server with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
-On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. Look who has them:
+On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. The upgrade changes both on a server made with the script. With the Compose examples
+it changes only the service: in `compose.yaml`, which is for trials, a program with the number 999 can still read the database. Look who has these numbers:
 
 ```sh
 getent passwd 1000 999
@@ -106,6 +107,11 @@ everything that they could have read. They could also have read or changed the d
 | `WEBHOOK_ENCRYPTION_KEY` | The same way, and then a [new secret for every webhook address](#proof-verification-and-key-changes), with `revokePrevious` | Webhooks, until each address has its new secret and your software knows it. |
 | `PROOF_SIGNING_KEY` | The same way, and in the same step the old public key into `PROOF_COMPROMISED_PUBLIC_KEYS`, as the [README](../README.md#rotate-or-report-a-compromised-proof-key) shows | Old proofs are reported as made with a key that somebody else may have. |
 | `PDF_SIGNING_KEY` or `PDF_SIGNING_TOKEN`, if you use them | Have the certificate revoked and [put in a new one](#when-the-certificate-ends), or change the token on both sides | Ask who issued the certificate what happens to PDFs that are signed already. |
+
+New keys do not remove what somebody added. Look at `sudo osedocsign products` and `revoke` every key that you do not know, and let your software check
+its webhook addresses. `sudo docker exec osedocsign-db-1 psql -U postgres -c '\du'` lists the roles of the database: there must be only `postgres`, `osedocsign` and `osedocsign_migrator`.
+
+If you go back to a version before 0.12.0, the service has the number 1000 again, and the same user can read the keys again, also the new ones.
 
 The keys of your products and the secret of Caddy need no change: the service keeps only a check value of the first, and makes the second one new with this upgrade.
 These commands are for a server made with the script. Without it, [change the keys in your environment file](#proof-verification-and-key-changes), and the passwords in the database with `ALTER ROLE`.
