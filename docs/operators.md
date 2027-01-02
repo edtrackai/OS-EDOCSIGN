@@ -151,6 +151,8 @@ node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-document "$a
 Deletion refuses while outcome notices are waiting or failed. Wait for delivery or retry failed jobs. To override, append `--without-notices` and review the count of people who may miss a notice before confirming. Type the exact record ID when each command prompts you. The request deletion
 erases its evidence, request-specific files and associated jobs. The document
 deletion erases the original and presented files as well as its record.
+`delete-document` refuses while a request uses the PDF, and for good once any version of a template uses it, also when that
+template was put away: versions of a template are permanent.
 Copies already delivered to third parties or held in backups remain subject
 to your retention and erasure processes.
 
@@ -206,8 +208,8 @@ instance left running does not know the new rules and must not use the upgraded 
 Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
-Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, and version
-0.3.0 uses version 5. The migration keeps all documents, requests, signatures and evidence, and runs as one
+Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
+0.3.0 uses version 5, and version 0.4.0 uses version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier

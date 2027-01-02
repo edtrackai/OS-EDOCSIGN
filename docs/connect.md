@@ -62,7 +62,7 @@ not needed each time the screens open. The name is shown in the screens and prin
 | `X-Signing-Account` | Your own id for the customer: 1 to 128 letters, numbers and `.` `_` `:` `-`. It must never change and never be given to another customer. |
 | `person.id` | Your own number or name for this user, as text (`"42"`, not `42`). It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
 | `person.name`, `person.email` | Recorded with each document this person makes and sends. The email address can be left out or `null`. |
-| `role` | `sender` (the normal choice) sees only their own documents. `manager` sees all documents in the account. |
+| `role` | `sender` (the normal choice) sees only their own documents and can use the templates of the account. `manager` sees all documents in the account, and makes and changes the templates. |
 | `metadata` | Optional. Copied to each document made in this session and returned by the API, so you can match it to your own record. |
 
 Take the customer and the person from your own login, **never** from what the browser sends, and check that they may use the
@@ -159,7 +159,17 @@ download the files with a key that has `requests:read`. Webhooks belong to one a
 for each customer when you make their account, and name the customer in `X-Signing-Account` when you read the files. The request record holds your `metadata`. The evidence
 list (`GET /v1/signature-requests/{requestId}/evidence`) names the `person` who made and sent it.
 
-To fill and send documents without anybody using the screens, call the [HTTP API](../README.md#http-api) directly.
+To send documents without anybody using the screens, call the [HTTP API](../README.md#http-api) directly.
+
+## Templates
+
+A document that is sent again and again can be set up once, with the places where people sign. Managers do this in the
+screens under **Templates**, or with **Save as template** on a draft. Everybody else then chooses it under **New document**
+and only says who signs. This works without a new key or any change in your software.
+
+Your server can also make the templates, for example when a customer starts using your software. That needs the scopes
+`templates:read` and `templates:write`, which no existing key has: make a new key and revoke the old one. Give each template a
+`reference`, so that you can name it in the same way for every customer. See [Templates](../README.md#templates).
 
 ## Sessions
 

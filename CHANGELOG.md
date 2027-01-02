@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Run `migrate` when you upgrade.** The database changes from version 5 to 6. Everything that exists is kept. Make a backup first, as described in the operator procedures.
+- Templates. A PDF is set up once with its roles and signature boxes, and after that only the people are named. In the office screens managers make, change and put away templates, or save a draft as one, and everybody can use them.
+- Changing a template makes a new version. Earlier versions are permanent, and a request, its evidence and its certificate name the version they were made from.
+- New API calls for templates with the new scopes `templates:read` and `templates:write`, and `POST /v1/signature-requests/from-template` with the scope `requests:write`. No existing key gets a new scope.
+- `delete-document` refuses a PDF that a template uses, and says why.
+- "Change the details" keeps an order in which some people sign at the same time and others after them.
+
 ## 0.3.0
 
 - **Run `migrate` when you upgrade.** The database changes from version 4 to 5. Existing documents, requests, evidence, keys and open office sessions are kept. Make a backup first, as described in the operator procedures.

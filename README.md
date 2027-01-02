@@ -18,7 +18,7 @@ Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
-- Templates, automatic reminders or bulk sending. The caller can resend individual requests.
+- Automatic reminders or bulk sending, and blanks in a template that are filled in for each document. The caller can resend individual requests.
 - Languages other than English.
 - A PDF digital signature that Adobe Reader recognises as valid. The service supplies a separate Ed25519 proof file.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
@@ -33,6 +33,8 @@ Not tested on physical phones, with screen readers, with a commercial email prov
    positions, let a person pick them on a hosted page, or have a signature page added at the end.
 3. Each signer can open their link, download and read the presented document, see where other signatures will be placed, and draw or type a signature.
 4. Your software can receive signed webhooks and download the finished files.
+
+For a document you send again and again, make a [template](#templates) once. After that you only name the people.
 
 Or let people do it themselves: show the ready-made **office screens** inside your own software, for
 example behind a sidebar item. They upload a PDF, name the people who sign, put the boxes on the pages,
@@ -338,6 +340,35 @@ The following are the machine endpoints. Braces mark path parameters.
 | `GET /readyz` | public database readiness |
 | `GET /openapi.json` | public API description |
 
+### Templates
+
+A template is a PDF that was set up once: the roles, for example landlord and tenant, the order in which they sign, the
+boxes for each role, and a title, a message and a number of days to start from. People can make templates in the office
+screens, and software can make them with the scope `templates:write`:
+
+```json
+{ "reference": "lease", "name": "Lease", "documentId": "doc_…", "title": "Lease agreement",
+  "roles": [{ "key": "landlord", "label": "Landlord", "order": 1 }, { "key": "tenant", "label": "Tenant", "order": 2 }],
+  "placement": { "mode": "fields", "fields": [
+    { "signer": "landlord", "type": "signature", "page": 1, "x": 40, "y": 600, "width": 160, "height": 50 },
+    { "signer": "tenant", "type": "signature", "page": 1, "x": 300, "y": 600, "width": 160, "height": 50 }] } }
+```
+
+To send it, call `POST /v1/signature-requests/from-template` with a key that has `requests:write`:
+
+```json
+{ "template": { "reference": "lease" }, "senderName": "Example Ltd",
+  "people": [{ "role": "landlord", "name": "Ada Example", "email": "ada@example.com" }, { "role": "tenant", "name": "Ben Example", "email": "ben@example.com" }],
+  "senderConfirmation": { "version": "…", "accepted": true, "confirmedBy": "Ann Example" } }
+```
+
+- Every role needs exactly one person. With `send: false` the result is a draft like any other. The sender confirmation is needed each time; a template never stores it.
+- `title`, `message` and `expiresInDays` come from the template unless you give others.
+- The boxes are only for the roles. To add `extraPeople` to a template with boxes, also set `signaturePage: true`. All boxes are then left out and everybody signs on a page added at the end.
+- `reference` is your own name for the template. It is unique in the account and can never be changed. When one key serves many customers, each customer has templates of their own, and the same reference can name one in each.
+- A change makes a new version with `POST /v1/templates/{templateId}/versions`. Send the version you changed as `baseVersion`; the answer is `template_changed` if somebody else saved in the meantime. Versions are permanent, and the request, its evidence and the certificate name the one that was used.
+- A template is put away and taken back, never deleted. While it is put away, nobody can use or change it. An account can have 200 templates, with the ones that were put away.
+
 The newest signing link can retrieve its recorded outcome even after signing or request termination at `/link/sign/{requestId}/outcome`. Replaced links and deleted requests cannot use it. A placement save includes the view’s `revision`; reload and review the latest boxes after `placement_changed`. Signature submission includes `printedDate` from the signing view. On `date_changed`, obtain the signing view again and review the new printed date before signing. The hosted page refreshes the date and asks the signer to check it and press **Sign document** again.
 
 HTTP HEAD requests to link routes are refused without recording evidence. Use the listed GET operations for link access.
@@ -346,7 +377,7 @@ The hosted browser pages are `/sign/{requestId}`, `/place/{requestId}`, `/files/
 HTML, the `/office/` addresses the office screens call and static assets under `/assets/` are for the hosted UI, not machine endpoints.
 
 Upload PDF bytes with Content-Type application/pdf and an optional `filename`
-query parameter. Uploading and creating a signature request both require an
+query parameter. Uploading, creating a signature request, and creating or changing a template all require an
 `Idempotency-Key` header (1–200 printable ASCII characters, excluding spaces).
 Reuse the same idempotency key and body on retry. Keys are account-scoped and completed records are retained for roughly 30 days. The example client generates a fresh key by default. Supply your own key if the same upload or creation may need to be retried. Other mutations use JSON only where the
 OpenAPI request body is specified. Webhook secret rotation normally retains a readable previous secret for 24 hours. An optional JSON body with `revokePrevious: true` revokes it immediately. List requests accept `status`, `limit` (1–100,
@@ -479,7 +510,7 @@ of importance for your own use case:
    backup/restore automation, monitoring dashboard, or independent availability
    guarantee. Operators must configure TLS, database backups, monitoring,
    mail delivery, disk capacity and recovery procedures.
-6. Advanced workflows. There are no reusable templates, bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
+6. Advanced workflows. Templates hold a fixed PDF with roles and signature boxes, without blanks to fill in. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 
