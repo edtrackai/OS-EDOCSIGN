@@ -1,8 +1,12 @@
 # The way "https": Caddy on ports 80 and 443 gets and renews the certificate by itself.
 services:
+  app:
+    # Other users of this computer can reach the service past Caddy. Only with the secret in this file it believes an address in a header.
+    env_file: [{ path: "${OSEDOCSIGN_FOLDER:?}/proxy.env", format: raw }]
   caddy:
     image: caddy:2
     restart: unless-stopped
+    env_file: [{ path: "${OSEDOCSIGN_FOLDER:?}/proxy.env", format: raw }]
     environment:
       SETTINGS_STATE: ${OSEDOCSIGN_SETTINGS_STATE:?}
       OSEDOCSIGN_HOST: ${OSEDOCSIGN_HOST:?}

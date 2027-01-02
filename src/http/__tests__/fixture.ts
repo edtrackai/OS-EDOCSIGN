@@ -64,7 +64,7 @@ interface Fixture {
   records: Map<string, IdempotencyRecord>;
   close(): Promise<void>;
 }
-export async function fixture(scopes: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage'], downloadTimeouts?: DownloadTimeouts, serverOptions?: { inactivityMs?: number; storeClosed?: ()=>void; linkBodyLimits?: LinkBodyLimits; officeBodyLimits?: OfficeLimits; officeAnswerLimits?: OfficeLimits; officeUploadLimits?: OfficeUploadLimits; office?: OfficeSessionService }): Promise<Fixture> {
+export async function fixture(scopes: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage'], downloadTimeouts?: DownloadTimeouts, serverOptions?: { inactivityMs?: number; storeClosed?: ()=>void; linkBodyLimits?: LinkBodyLimits; officeBodyLimits?: OfficeLimits; officeAnswerLimits?: OfficeLimits; officeUploadLimits?: OfficeUploadLimits; office?: OfficeSessionService; trustProxy?: number; proxySecret?: string }): Promise<Fixture> {
   let failFinish = false;
   let failReadiness = false;
   let attempts = 0;
@@ -185,7 +185,7 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
   const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost', checkStart: () => { throw new Error('Unexpected start'); }, looks });
   const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, templates: {} as unknown as TemplateService, looks, store,
     webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits,
-    officeBodyLimits:serverOptions?.officeBodyLimits, officeAnswerLimits:serverOptions?.officeAnswerLimits, officeUploadLimits:serverOptions?.officeUploadLimits });
+    officeBodyLimits:serverOptions?.officeBodyLimits, officeAnswerLimits:serverOptions?.officeAnswerLimits, officeUploadLimits:serverOptions?.officeUploadLimits, trustProxy:serverOptions?.trustProxy, proxySecret:serverOptions?.proxySecret });
   const service = serverOptions && await serve(app, 0, { ping: async () => {}, close: async () => {serverOptions.storeClosed?.();} },
     { start() {}, async stop() {} }, logger, 1000, serverOptions.inactivityMs);
   const server = service ? service.server : app.listen(0, '127.0.0.1');

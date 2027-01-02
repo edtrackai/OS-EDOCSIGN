@@ -19,6 +19,7 @@ without anything behind it, it lists what it can do. With another folder, or if 
 |---|---|
 | `settings/service.env` | The address, the mail account and the keys of the service. One `KEY=value` on a line; everything after the first `=` is the value, without quotes. |
 | `settings/accepted.env` | The same as it is in use, and as the backups have it. `apply` makes it; do not change it yourself. |
+| `proxy.env` | How the service knows its own Caddy. Made again when it is missing, and in no backup. |
 | `settings/admin.env`, `settings/owner.env` | The administrator of the database, and the owner of its tables. The running service does not get them. |
 | `backups/` | The daily backups of the last 14 days, and the ones you made. |
 | `exports/` | Backups for another computer, until you move them. |
@@ -57,7 +58,9 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
 ### Whom you trust
 
 - **Only people you trust may have an account on this server.** Another user of the same computer needs no special rights to reach the
-  service directly, past the web server in front of it. With a signing link that they hold, they could choose the internet address that goes into the evidence.
+  service directly, past the web server in front of it. With the built-in Caddy the service does not believe the internet address that they name, because
+  only Caddy knows the secret in `proxy.env`. With a web server of your own (`behind`), or a Caddyfile of your own in `compose.override.yaml`, somebody with a
+  signing link could choose the address that goes into the evidence.
 - **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
   but there is no signature to check. Read the change notes before you upgrade.
 - Whoever has an export and its password, or a file in `backups`, has all documents and keys.

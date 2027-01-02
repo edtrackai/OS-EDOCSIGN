@@ -305,6 +305,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `SMTP_HOST`, `SMTP_FROM` | Required hostname/IP and sender email address |
 | `SMTP_PORT` | 587; 1025 in the local .env example |
 | `SMTP_USER`, `SMTP_PASSWORD` | Both empty or both supplied |
+| `PROXY_SECRET` | Empty by default. 32 to 256 letters and numbers that your proxy sends in the header `X-Osedocsign-Proxy`. Then the service uses `X-Forwarded-For` only from a request that has them, and otherwise the address of the connection |
 | `TRUST_PROXY` | Explicitly false or number of trusted proxy hops for HTTPS; false by default for localhost |
 | `OFFICE_FRAME_ORIGINS` | Empty; exact https addresses of the software that may show the office screens, separated by commas |
 | `LISTEN_HOST` | 127.0.0.1; containers may require 0.0.0.0 |

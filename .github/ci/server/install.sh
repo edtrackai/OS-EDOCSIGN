@@ -7,6 +7,7 @@ folder=$space/server
 start_watch
 install_first TEST_EMAIL=operator@example.com
 remember_secrets "$folder/settings"
+sed -n 's/^PROXY_SECRET=//p' "$folder/proxy.env" >>"$secrets"
 [ "$(mails)" = 1 ] || wrong 'the test email did not arrive'
 [[ $(<"$folder/settings/service.env") == *"SMTP_PASSWORD=$mail_password"* ]] || wrong 'the mail password was changed'
 server status | tee "$space/status"
@@ -23,6 +24,22 @@ compose_id() { docker ps --quiet --filter "label=com.docker.compose.project=osed
 [ "$(docker ps --filter label=com.docker.compose.project=osedocsign --format '{{.Names}} {{.Ports}}' | grep -v caddy | grep -c -- '->' || true)" = 0 ] || wrong 'another port is open'
 if docker exec "$(compose_id db)" timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then wrong 'the database can reach the internet'; fi
 [ -z "$(docker exec "$(compose_id app)" printenv ADMIN_DATABASE_URL POSTGRES_PASSWORD || true)" ] || wrong 'the service has the administrator of the database'
+
+step 'Another user of this computer goes past Caddy and names an address of their own'
+# People come in through Docker here, so the address of its network is the one that Caddy sees.
+gateway=$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' osedocsign_outside)
+client address first "$gateway"
+inside=$(docker inspect --format '{{.NetworkSettings.Networks.osedocsign_outside.IPAddress}}' osedocsign-app-1)
+client past-proxy direct "http://$inside:3000"
+client address direct "$gateway"
+cp "$folder/proxy.env" "$space/proxy-before"
+server start
+cmp "$folder/proxy.env" "$space/proxy-before" || wrong 'the secret changed without a reason'
+rm "$folder/proxy.env"
+server start
+sed -n 's/^PROXY_SECRET=//p' "$folder/proxy.env" >>"$secrets"
+client sign after-new-secret
+client address after-new-secret "$gateway"
 
 step 'Products and addresses'
 refuses 'a product with this name already' server product 'my PRODUCT'

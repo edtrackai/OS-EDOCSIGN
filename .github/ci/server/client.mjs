@@ -165,6 +165,17 @@ switch (command) {
     console.log(`${name}: ${more === 'none' ? 'no digital signature' : 'signed with the certificate'}`);
     break;
   }
+  // Somebody on the same computer, past the web server, who names another address.
+  case 'past-proxy': {
+    const { id } = await send();
+    const link = await until('the invitation', () => invitation(id));
+    const through = globalThis.fetch;
+    globalThis.fetch = (url, options) => through(url, { ...options, headers: { ...options?.headers, 'x-forwarded-for': '203.0.113.9', 'x-osedocsign-proxy': 'a guess' } });
+    await signFromLink(link.replace(baseUrl, more));
+    globalThis.fetch = through;
+    await writeFile(file, JSON.stringify({ id }));
+    break;
+  }
   case 'address': {
     const { id } = JSON.parse(await readFile(file, 'utf8'));
     const signed = (await client.evidence(id)).find(record => record.type === 'signed') ?? assert.fail('no signature in the evidence');

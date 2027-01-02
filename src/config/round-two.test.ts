@@ -10,6 +10,10 @@ it('requires explicit proxy trust for HTTPS and binds local by default',()=>{
   expect(()=>readConfig({...env(),BASE_URL:'https://example.com'})).toThrow('TRUST_PROXY');
   expect(readConfig({...env(),BASE_URL:'https://example.com',TRUST_PROXY:'1'}).trustProxy).toBe(1);
   expect(readConfig({...env(),BASE_URL:'https://example.com',TRUST_PROXY:'false'}).trustProxy).toBe(false);
+  const secret=key().replace(/[^A-Za-z0-9]/g,'x');
+  expect(readConfig({...env(),TRUST_PROXY:'1',PROXY_SECRET:secret}).proxySecret).toBe(secret);
+  expect(readConfig({...env(),TRUST_PROXY:'1',PROXY_SECRET:''}).proxySecret).toBeUndefined();
+  for(const wrong of [{TRUST_PROXY:'1',PROXY_SECRET:'short'},{PROXY_SECRET:secret}])expect(()=>readConfig({...env(),...wrong})).toThrow('PROXY_SECRET');
 });
 it('requires remote database encryption unless explicitly disabled',()=>{
   expect(new URL(readConfig({...env(),DATABASE_URL:'postgres://service@db/test'}).databaseUrl).searchParams.get('sslmode')).toBe('verify-full');

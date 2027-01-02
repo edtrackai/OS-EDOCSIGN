@@ -200,10 +200,23 @@ read_server() {
     die "The file $1 is not complete."
 }
 
+# What only Caddy and the service know. It is made again when it is lost, so no backup has it. With a Caddyfile of the operator, which
+# does not send it, it stays empty, and the service believes the header as it does without a secret.
+make_proxy_secret() {
+  local file=$folder/proxy.env secret
+  if grep -qs Caddyfile "$folder/compose.override.yaml"; then
+    [ "$(cat "$file" 2>/dev/null)" = PROXY_SECRET= ] || echo 'PROXY_SECRET=' >"$file"
+  elif ! grep -qsxE 'PROXY_SECRET=[0-9a-f]{64}' "$file"; then
+    secret=$(head -c 32 /dev/urandom | od -An -vtx1 | tr -d ' \n') && [ ${#secret} = 64 ] || die 'No secret could be made.'
+    echo "PROXY_SECRET=$secret" >"$file"
+  fi
+}
+
 # The settings that the containers get. Everything that Compose puts into its files is set here, every time.
 use_settings() {
   read_server "$1/server.env"
   use_version "$OSEDOCSIGN_PROJECT"
+  if [ "$OSEDOCSIGN_WAY" = https ]; then make_proxy_secret; fi
   OSEDOCSIGN_CADDY_CERTIFICATES='grace_period 20s'
   if [ "$OSEDOCSIGN_CERTIFICATES" = local ]; then OSEDOCSIGN_CADDY_CERTIFICATES=local_certs; fi
   export OSEDOCSIGN_CADDY_CERTIFICATES OSEDOCSIGN_SETTINGS=$1 OSEDOCSIGN_FOLDER=$folder OSEDOCSIGN_SOURCE=$source OSEDOCSIGN_IMAGE=$image

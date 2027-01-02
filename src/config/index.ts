@@ -134,6 +134,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   const trustProxy: false | number = trust === 'false' ? false : Number(trust);
   if (typeof trustProxy === 'number' && !Number.isSafeInteger(trustProxy))
     throw new Error('TRUST_PROXY is too large');
+  const proxySecret = env.PROXY_SECRET || undefined;
+  if (proxySecret && !/^[A-Za-z0-9_-]{32,256}$/.test(proxySecret)) throw new Error('PROXY_SECRET must have 32 to 256 letters, numbers, _ or -');
+  if (proxySecret && trustProxy === false) throw new Error('PROXY_SECRET needs TRUST_PROXY, because without it no forwarded address is used');
   const storage=env.ACCOUNT_STORAGE_MB??'5120';
   if(!/^\d+$/.test(storage)||!Number.isSafeInteger(Number(storage)*1024*1024))
     throw new Error('ACCOUNT_STORAGE_MB must be a non-negative whole number of megabytes');
@@ -157,7 +160,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
     listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
-    trustProxy, port: number('PORT', 3000),
+    trustProxy, proxySecret, port: number('PORT', 3000),
   };
 }
 export type Config = ReturnType<typeof readConfig>;

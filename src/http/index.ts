@@ -1,5 +1,5 @@
 import express, { type Request, type Response, type Router, type NextFunction } from 'express';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { canonical } from '../canonical.js';
@@ -27,7 +27,12 @@ interface Dependencies {
   officeAnswerLimits?: OfficeLimits;
   officeUploadLimits?: OfficeUploadLimits;
   trustProxy?: boolean | number | string | string[] | ((ip: string, hop: number) => boolean);
+  /** When it is set, only a request that has it in `PROXY_HEADER` may name the address of somebody else. */
+  proxySecret?: string;
 }
+
+/** The web server in front of the service sends `PROXY_SECRET` in it. */
+const PROXY_HEADER = 'x-osedocsign-proxy';
 
 export interface LinkBodyLimits { readonly total: number; readonly perAddress: number; readonly ms: number }
 export interface OfficeLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
@@ -361,7 +366,7 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -386,6 +391,15 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
   app.disable('x-powered-by');
   app.disable('etag');
   app.set('trust proxy', trustProxy);
+  const proxyHash = proxySecret && createHash('sha256').update(proxySecret).digest();
+  app.use((req, _res, next) => {
+    const given = req.headers[PROXY_HEADER];
+    delete req.headers[PROXY_HEADER];
+    // Somebody who reaches the service past the proxy could write any address into the evidence. Then the address of the connection counts.
+    if (proxyHash && !timingSafeEqual(createHash('sha256').update(String(given)).digest(), proxyHash))
+      for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto']) delete req.headers[name];
+    next();
+  });
   // Requests can queue on one connection. When it ends, Node only tells the answer whose turn it was. Tell the
   // ones behind it too, because the places for uploads, downloads and answers are given back on `close`.
   const unanswered = new WeakMap<Request['socket'], Set<Response>>();
