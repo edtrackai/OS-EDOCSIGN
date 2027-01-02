@@ -818,9 +818,9 @@ email.invitation
 email.what_happens
   English: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
   text: Linkul deschide documentul, ca să îl puteți citi mai întâi. Nimic nu este semnat până când nu confirmați la sfârșit, iar acolo puteți și să refuzați. Nu aveți nevoie de un cont.
-email.not_checked
-  English: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
-  text: Acest e-mail vine de la un serviciu de semnare. Numele {sender} a fost ales de expeditor, iar serviciul nu l-a verificat. Dacă nu vă așteptați la această cerere, întrebați mai întâi expeditorul, la un număr de telefon sau o adresă de e-mail pe care le cunoașteți deja.
+email.not_expected
+  English: If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
+  text: Dacă nu vă așteptați la această cerere, întrebați mai întâi expeditorul, la un număr de telefon sau o adresă de e-mail pe care le cunoașteți deja.
 email.open
   English: Open the document to sign
   text: Deschideți documentul de semnat
@@ -828,6 +828,14 @@ email.open
 email.reminder_subject
   English: Reminder: {subject}
   text: Memento: {subject}
+# The first line of every email to signers. Mail programs show it beside the subject.
+email.through
+  English: Sent through a signing service.
+  text: Trimis printr-un serviciu de semnare.
+# The same in the emails that ask somebody to sign.
+email.through_unchecked
+  English: Sent through a signing service. It has not checked the name of the sender.
+  text: Trimis printr-un serviciu de semnare. Serviciul nu a verificat numele expeditorului.
 email.can_decline
   English: If you decline, the reminders stop.
   text: Dacă refuzați, mementourile se opresc.

@@ -158,8 +158,8 @@ it.skipIf(!databaseUrl)('writes every email in the language that the signer chos
     await choose(f, r.id, 'pl');
     const [polish, plain] = await work();
     expect(polish!.subject).toBe('ż-pl <b>Sender</b> asks you to sign “<img src=x> "Miete"”');
-    expect(polish!.text).toMatch(/^ż-pl Hello Signer 0,\n\nż-pl <b>Sender<\/b> asks you to read and sign “<img src=x> "Miete"”\. Please do it by 1 kwietnia 2026 00:00 UTC\.\n\nż-pl Message from the sender:\n> <script>1<\/script>\n\nż-pl The link opens [^\n]+\n\nż-pl This email comes from a signing service\. [^\n]+\n\nhttps:\S+$/);
-    expect(polish!.html).toMatch(/^<div lang="pl"><p style="[^"]+">ż-pl Hello Signer 0,<\/p><p style="[^"]+">ż-pl &lt;b&gt;Sender&lt;\/b&gt; asks you to read and sign “&lt;img src=x&gt; &quot;Miete&quot;”\. [^<]+<\/p><p style="[^"]+">ż-pl Message from the sender:<\/p><blockquote lang="" dir="auto" style="[^"]+">&lt;script&gt;1&lt;\/script&gt;<\/blockquote><p style="[^"]+">ż-pl The link opens [^<]+<\/p><p style="[^"]+">ż-pl This email comes from a signing service\. The sender chose the name &lt;b&gt;Sender&lt;\/b&gt;, [^<]+<\/p><p><a href="[^"]+">ż-pl Open the document to sign<\/a><\/p><p style="[^"]+">[^<]+<\/p><\/div>$/);
+    expect(polish!.text).toMatch(/^ż-pl Sent through a signing service\. It has not checked the name of the sender\.\n\nż-pl Hello Signer 0,\n\nż-pl <b>Sender<\/b> asks you to read and sign “<img src=x> "Miete"”\. Please do it by 1 kwietnia 2026 00:00 UTC\.\n\nż-pl The link opens [^\n]+\n\nż-pl If you did not expect [^\n]+\n\nhttps:\S+\n\nż-pl Message from the sender:\n> <script>1<\/script>$/);
+    expect(polish!.html).toMatch(/^<div lang="pl"><p style="[^"]+">ż-pl Sent through a signing service\. It has not checked the name of the sender\.<\/p><p style="[^"]+">ż-pl Hello Signer 0,<\/p><p style="[^"]+">ż-pl &lt;b&gt;Sender&lt;\/b&gt; asks you to read and sign “&lt;img src=x&gt; &quot;Miete&quot;”\. [^<]+<\/p><p style="[^"]+">ż-pl The link opens [^<]+<\/p><p style="[^"]+">ż-pl If you did not expect [^<]+<\/p><p><a href="[^"]+">ż-pl Open the document to sign<\/a><\/p><p style="[^"]+">[^<]+<\/p><p style="[^"]+">ż-pl Message from the sender:<\/p><blockquote lang="" dir="auto" style="[^"]+">&lt;script&gt;1&lt;\/script&gt;<\/blockquote><\/div>$/);
     expect(link(polish!.text).search).toBe('?language=pl');
     // English emails say no language.
     expect([plain!.subject.startsWith('<b>Sender</b> asks you to sign “<img'), plain!.html!.startsWith('<p style='), /lang="\w/.test(plain!.html!), link(plain!.text).search]).toEqual([true, true, false, '']);
@@ -180,7 +180,7 @@ it.skipIf(!databaseUrl)('writes every email in the language that the signer chos
     await work();
     const [files, theirs] = [...await work(), ...f.messages];
     expect([files!.subject, theirs!.subject]).toEqual(['ż-pl Your signed copy of “<img src=x> "Miete"”', 'Your signed copy of “<img src=x> "Miete"”']);
-    expect(files!.text).toMatch(/^ż-pl Hello Signer 0,\n\nż-pl “<img src=x> "Miete"” from <b>Sender<\/b> is finished[^\n]+\n\nż-pl Use the link to get [^\n]* by \d+ kwietnia 2026 \d\d:\d\d UTC, [^\n]+\n\nhttps:\S+$/);
+    expect(files!.text).toMatch(/^ż-pl Sent through a signing service\.\n\nż-pl Hello Signer 0,\n\nż-pl “<img src=x> "Miete"” from <b>Sender<\/b> is finished[^\n]+\n\nż-pl Use the link to get [^\n]* by \d+ kwietnia 2026 \d\d:\d\d UTC, [^\n]+\n\nhttps:\S+$/);
     expect(theirs!.text).toMatch(/ Please save both by \d+ April 2026 at \d\d:\d\d UTC, /);
     expect(files!.html).toContain('>ż-pl Download your signed files</a>');
     expect([link(files!.text).pathname.startsWith('/files/'), link(files!.text).search]).toEqual([true, '?language=pl']);

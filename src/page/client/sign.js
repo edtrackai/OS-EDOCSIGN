@@ -1,6 +1,6 @@
 import { asWritten, element, button, control, content, goTo, screen } from './dom.js';
 import { verifiedDocument, viewer } from './document.js';
-import { errorMessage, singleAction, sameName, printableTime, saveBytes, drawingMeetsLimits } from './logic.js';
+import { errorMessage, singleAction, sameName, withoutGaps, printableTime, saveBytes, drawingMeetsLimits } from './logic.js';
 import { signingRequirements, mutationOutcome } from './reading.js';
 import { readingKey, scopedKey, readTab, writeTab } from './session.js';
 import { outcomePresentation } from './outcome-view.js';
@@ -111,7 +111,7 @@ export async function signing(call) {
     screen(view.title,words('signing.sender',{name:view.senderName}),true);
     if(hadAttempt)element('p',words('outcome.not_signed_yet'),content).setAttribute('role','status');
     // Said before it, so that the words of a sender never look like ours.
-    if(view.message){element('p',words('signing.sender_says'),content).className='sender-says';asWritten(element('p',view.message,content)).className='sender-message';}
+    if(view.message){element('p',words('signing.sender_says'),content).className='sender-says';asWritten(element('p',withoutGaps(view.message),content)).className='sender-message';}
     element('p',words('signing.sign_by',{time:printableTime(view.expiresAt)}),content);
     function copy(parent) {
       button(words('signing.save_copy'),parent,()=>saveBytes(bytes,'unsigned-document.pdf'));

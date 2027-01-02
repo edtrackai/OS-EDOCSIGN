@@ -121,14 +121,14 @@ test('has the logo with the name next to it and the button in the colour of the 
     expect(await f.turn()).toBe(1);
     for (const mail of f.messages) {
       expect(Buffer.from(mail.logo!).toString()).toBe('picture');
-      expect(mail.html).toMatch(/^<table[^]*<img src="cid:[^"]+" alt="" width="132" height="44"[^]*Sender<\/td>[^]*background:#174a80[^]*>Open the document to sign<\/a>/);
+      expect(mail.html).toMatch(/^<p [^]*<table[^]*<img src="cid:[^"]+" alt="" width="132" height="44"[^]*Sender<\/td>[^]*background:#174a80[^]*>Open the document to sign<\/a>/);
     }
     // Without them it is as plain as the invitation, and has no logo at all.
     await admin.query('DELETE FROM esign.looks');
     f.advance(3 * DAY);
     expect(await f.turn()).toBe(1);
     expect(f.reminders()[1]).not.toHaveProperty('logo');
-    expect(f.reminders()[1]!.html).toMatch(/^<p style="[^"]*">Hello Signer 0,<\/p>[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p style="[^"]*">https:[^<]+<\/p>$/);
+    expect(f.reminders()[1]!.html).toMatch(/^<p style="[^"]*">Sent through a signing service\. It has not checked the name of the sender\.<\/p><p style="[^"]*">Hello Signer 0,<\/p>[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p style="[^"]*">https:[^<]+<\/p>$/);
   } finally { await admin.end(); await f.db.close(); }
 });
 
