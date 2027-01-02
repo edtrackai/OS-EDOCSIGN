@@ -49,3 +49,9 @@ Database tests need PostgreSQL in `TEST_DATABASE_URL`. They fail, rather than sk
 
 Test behaviour through the interfaces, including the failure cases. This is security-sensitive code,
 so tests are part of the work and not optional.
+
+## Pictures in the README
+
+`PICTURES=docs/pictures pnpm exec vitest run src/office/__tests__/pictures.test.ts` makes all pictures in `docs/pictures` again,
+with invented people, from the service as it is now; it needs `TEST_DATABASE_URL` and Chrome (or `CHROME_EXECUTABLE`).
+Run it after a visible change to the screens, and look at every picture before you commit it.
