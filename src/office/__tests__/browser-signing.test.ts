@@ -129,6 +129,8 @@ check('the bar covers nothing that somebody uses', async () => {
     if (await page.evaluate('document.activeElement === document.body')) break;
     const name = await focused(page);
     names.push(name);
+    // WebKit scrolls to the field only when it draws the page the next time.
+    await page.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
     expect(await page.evaluate(covered), name).toBe(false);
   }
   expect(names.length).toBeGreaterThan(12);
