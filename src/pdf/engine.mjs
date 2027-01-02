@@ -864,16 +864,21 @@ function redrawLogo(value) {
 /** White, unless the outline of the logo is easier to see on dark. What lies inside the logo looks the same on both. */
 function groundFor(pixels, width, height) {
   const light = value => value <= 0.04045 * 255 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4;
-  const luminance = (from, at = 0) => 0.2126 * light(from[at]) + 0.7152 * light(from[at+1]) + 0.0722 * light(from[at+2]);
+  const luminance = from => 0.2126 * light(from[0]) + 0.7152 * light(from[1]) + 0.0722 * light(from[2]);
   const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   const dark = luminance(darkGround);
-  const seen = (x, y) => x >= 0 && y >= 0 && x < width && y < height && pixels[(y * width + x) * 4 + 3] >= 128;
+  // The outline is where the logo is half as solid as it mostly is. So a pale one has an outline too, and a soft shadow is none.
+  let sum = 0, weighed = 0;
+  for (let at = 3; at < pixels.length; at += 4) { sum += pixels[at]; weighed += pixels[at] * pixels[at]; }
+  const limit = weighed / sum / 2;
+  const on = (ground, at) => luminance([0, 1, 2].map(i => (pixels[at+i] * pixels[at+3] + ground[i] * (255 - pixels[at+3])) / 255));
+  const seen = (x, y) => x >= 0 && y >= 0 && x < width && y < height && pixels[(y * width + x) * 4 + 3] >= limit;
   let onWhite = 0, onDark = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (!seen(x, y) || (seen(x-2, y) && seen(x+2, y) && seen(x, y-2) && seen(x, y+2))) continue;
     // More than twice the brightness is easy to see, and even more must not outweigh a part that cannot be seen at all.
-    const own = luminance(pixels, (y * width + x) * 4);
-    onWhite += Math.min(2, contrast(own, 1)); onDark += Math.min(2, contrast(own, dark));
+    const at = (y * width + x) * 4;
+    onWhite += Math.min(2, contrast(on(whiteGround, at), 1)); onDark += Math.min(2, contrast(on(darkGround, at), dark));
   }
   return onDark > onWhite ? darkGround : whiteGround;
 }

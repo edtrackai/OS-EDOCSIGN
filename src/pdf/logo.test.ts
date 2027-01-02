@@ -56,6 +56,15 @@ it('fills what can be seen through with white, or with dark when the logo is eas
   // White letters inside a dark sign are easy to see on white too.
   const sign = drawPng(60, 24, (x, y) => x < 4 || x > 55 ? [0, 0, 0, 0] : x > 20 && x < 40 && y > 8 && y < 14 ? [255, 255, 255, 255] : [20, 30, 90, 255]);
   expect(read((await engine.redrawLogo(sign)).png).at(0, 0)).toEqual([255, 255, 255]);
+  // Pale all over: white that is a third solid can hardly be seen on white. Black like that is fine there.
+  const pale = (shade: number, solid: number) => drawPng(60, 24, (x, y) => x > 4 && x < 55 && y > 4 && y < 19 ? [shade, shade, shade, solid] : [0, 0, 0, 0]);
+  for (const solid of [40, 90, 127]) {
+    expect(read((await engine.redrawLogo(pale(255, solid))).png).at(0, 0), 'white ' + solid).toEqual(dark);
+    expect(read((await engine.redrawLogo(pale(0, solid))).png).at(0, 0), 'black ' + solid).toEqual(white);
+  }
+  // A soft shadow is not the outline of a white logo.
+  const shadow = drawPng(60, 24, (x, y) => x > 9 && x < 50 && y > 6 && y < 17 ? [255, 255, 255, 255] : x > 5 && x < 54 && y > 2 && y < 21 ? [0, 0, 0, 60] : [0, 0, 0, 0]);
+  expect(read((await engine.redrawLogo(shadow)).png).at(0, 0)).toEqual(dark);
   const half = read((await engine.redrawLogo(drawPng(12, 12, () => [0, 0, 0, 128]))).png);
   expect(half.at(6, 6)).toEqual([127, 127, 127]);
 });
