@@ -1,13 +1,13 @@
 import { translateDatabaseError, translateDriverError } from './errors.js';
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import pg from 'pg';
-import { contacted, evidenceTime } from '../lifecycle/evidence-state.js';
+import { contacted, evidenceTime, nextReminder } from '../lifecycle/evidence-state.js';
 import { DocumentSchema, EsignError, JOB_ATTEMPT_LIMITS, LIMITS, VoidRequestSchema } from '../contract/index.js';
 import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store, SystemStore, StoredRequest, StoredDocument, Document, IdempotencyRecord, IdGenerator } from '../contract/index.js';
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
 const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions'];
@@ -58,6 +58,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE UNIQUE INDEX IF NOT EXISTS keys_hash_idx ON esign.keys ((data->>'keyHash'));
       CREATE UNIQUE INDEX IF NOT EXISTS requests_id_idx ON esign.requests (id);
       CREATE INDEX IF NOT EXISTS requests_expiry_idx ON esign.requests ((data->'request'->>'expiresAt')) WHERE data->'request'->>'status'='in_progress';
+      CREATE INDEX IF NOT EXISTS requests_reminder_idx ON esign.requests ((data->>'remindAt')) WHERE data->>'remindAt' IS NOT NULL;
       CREATE INDEX IF NOT EXISTS jobs_due_idx ON esign.jobs (due,id) WHERE NOT failed;
       CREATE INDEX IF NOT EXISTS jobs_live_leases_idx ON esign.jobs (lease,account_id,(data->>'kind')) WHERE NOT failed AND lease IS NOT NULL;
       CREATE INDEX IF NOT EXISTS jobs_kind_due_idx ON esign.jobs ((data->>'kind'),due,id) WHERE NOT failed;
@@ -113,10 +114,13 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
         FROM esign.office_sessions s JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
+      ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n
+        AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='remind_signer' AND j.account_id=q.account_id AND j.data->>'requestId'=q.id)
+        ORDER BY q.data->>'remindAt' LIMIT l`],
       // Seek past each account in the index, then lock only its first few claimable jobs.
       ['claim_jobs', 'l integer, s integer, kinds text[]', 'TABLE(id text,job jsonb,attempt integer,tries integer,exhausted boolean)', `
         WITH RECURSIVE timepoint(n) AS (SELECT statement_timestamp()), requested(kind) AS (
-          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','notify_outcome','finalise_request','finalise_with_answers','fan_out_event','deliver_event']))
+          SELECT DISTINCT unnest(coalesce(kinds,ARRAY['invite_signer','remind_signer','notify_outcome','finalise_request','finalise_with_answers','fan_out_event','deliver_event']))
         ), accounts(kind,account_id,due) AS (
           SELECT requested.kind,first.account_id,first.due FROM requested
           CROSS JOIN LATERAL (
@@ -272,7 +276,8 @@ const storageUsageSql = `SELECT
 const storageLockSql = "SELECT pg_advisory_xact_lock(hashtextextended('esign.blob:' || $1,0))";
 
 export interface EmailAccountTx extends AccountTx {
-  reserveEmails(recipients:readonly string[],now:string,accountLimit:number):Promise<void>;
+  /** A reminder leaves room for invitations: a quarter of what one address may get, and a tenth of the account's. */
+  reserveEmails(recipients:readonly string[],now:string,accountLimit:number,reminder?:boolean):Promise<void>;
   lastEvidenceAt(id:string):Promise<string|null>;
   putRecordBlob(key:string,bytes:Uint8Array):Promise<void>;
 }
@@ -343,7 +348,7 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       await q('SELECT esign.insert_account($1,$2)',[customer.id,customer]);
       return customer.id;
     },
-    async reserveEmails(recipients,now,accountLimit){
+    async reserveEmails(recipients,now,accountLimit,reminder=false){
       if(!recipients.length)return;
       if(!Number.isSafeInteger(accountLimit)||accountLimit<0)throw new Error('Invalid email allowance');
       const day=now.slice(0,10);
@@ -354,12 +359,14 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
         counts.set(recipient,(counts.get(recipient)??0)+1);
       }
       counts.set('',recipients.length);
+      // Everything is checked before anything is counted, because a reminder that has to wait goes on with this transaction.
       for(const [recipient,count] of counts){
-        const limit=recipient?LIMITS.emailsPerRecipientPerDay:accountLimit;
+        const limit=recipient?LIMITS.emailsPerRecipientPerDay-(reminder?4:0):Math.floor(accountLimit*(reminder?0.9:1));
         const used=Number((await q('SELECT hits FROM esign.email_allowances WHERE day=$1 AND recipient=$2',[day,recipient])).rows[0]?.hits??0);
         if(used+count>limit)throw new EsignError('email_limit');
-        await q('INSERT INTO esign.email_allowances VALUES($1,$2,$3,$4) ON CONFLICT(account_id,day,recipient) DO UPDATE SET hits=email_allowances.hits+excluded.hits',[account,day,recipient,count]);
       }
+      for(const [recipient,count] of counts)
+        await q('INSERT INTO esign.email_allowances VALUES($1,$2,$3,$4) ON CONFLICT(account_id,day,recipient) DO UPDATE SET hits=email_allowances.hits+excluded.hits',[account,day,recipient,count]);
     },
     insertApiKey: k => insert('keys', k.id, k),
     async revokeApiKey(id, at) {
@@ -395,6 +402,8 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     lockRequest: id => get('requests',id,true),
     async updateRequest(r){
       check(r);
+      const remindAt=nextReminder(r);
+      if(remindAt)r.remindAt=remindAt;else delete r.remindAt;
       const result=await q(`UPDATE esign.requests SET data=CASE
         WHEN data->'request'->>'status'='draft' AND $2::jsonb->'request'->>'status'='draft'
           AND (data->'request'->'signers' IS DISTINCT FROM $2::jsonb->'request'->'signers'
@@ -538,6 +547,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
     async findOfficeSessionByToken(hash) { return ((await call('find_office_token',[hash])).rows[0]?.find_office_token ?? null) as FoundOfficeSession|null; },
     async findAccountForRequest(id) { return (await call('find_account',[id])).rows[0]?.find_account ?? null; },
     async listExpired(now,limit) { return (await call('expired',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
+    async listRemindersDue(now,limit) { return (await call('reminders_due',[new Date(now).toISOString(),limit])).rows.map(r=>({accountId:r.account_id,requestId:r.request_id})); },
     async claimJobs(limit,leaseSeconds,kinds) { return (await call('claim_jobs',[limit,leaseSeconds,kinds ?? null])).rows as Awaited<ReturnType<SystemStore['claimJobs']>>; },
     async extendClaim(id,attempt,leaseSeconds) { return (await call('extend_claim',[id,attempt,leaseSeconds])).rows[0]?.extend_claim; },
     async releaseClaim(id,attempt,countedTry) { return (await call('release_owned_claim',[id,attempt,countedTry])).rows[0]?.release_owned_claim; },
@@ -590,6 +600,7 @@ export async function createPostgresStore(config: PostgresConfig): Promise<Opera
             const token=createHmac('sha256',linkKey).update(r.request.id+'.'+sec.signerId+'.'+sec.linkGeneration).digest('base64url');
             sec.tokenHash=hash(token);
             sec.outcomeTokenHash=sec.tokenHash;
+            if(sec.reminder)sec.reminder.nextAt=null;
             const signer=r.request.signers.find(s=>s.id===sec.signerId)!;signer.status='invited';signer.viewedAt=null;
             await tx.enqueue({kind:'invite_signer',accountId:r.accountId,requestId:r.request.id,signerId:sec.signerId,linkGeneration:sec.linkGeneration});
             count++;

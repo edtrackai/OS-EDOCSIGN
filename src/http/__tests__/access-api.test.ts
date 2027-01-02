@@ -19,6 +19,7 @@ const cases={
   createPlacementSession:{path:a=>requestPath(a.draft.id)+'/placement-session'},
   sendRequest:{path:a=>requestPath(a.sendDraft.id)+'/send'},
   resendRequest:{path:a=>requestPath(a.active.id)+'/resend'},
+  changeReminders:{path:a=>requestPath(a.active.id)+'/reminders',body:()=>({everyDays:3})},
   voidRequest:{path:a=>requestPath(a.voidDraft.id)+'/void',body:()=>({reason:'Fixture cancellation'})},
   listEvidence:{path:a=>requestPath(a.finished.id)+'/evidence'},
   readFile:{path:a=>requestPath(a.finished.id)+'/files/sealed',file:true},

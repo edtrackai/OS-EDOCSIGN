@@ -191,6 +191,11 @@ export interface StoredSignerSecret {
   filesTokenHash: string | null;
   /** 90 days from completion, or null before completion. */
   filesTokenExpiresAt: string | null;
+  /**
+   * The truth about this person's reminders. Absent when there never were any. `nextAt` is null whenever none is planned, and
+   * belongs to the live link: a new link clears it until its own email is accepted. `sent` never starts again.
+   */
+  reminder?: { sent: number; nextAt: string | null };
 }
 
 export interface StoredRequest {
@@ -201,7 +206,12 @@ export interface StoredRequest {
   accountName?: string;
   /** Made from what an office session was opened with. A correction keeps it, so the same button finds the newest one. */
   startKey?: string;
+  /** As it is stored, without `reminders`. Those are worked out from the fields below each time. */
   request: SignatureRequest;
+  /** Absent when reminders were never asked for, null when they were stopped. */
+  remindEveryDays?: number | null;
+  /** The earliest `nextAt` of all signers, for the regular look at what is due. The store writes it. */
+  remindAt?: string;
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
   placementTokenHash: string | null;
@@ -220,7 +230,7 @@ export interface StoredTemplate extends TemplateSummary {
 }
 
 /** Permanent: the database refuses to change or delete it. */
-export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'roles' | 'placement' | 'blanks'> {
+export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'remindEveryDays' | 'roles' | 'placement' | 'blanks'> {
   accountId: string;
   templateId: string;
   /** Who saved it. Only the id of an office user, because a version can never be erased. */
@@ -279,6 +289,8 @@ export interface StoredWebhookEndpoint extends WebhookEndpoint {
 export type Job =
   /** The worker works out the link when it sends, so no plaintext token is ever stored. A stale generation is skipped. */
   | { kind: 'invite_signer'; accountId: string; requestId: string; signerId: string; linkGeneration: number }
+  /** Always due at once. It only sends when everything in it still equals the signer's stored record, so an old or a second one does nothing. */
+  | { kind: 'remind_signer'; accountId: string; requestId: string; signerId: string; linkGeneration: number; number: number; dueAt: string }
   /** One job for each person, so a retry never emails the others again. Only for people who were contacted. */
   | { kind: 'notify_outcome'; accountId: string; requestId: string; signerId: string }
   | { kind: 'finalise_request'; accountId: string; requestId: string }
@@ -295,6 +307,7 @@ export const JOB_ATTEMPT_LIMITS = { ordinary: 8, delivery: 10 } as const;
 export const JOB_MAX_RUNTIME_SECONDS = {
   // One recipient, SMTP setup and multiple command/response phases.
   invite_signer: 180,
+  remind_signer: 180,
   notify_outcome: 180,
   // A 25 MiB presented PDF, up to twenty signature images, PDF queue and sealing,
   // file writes and the completion transaction on a busy machine.
@@ -440,6 +453,8 @@ export interface SystemStore {
   findAccountForRequest(requestId: string): Promise<string | null>;
   /** `in_progress` requests past their expiry, oldest first. */
   listExpired(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
+  /** Requests in which somebody's reminder is due and no reminder waits in the queue yet, oldest first. */
+  listRemindersDue(now: string, limit: number): Promise<{ accountId: string; requestId: string }[]>;
 
   /** Leases due jobs using database time. Expired leases may be reclaimed; only the current claim may record a result. `kinds` limits it to those kinds, so slow webhooks cannot hold up emails. Accounts with the fewest live leases of those kinds come first, then the oldest job, so one busy account cannot hold up the others. */
   claimJobs(limit: number, leaseSeconds: number, kinds?: readonly Job['kind'][]): Promise<ClaimedJob[]>;
@@ -610,6 +625,8 @@ export interface SigningService {
   sendRequest(caller: Caller, requestId: string, origin: RequestOrigin): Promise<SignatureRequest>;
   /** Replaces the live links, so older ones stop working. */
   resendRequest(caller: Caller, requestId: string, origin: RequestOrigin): Promise<SignatureRequest>;
+  /** Null stops them. A change counts from now, and the same value again changes nothing. */
+  changeReminders(caller: Caller, requestId: string, everyDays: number | null): Promise<SignatureRequest>;
   /** With `onlyDraft`, a request that was sent is left alone and the call is refused. */
   voidRequest(caller: Caller, requestId: string, reason: string, origin: RequestOrigin, onlyDraft?: boolean): Promise<SignatureRequest>;
   listEvidence(caller: Caller, requestId: string): Promise<EvidenceEvent[]>;
@@ -636,6 +653,7 @@ export interface SigningService {
   readOfficeDocument(caller: Caller, documentId: string): Promise<FileDownload>;
   getOfficeRequest(caller: Caller, requestId: string): Promise<OfficeRequest>;
   listOfficeRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<OfficeRequest>>;
+  changeOfficeReminders(caller: Caller, requestId: string, everyDays: number | null): Promise<OfficeRequest>;
   openOfficePlacement(caller: Caller, requestId: string): Promise<OfficePlacementView>;
   saveOfficePlacement(caller: Caller, requestId: string, input: SavePlacementInput, origin: RequestOrigin): Promise<OfficePlacementView>;
   /** Refused with `placement_changed` unless the document and boxes are still the ones the sender saw. */
@@ -659,9 +677,12 @@ export interface SigningService {
 
   /** Worker entry points. Each is safe to run again after a crash. */
   runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>, signal?: AbortSignal): Promise<void>;
+  runRemindSigner(job: Extract<Job, { kind: 'remind_signer' }>, signal?: AbortSignal): Promise<void>;
   runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal): Promise<void>;
   runFinalise(job: FinaliseJob, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
+  /** Puts due reminders into the queue. Returns how many. */
+  remindDue(limit: number): Promise<number>;
 }
 
 // --- API keys and webhooks ------------------------------------------------------------

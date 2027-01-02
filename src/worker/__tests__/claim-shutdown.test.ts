@@ -16,7 +16,7 @@ it.each([false, true])('returns a claim arriving during shutdown without dispatc
   };
   const worker = createWorker({
     system,
-    signing: { runInviteSigner: async () => {}, runNotifyOutcome: async () => {}, runFinalise, expireDue: async () => 0 },
+    signing: { runInviteSigner: async () => {}, runNotifyOutcome: async () => {}, runFinalise, runRemindSigner: async () => {}, expireDue: async () => 0, remindDue: async () => 0 },
     webhooks: { runFanOut: async () => {}, runDelivery: async () => {} },
     clock: { now: () => new Date() },
     logger: { info() {}, warn() {}, error() {} },

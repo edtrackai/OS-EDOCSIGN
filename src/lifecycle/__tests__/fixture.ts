@@ -28,12 +28,13 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
   let blockedImage:(()=>Promise<void>)|undefined;
   let sealVersion=0;
   let blockedMail: (()=>Promise<void>)|undefined;
-  let expiryFailure:string|undefined;
+  let expiryFailure:string|undefined,evidenceFailure:string|undefined;
   const failures:Record<string,unknown>[]=[];
   const warnings:string[]=[];
   const warningFields:Record<string,unknown>[]=[];
   const faultStore:Store={...store,forAccount:(a,work)=>store.forAccount(a,tx=>work({...tx,async appendEvidence(id,event){
     if(event.type==='expired'&&id===expiryFailure)throw new Error('Expiry failed');
+    if(event.type===evidenceFailure){evidenceFailure=undefined;throw new Error('Evidence failed');}
     await tx.appendEvidence(id,event);
   },async putRecordBlob(k:string,b:Uint8Array){
     if(blobFailure&&k.endsWith(blobFailure)){blobFailure=null;throw new Error('Storage failure');}
@@ -78,7 +79,7 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
   const service=createSigningService({store:faultStore,blobs:faultBlobs,pdf,clock,ids:realIds,linkKey,accountStorageBytes,accountEmailsPerDay,proofSigner,baseUrl:'https://example.com',
     logger:{info(){},warn(message,fields){warnings.push(message);if(fields)warningFields.push(fields);},error(_message,fields){if(fields)failures.push(fields);}},mailer:mailer??{async send(m,signal){signal?.throwIfAborted();messages.push(m);if(blockedMail)await blockedMail();if(mailFailure){const failure=mailFailure;mailFailure=undefined;throw failure;}}}});
   const doc=await service.uploadDocument(caller,{filename:'document.pdf',bytes:Buffer.from('PDF')});
-  const create=(orders:number[],send=true,tx?:import('../../contract/index.js').AccountTx,text?:{title:string;senderName:string;message?:string})=>service.createRequest(caller,CreateSignatureRequestSchema.parse({
+  const create=(orders:number[],send=true,tx?:import('../../contract/index.js').AccountTx,text?:{title?:string;senderName?:string;message?:string;remindEveryDays?:number|null;expiresInDays?:number})=>service.createRequest(caller,CreateSignatureRequestSchema.parse({
     documentId:doc.id,title:'Agreement <&>',senderName:'Sender',signers:orders.map((order,i)=>({order,key:'signer'+i,name:'Signer '+i,email:`signer${i}@example.com`})),
     senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},send,...text,
   }),origin,tx);
@@ -91,7 +92,7 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
   const sign=async(id:string,t:string)=>{const view=await open(id,t);return service.submitSignature(id,t,{signature:{method:'typed',typedName:view.signerName},consent:{version:SIGNER_CONSENT_VERSION,accepted:true},documentSha256:doc.sha256,printedDate:view.printedDate},origin);};
   const finalise=(id:string)=>service.runFinalise({kind:'finalise_request',accountId:caller.accountId,requestId:id});
   return {db,service,caller,other,doc,linkKey,create,token,invite,sign,open,finalise,messages,advance,failures,warnings,warningFields,proofSigner,
-    setNamePrinter:(fn:(name:string)=>string)=>{namePrinter=fn;},rejectImage:()=>{imageFailure=true;},blockImage:(fn?:()=>Promise<void>)=>{blockedImage=fn;},upgradeSeal:()=>{sealVersion++;},failExpiry:(id:string)=>{expiryFailure=id;},blockMail:(fn?:()=>Promise<void>)=>{blockedMail=fn;},
+    setNamePrinter:(fn:(name:string)=>string)=>{namePrinter=fn;},rejectImage:()=>{imageFailure=true;},blockImage:(fn?:()=>Promise<void>)=>{blockedImage=fn;},upgradeSeal:()=>{sealVersion++;},failExpiry:(id:string)=>{expiryFailure=id;},failEvidence:(type:string)=>{evidenceFailure=type;},blockMail:(fn?:()=>Promise<void>)=>{blockedMail=fn;},
     failMail:(error=new Error('Mail failed'))=>{mailFailure=error;},failSeal:()=>{sealFailure=true;},blockSeal:(fn?:()=>Promise<void>)=>{blockedSeal=fn;},failBlob:(suffix:string)=>{blobFailure=suffix;},failAfterBlob:(suffix:string)=>{afterBlobFailure=suffix;},
     claim:async()=> (await store.system.claimJobs(100,60)).map(j=>j.job).filter((j):j is Extract<Job,{kind:'invite_signer'}>=>j.kind==='invite_signer'),
   };

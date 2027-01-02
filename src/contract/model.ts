@@ -22,6 +22,10 @@ export const LIMITS = {
   pageSidePt: 5000,
   /** Minimum time between sending a request and resending it, or between resends. */
   resendWaitSeconds: 60,
+  /** Automatic reminders, for each person and request. None goes out in the last hours before the end. */
+  reminders: 5,
+  reminderEveryDaysMax: 30,
+  reminderQuietHours: 12,
   /** Per account and recipient, using a UTC calendar day and a case-folded email address. */
   emailsPerRecipientPerDay: 20,
   /** Measured from the last successful placement-link use. */
@@ -445,6 +449,8 @@ const SenderConfirmationSchema = z
   })
   .strict();
 const ExpiryDaysSchema = z.number().int().min(1).max(LIMITS.expiryDaysMax);
+/** Days between two reminders, or null for none. */
+const RemindDaysSchema = z.number().int().min(1).max(LIMITS.reminderEveryDaysMax).nullable();
 
 /** Everybody needs a signature box, and every box has to belong to somebody. */
 function checkBoxes(placement: PlacementInput, people: readonly { key: string; name: string }[], path: string, complete: boolean, ctx: z.RefinementCtx) {
@@ -485,6 +491,8 @@ export const CreateSignatureRequestSchema = z
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     placement: PlacementInputSchema.default({ mode: 'signature_page' }),
     expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
+    /** Reminds everybody whose turn it is every so many days. Without it nobody is reminded. */
+    remindEveryDays: RemindDaysSchema.optional(),
     metadata: MetadataSchema.default({}),
     /** False keeps the request as a draft, so signing spots can be chosen first. */
     send: z.boolean().default(true),
@@ -541,10 +549,11 @@ export const ValueTextSchema = { line: lineSchema(LIMITS.valueChars), lines: tex
 const TemplateContentShape = {
   name: lineSchema(200).min(1),
   documentId: idSchema('document'),
-  /** Title, message and days are a start for each new request and can be changed there. */
+  /** Title, message, days and reminders are a start for each new request and can be changed there. */
   title: lineSchema(200).min(1),
   message: textSchema(2000).optional(),
   expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
+  remindEveryDays: RemindDaysSchema.optional(),
   /** Lower order signs first, as with signers. */
   roles: z.array(TemplateRoleSchema).min(1).max(LIMITS.signers),
   /** `signer` of a box is the key of a role. */
@@ -608,6 +617,8 @@ export const TemplateSchema = TemplateSummarySchema.extend({
   title: z.string(),
   message: z.string().nullable(),
   expiresInDays: z.number().int(),
+  /** Absent when the template says nothing about reminders. */
+  remindEveryDays: z.number().int().optional(),
   roles: z.array(TemplateRoleSchema),
   placement: PlacementInputSchema,
   /** Absent when the template has none. */
@@ -649,7 +660,7 @@ const TemplateChoiceSchema = z.union([
   z.object({ id: idSchema('template'), version: TemplateVersionSchema.optional() }).strict(),
   z.object({ reference: TemplateReferenceSchema, version: TemplateVersionSchema.optional() }).strict(),
 ], { error: 'Name the template by its id or by its reference, and add a version only to use an earlier one' });
-/** What is left out of `title`, `message` and `expiresInDays` comes from the template. An empty `message` sends none. */
+/** What is left out of `title`, `message`, `expiresInDays` and `remindEveryDays` comes from the template. An empty `message` sends none, and `null` reminds nobody. */
 export const CreateRequestFromTemplateSchema = z
   .object({
     template: TemplateChoiceSchema,
@@ -657,6 +668,7 @@ export const CreateRequestFromTemplateSchema = z
     title: lineSchema(200).min(1).optional(),
     message: textSchema(2000).optional(),
     expiresInDays: ExpiryDaysSchema.optional(),
+    remindEveryDays: RemindDaysSchema.optional(),
     metadata: MetadataSchema.default({}),
     /** False keeps the request as a draft. */
     send: z.boolean().default(true),
@@ -676,6 +688,8 @@ export const OfficeTemplateDraftSchema = z
     title: lineSchema(200).min(1),
     message: textSchema(2000),
     expiresInDays: ExpiryDaysSchema,
+    /** Without it, as the template says. */
+    remindEveryDays: RemindDaysSchema.optional(),
     fromStart: FromStartSchema,
   })
   .strict()
@@ -704,6 +718,7 @@ const looseText = (max: number) => z.string().max(max).regex(/^[^\0\p{Cs}]*$/u, 
 const StartShape = {
   message: textSchema(2000).optional(),
   expiresInDays: ExpiryDaysSchema.optional(),
+  remindEveryDays: RemindDaysSchema.optional(),
   /** Without it, the name of the account. */
   senderName: lineSchema(200).min(1).optional(),
 };
@@ -793,6 +808,8 @@ export const OfficeDraftSchema = z
     senderName: lineSchema(200).min(1),
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
+    /** Without it, a correction keeps what the old draft has. */
+    remindEveryDays: RemindDaysSchema.optional(),
     /**
      * Corrects this draft of the same person: the new draft takes its place in one step and keeps its
      * metadata. With the same document, signers with the same key keep their boxes, and a draft made from
@@ -819,12 +836,15 @@ export const OfficeSendSchema = z
   .object({
     documentSha256: Sha256Schema,
     placementRevision: z.number().int().min(0),
+    /** The choice on the screen. Without it, the draft stays as it is. */
+    remindEveryDays: RemindDaysSchema.optional(),
     confirmation: z.object({ version: z.literal(SENDER_CONFIRMATION.version), accepted: z.literal(true) }).strict(),
   })
   .strict();
 export type OfficeSendInput = z.infer<typeof OfficeSendSchema>;
 
 export const ReplacePlacementSchema = z.object({ placement: PlacementInputSchema }).strict();
+export const ChangeRemindersSchema = z.object({ everyDays: RemindDaysSchema }).strict();
 export const VoidRequestSchema = z.object({ reason: textSchema(500).min(1) }).strict();
 /** `onlyDraft` refuses to cancel a request that was sent in the meantime. */
 export const OfficeVoidSchema = VoidRequestSchema.extend({ onlyDraft: z.boolean().default(false) }).strict();
@@ -842,6 +862,11 @@ export const SignatureRequestSchema = z.object({
   /** The template this was made from. Absent for everything else. */
   template: TemplateRecordSchema.optional(),
   expiresAt: IsoInstantSchema.nullable(),
+  /**
+   * Absent when reminders were never asked for, and null when they were stopped. `sent` counts all people together.
+   * `nextAt` is the earliest one that is planned, or null when none is.
+   */
+  reminders: z.object({ everyDays: z.number().int(), sent: z.number().int(), nextAt: IsoInstantSchema.nullable() }).nullable().optional(),
   createdAt: IsoInstantSchema,
   sentAt: IsoInstantSchema.nullable(),
   /** The real finishing time, after all final files are produced. */
@@ -919,7 +944,7 @@ export type OfficeRequest = SignatureRequest & {
 export type OfficeStarted =
   | { request: OfficeRequest; again: boolean }
   | { form: OfficeStartForm; issues: ErrorIssue[] };
-export type OfficeStartForm = { title: string; message: string; expiresInDays: number; senderName: string } & (
+export type OfficeStartForm = { title: string; message: string; expiresInDays: number; remindEveryDays?: number | null; senderName: string } & (
   | { template: OfficeTemplate; people: { role: string; name: string; email: string }[]; values: Values }
   | { documentId: string; filename: string; signers: SignerInput[]; placement: PlacementInput });
 
@@ -980,6 +1005,7 @@ export const EvidenceTypeSchema = z.enum([
   'sent',
   'invited',
   'invite_failed',
+  'reminded',
   'link_opened',
   'document_delivered',
   'placement_changed',

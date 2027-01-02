@@ -26,7 +26,7 @@ export function createTemplateService({ store, blobs, pdf, clock, ids }: {
     return document;
   };
   const write = async (tx: AccountTx, caller: Caller, template: StoredTemplate, content: Omit<SaveTemplateInput, 'baseVersion'>, version: number, checked: TemplateInput | undefined, save: (next: StoredTemplate) => Promise<void>) => {
-    const { name, documentId, title, message, expiresInDays, roles, placement, blanks } = content;
+    const { name, documentId, title, message, expiresInDays, remindEveryDays, roles, placement, blanks } = content;
     // A manager may use every document of the account, and so may a key.
     const { pages } = await original(tx, documentId);
     // Nobody is named yet, so there are no names to measure.
@@ -37,7 +37,7 @@ export function createTemplateService({ store, blobs, pdf, clock, ids }: {
     }
     const savedAt = clock.now().toISOString();
     const next: StoredTemplate = { ...template, name, version, savedAt };
-    const made: StoredTemplateVersion = { accountId: caller.accountId, templateId: template.id, version, savedAt, name, documentId, title, message: message || null, expiresInDays, roles, placement, ...(blanks?.length ? { blanks } : {}),
+    const made: StoredTemplateVersion = { accountId: caller.accountId, templateId: template.id, version, savedAt, name, documentId, title, message: message || null, expiresInDays, ...(remindEveryDays ? { remindEveryDays } : {}), roles, placement, ...(blanks?.length ? { blanks } : {}),
       apiKeyId: caller.apiKeyId, ...(caller.person ? { personId: caller.person.id } : {}) };
     await save(next);
     await tx.insertTemplateVersion(made);

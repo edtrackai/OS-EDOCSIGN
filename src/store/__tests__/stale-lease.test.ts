@@ -31,7 +31,7 @@ it.skipIf(!databaseUrl)('seed 1106: a worker finishing after a forward clock jum
     const hold=new Promise<void>(r=>{release=r;});
     const {createWorker}=await import('../../worker/index.js');
     const worker=createWorker({system:db.store.system,clock:{now:()=>new Date(start)},logger:{info(){},warn(){},error(){}},
-      signing:{async runFinalise(){entered();await hold;},async runInviteSigner(){},async runNotifyOutcome(){},async expireDue(){return 0;}},
+      signing:{async runFinalise(){entered();await hold;},async runInviteSigner(){},async runNotifyOutcome(){},async runRemindSigner(){},async expireDue(){return 0;},async remindDue(){return 0;}},
       webhooks:{async runFanOut(){},async runDelivery(){}},retryDelaySeconds:()=>null});
     const first=worker.tick();
     await ready;

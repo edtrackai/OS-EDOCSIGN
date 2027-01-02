@@ -1,15 +1,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { contacted, evidenceTime, isCompletionFailed, senderStatement, type ContactRecord } from './evidence-state.js';
+import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
 import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
   EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
-  VoidRequestSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
+  VoidRequestSchema, ChangeRemindersSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
-  StoredRequest, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
+  StoredRequest, StoredSignerSecret, StoredDocument, StoredTemplate, StoredTemplateVersion, TemplateUse, TemplateRecord, Values, PdfWork, FilledDocument, SignatureRequest, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
   PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, CreateRequestFromTemplateInput, OfficeRequest, WebhookEventType, Job, FinaliseJob, SealSigner, FileDownload, ProofSigner, PdfSigner, SignedFile, PlacementView, ErrorCode, OfficeCaller, StoredOfficeStart, OfficeTemplateDraftInput,
 } from '../contract/index.js';
 
@@ -37,8 +37,9 @@ export interface Dependencies {
   store: Store; blobs: BlobStore; pdf: PdfEngine; mailer: CancellableMailer; clock: Clock;
   ids: IdGenerator; logger: Logger; linkKey: string | Uint8Array; baseUrl: string; accountStorageBytes?: number; accountEmailsPerDay?:number; proofSigner:ProofSigner; pdfSigner?:PdfSigner;
 }
-export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runNotifyOutcome'|'runFinalise'> & {
+export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runRemindSigner'|'runNotifyOutcome'|'runFinalise'> & {
   runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal):Promise<void>;
+  runRemindSigner(job:Extract<Job,{kind:'remind_signer'}>,signal?:AbortSignal):Promise<void>;
   runNotifyOutcome(job:Extract<Job,{kind:'notify_outcome'}>,signal?:AbortSignal):Promise<void>;
   runFinalise(job:FinaliseJob,signal?:AbortSignal):Promise<void>;
   recordCompletionFailed(job:FinaliseJob):Promise<void>;
@@ -95,7 +96,10 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,...(c.person.email===undefined?{}:{email:c.person.email})};
   const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...o});
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
-  const officeRequest = (c: Caller,r: StoredRequest): OfficeRequest => ({...r.request,mine:r.owner!==undefined&&r.owner.id===c.person?.id,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
+  /** The request as callers see it. Without the setting it has no `reminders` at all, so older requests stay as they were. */
+  const shown = (r: StoredRequest): SignatureRequest => r.remindEveryDays===undefined?r.request:{...r.request,reminders:r.remindEveryDays===null?null:
+    {everyDays:r.remindEveryDays,sent:r.signerSecrets.reduce((sum,s)=>sum+(s.reminder?.sent??0),0),nextAt:nextReminder(r)}};
+  const officeRequest = (c: Caller,r: StoredRequest): OfficeRequest => ({...shown(r),mine:r.owner!==undefined&&r.owner.id===c.person?.id,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
   const secret = (r: StoredRequest,s: Signer) => r.signerSecrets.find(x=>x.signerId===s.id)! as ContactRecord;
   const outcomeId=(r:StoredRequest,s:Signer)=>r.request.id+'.'+s.id+'.'+r.request.status+
     (r.request.status==='completed'&&secret(r,s).filesTokenHash?'.'+secret(r,s).filesTokenHash!.slice(0,16):'');
@@ -106,8 +110,23 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       }
     }
   };
+  const noReminder = (s: StoredSignerSecret) => { if(s.reminder)s.reminder.nextAt=null; };
+  /** Plans this person's next reminder, counted from now. Only for whoever was invited and has not answered, and only while there is one left and time for it. */
+  const planReminder = (r: StoredRequest,s: Signer,days=r.remindEveryDays) => {
+    const sec=secret(r,s),sent=sec.reminder?.sent??0;
+    if(!days||!r.remindEveryDays||r.request.status!=='in_progress'||!sec.tokenHash||sec.sentGeneration<sec.linkGeneration||sent>=LIMITS.reminders)return noReminder(sec);
+    const nextAt=after(days*86400000);
+    sec.reminder={sent,nextAt:timeToRemind(r,nextAt)?nextAt:null};
+  };
+  const timeToRemind = (r: StoredRequest,at: string) => Date.parse(at)<=Date.parse(r.request.expiresAt!)-LIMITS.reminderQuietHours*3600000;
+  /** The same value again changes nothing. Otherwise a program that repeats its call each day would put the reminders off for ever. */
+  const setReminders = (r: StoredRequest,everyDays: number|null) => {
+    if(everyDays===(r.remindEveryDays??null))return;
+    r.remindEveryDays=everyDays;
+    for(const s of r.request.signers)planReminder(r,s);
+  };
   const clearLinks = (r: StoredRequest) => {
-    for (const s of r.signerSecrets) s.tokenHash=null;
+    for (const s of r.signerSecrets) { s.tokenHash=null; noReminder(s); }
     r.placementTokenHash=null;
     r.placementTokenExpiresAt=null;
     r.placementTokenCreatedAt=null;
@@ -117,6 +136,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     sec.linkGeneration++;
     sec.tokenHash=hash(token(r,s.id,sec.linkGeneration));
     sec.outcomeTokenHash=sec.tokenHash;
+    noReminder(sec);
     s.status='invited';
     s.viewedAt=null;
     await tx.enqueue({kind:'invite_signer',accountId:r.accountId,requestId:r.request.id,signerId:s.id,linkGeneration:sec.linkGeneration});
@@ -154,9 +174,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   /** Only when one request is read. The stored request never has the answers, because it also goes into lists and other places. */
   const withAnswers=async(tx:AccountTx,r:StoredRequest):Promise<SignatureRequest>=>{
-    if(!asksSigners(r.request.placement))return r.request;
+    if(!asksSigners(r.request.placement))return shown(r);
     const events=await tx.listEvidence(r.request.id);
-    return {...r.request,signers:r.request.signers.map(s=>{const answers=answersOf(events,s)?.answers;return answers?{...s,answers}:s;})};
+    return {...shown(r),signers:r.request.signers.map(s=>{const answers=answersOf(events,s)?.answers;return answers?{...s,answers}:s;})};
   };
   const assertCapacity = async(tx:AccountTx,key:string,signers:number) => {
     const images=signers*1572864;
@@ -165,6 +185,22 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   const reserveEmails=async(tx:AccountTx,signers:Signer[])=>{
     await (tx as import('../store/index.js').EmailAccountTx).reserveEmails(signers.map(s=>s.email),now(),accountEmailsPerDay);
+  };
+  const roomForReminder=async(tx:AccountTx,s:Signer)=>{
+    try{await (tx as import('../store/index.js').EmailAccountTx).reserveEmails([s.email],now(),accountEmailsPerDay,true);return true;}
+    catch(error){if(error instanceof EsignError&&error.code==='email_limit')return false;throw error;}
+  };
+  const changeReminders=async(c:Caller,id:string,everyDays:number|null)=>{
+    const wanted=parse(ChangeRemindersSchema,{everyDays}).everyDays;
+    const r=await store.forAccount(c.accountId,async tx=>{
+      const r=await lock(tx,c,id);
+      if(await expireLocked(tx,r))return null;
+      state(r.request.status==='draft'||r.request.status==='in_progress');
+      setReminders(r,wanted);
+      await tx.updateRequest(r);
+      return r;
+    });
+    return required(r,'invalid_state');
   };
   const senderConfirmation = (agreedBy: string) => ({version:SENDER_CONFIRMATION.version,text:SENDER_CONFIRMATION.statement,agreedBy});
   const send = async (tx: AccountTx,r: StoredRequest,c: Caller,o: RequestOrigin,options:{capacityChecked?:boolean;confirmedBy?:string}={}) => {
@@ -192,7 +228,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     await event(tx,r,'request.sent',r.request.sentAt);
     await advance(tx,r);
     await tx.updateRequest(r);
-    return r.request;
+    return shown(r);
   };
   const terminate = async (tx: AccountTx,r: StoredRequest,type:'voided'|'declined'|'expired',extra:Partial<EvidenceEvent>={}) => {
     r.request.status=type;
@@ -279,7 +315,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     r.placementRevision=(r.placementRevision??0)+1;
     await evidence(tx,r,'placement_changed',by);
     await tx.updateRequest(r);
-    return r.request;
+    return shown(r);
   };
   const refreshPlacement=async(tx:AccountTx,r:StoredRequest):Promise<PlacementView>=>{
     r.placementTokenExpiresAt=new Date(Math.min(clock.now().getTime()+LIMITS.placementIdleMinutes*60000,Date.parse(r.placementTokenCreatedAt!)+LIMITS.placementMaxHours*3600000)).toISOString();
@@ -352,6 +388,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const characters=Array.from(text);
     return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
   };
+  const invitationSubject=(r:StoredRequest)=>`Sign ${short(r.request.title,45)} — named sender: ${short(r.request.senderName,40)}`;
+  const invitationText=(r:StoredRequest)=>`A signing request for ${r.request.title} names ${r.request.senderName} as the sender and asks you to sign.\n${r.request.message??''}`;
+  const spokenTime=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'});
   const codedValues=(values:Values={}):SignatureRequest['warnings']=>Object.entries(values).flatMap(([blank,value])=>{
     const printed=value.split('\n').map(pdf.formatValue).join('\n');
     return printed===value.normalize('NFC')?[]:[{code:'value_printed_as_codes' as const,blank,printed}];
@@ -385,7 +424,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     // Both creation paths take the account reservation before locking the document.
     await assertCapacity(tx,d.presentedBlobKey,input.signers.length);
     const signers:Signer[]=input.signers.map(s=>({...s,id:ids.next('signer'),status:'waiting',viewedAt:null,signedAt:null,declinedAt:null}));
-    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),...(startKey?{startKey}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
+    const r:StoredRequest={accountId:c.accountId,...(c.person?{owner:personOf(c)}:{}),...(startKey?{startKey}:{}),...(input.remindEveryDays?{remindEveryDays:input.remindEveryDays}:{}),request:{id:ids.next('request'),documentId:d.id,title:input.title,message:input.message??null,
       senderName:input.senderName,status:'draft',signers,placement:{mode:'signature_page'},metadata:input.metadata,...(template?{template}:{}),
       expiresAt:after(input.expiresInDays*86400000),createdAt:now(),sentAt:null,completedAt:null,problem:null,warnings:[...signers.flatMap(s=>{const printed=pdf.formatName(s.name);return pdf.canPrintName(s.name)?[]:[{code:'name_printed_as_codes' as const,signerId:s.id,printed}];}),...codedValues(template?.values)],
       hashes:{original:d.sha256,presented:d.presentedSha256,sealed:null,certificate:null,proof:null}},signerSecrets:signers.map(s=>({signerId:s.id,linkGeneration:0,sentGeneration:0,tokenHash:null,outcomeTokenHash:null,signature:null,filesTokenHash:null,filesTokenExpiresAt:null,attemptedGeneration:0,attemptedAt:null})),
@@ -397,7 +436,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     await evidence(tx,r,'created',{...actor(c,o),statement,...(template?{template}:{})});
     return r;
   };
-  type FromTemplate=Pick<CreateRequestFromTemplateInput,'template'|'people'|'extraPeople'|'signaturePage'|'values'|'senderName'|'title'|'message'|'expiresInDays'|'metadata'>;
+  type FromTemplate=Pick<CreateRequestFromTemplateInput,'template'|'people'|'extraPeople'|'signaturePage'|'values'|'senderName'|'title'|'message'|'expiresInDays'|'remindEveryDays'|'metadata'>;
   const readTemplate = async (tx:AccountTx,{template:wanted,people,extraPeople,signaturePage}:Pick<FromTemplate,'template'|'people'|'extraPeople'|'signaturePage'>) => {
     // Nobody can put it away between this check and the end of the transaction.
     const template:StoredTemplate=required(await tx.getTemplate(wanted,'use'));
@@ -420,7 +459,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return made.blanks?.length?filling(tx,c,use,made,input.values):null;
   };
   const fromTemplate = async (tx:AccountTx,c:Caller,o:RequestOrigin,wanted:FromTemplate,statement:EvidenceEvent['statement'],filled?:FilledDocument,use?:StartUse) => {
-    const {people,extraPeople,signaturePage,senderName,title,message,expiresInDays,metadata}=wanted;
+    const {people,extraPeople,signaturePage,senderName,title,message,expiresInDays,remindEveryDays,metadata}=wanted;
     // The PDF was made from this version, also when somebody saved a newer one since.
     const {use:from,made}=await readTemplate(tx,filled?{...wanted,template:{id:filled.document.filled!.id,version:filled.document.filled!.version}}:wanted);
     if(!filled){
@@ -429,7 +468,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     }else await tx.insertFilledDocument(filled);
     const signers=[...made.roles.map(({key,order})=>{const {name,email}=people.find(({role})=>role===key)!;return {key,name,email,order};}),...extraPeople];
     return insertDraft(tx,c,o,{documentId:filled?.document.id??made.documentId,title:title??made.title,message:(message??made.message)||undefined,senderName,signers,
-      placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,metadata},statement,filled?.document.filled??from,use);
+      placement:signaturePage?{mode:'signature_page'}:made.placement,expiresInDays:expiresInDays??made.expiresInDays,remindEveryDays:remindEveryDays===undefined?made.remindEveryDays:remindEveryDays,metadata},statement,filled?.document.filled??from,use);
   };
   /** The version that a draft was filled in from, which also counts when the template was put away since. */
   const correctable=async(tx:AccountTx,old:StoredRequest,draft:{documentId:string}):Promise<StoredTemplateVersion>=>{
@@ -456,21 +495,21 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     return (c as OfficeCaller).startKey!;
   };
   /** The prepared document as the screens would send it. Nothing is checked here. */
-  type Prepared={title:string;message:string;expiresInDays:number;senderName:string};
+  type Prepared={title:string;message:string;expiresInDays:number;remindEveryDays?:number|null;senderName:string};
   type PreparedDocument=Prepared&Pick<CreateSignatureRequestInput,'documentId'|'signers'|'placement'>;
   type PreparedTemplate=Prepared&{template:TemplateUse;people:{role:string;name:string;email:string}[];values:Values};
   const preparedStart=async(tx:AccountTx,start:StoredOfficeStart):Promise<PreparedDocument|PreparedTemplate>=>{
-    const {senderName=(await tx.getAccount()).name,expiresInDays,message}=start;
+    const {senderName=(await tx.getAccount()).name,expiresInDays,remindEveryDays,message}=start;
     if('documentId' in start){
       const {documentId,title,signers=[],placement={mode:'signature_page' as const}}=start;
-      return {documentId,title,message:message??'',senderName,signers,placement,expiresInDays:expiresInDays??LIMITS.expiryDaysDefault};
+      return {documentId,title,message:message??'',senderName,signers,placement,expiresInDays:expiresInDays??LIMITS.expiryDaysDefault,remindEveryDays};
     }
     const {template,values,title}=start;
     if(required(await tx.getTemplate({id:template.id})).archived)throw new EsignError('template_archived');
     const made=required(await tx.getTemplateVersion(template));
     // One entry for each role, in the order of the form.
     const people=[...made.roles].sort((a,b)=>a.order-b.order).map(({key})=>({name:'',email:'',...start.people.find(({role})=>role===key),role:key}));
-    return {template,people,values,title:title??made.title,message:message??made.message??'',senderName,expiresInDays:expiresInDays??made.expiresInDays};
+    return {template,people,values,title:title??made.title,message:message??made.message??'',senderName,expiresInDays:expiresInDays??made.expiresInDays,remindEveryDays:remindEveryDays===undefined?made.remindEveryDays:remindEveryDays};
   };
   const readStart=async(tx:AccountTx,start:StoredOfficeStart):Promise<PreparedDocument|OfficeTemplateDraftInput>=>{
     const wanted=await preparedStart(tx,start);
@@ -549,7 +588,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       input=parse(CreateSignatureRequestSchema,input);
       const create = async (tx:AccountTx)=>{
         const r=await insertDraft(tx,c,o,input,senderConfirmation(input.senderConfirmation.confirmedBy));
-        return input.send?send(tx,r,c,o,{capacityChecked:true,confirmedBy:undefined}):r.request;
+        return input.send?send(tx,r,c,o,{capacityChecked:true,confirmedBy:undefined}):shown(r);
       };
       return existingTx ? create(existingTx) : store.forAccount(c.accountId,create);
     },
@@ -559,14 +598,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const {senderConfirmation:confirmed,send:sendNow,...wanted}=parse(CreateRequestFromTemplateSchema,input);
       const create=async(tx:AccountTx,filled?:FilledDocument)=>{
         const r=await fromTemplate(tx,c,o,wanted,senderConfirmation(confirmed.confirmedBy),filled);
-        return sendNow?send(tx,r,c,o,{capacityChecked:true}):r.request;
+        return sendNow?send(tx,r,c,o,{capacityChecked:true}):shown(r);
       };
       return planned(c,existingTx,before,tx=>planFilling(tx,c,wanted),create);
     },
     getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>withAnswers(tx,await request(tx,c,id))),
     listRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
       const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),c.person?.role==='sender'?c.person.id:null);
-      return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
+      return {data:page.data.map(shown),nextCursor:page.nextCursor};
     }),
     planCorrection,
     async createOfficeDraft(c,input,metadata,o,existingTx,before){
@@ -587,7 +626,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(filled){await correctable(tx,old,draft);await tx.insertFilledDocument(filled);}
         // With another PDF it is no longer the template's document.
         const template=filled?.document.filled??(draft.documentId===old.request.documentId?old.request.template:undefined);
-        const r=await insertDraft(tx,c,o,{...draft,documentId:filled?.document.id??draft.documentId,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template,{...(old.startKey?{startKey:old.startKey}:{}),allowed:draft.documentId===old.request.documentId});
+        const r=await insertDraft(tx,c,o,{...draft,remindEveryDays:draft.remindEveryDays===undefined?old.remindEveryDays:draft.remindEveryDays,documentId:filled?.document.id??draft.documentId,placement:await boxesFrom(tx,old,draft),metadata:old.request.metadata},null,template,{...(old.startKey?{startKey:old.startKey}:{}),allowed:draft.documentId===old.request.documentId});
         await terminate(tx,old,'voided',{...actor(c,o),reason:'Replaced by a corrected draft'});
         return officeRequest(c,r);
       };
@@ -633,6 +672,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const r=await lock(tx,c,id);
       state(r.request.status==='draft');
       if(seen.documentSha256!==r.request.hashes.presented||seen.placementRevision!==(r.placementRevision??0))throw new EsignError('placement_changed');
+      if(seen.remindEveryDays!==undefined)setReminders(r,seen.remindEveryDays);
       await send(tx,r,c,o,{confirmedBy:person.name});
       return officeRequest(c,r);
     }),
@@ -650,18 +690,20 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         for(const s of active)await invite(tx,r,s);
         await evidence(tx,r,'resent',actor(c,o));
         await tx.updateRequest(r);
-        return r.request;
+        return shown(r);
       });
       if(!result)throw new EsignError('invalid_state');
       return result;
     },
+    changeReminders: async(c,id,everyDays)=>shown(await changeReminders(c,id,everyDays)),
+    changeOfficeReminders: async(c,id,everyDays)=>{office(c);return officeRequest(c,await changeReminders(c,id,everyDays));},
     voidRequest: (c,id,reason,o,onlyDraft)=>store.forAccount(c.accountId,async tx=>{
       const r=await lock(tx,c,id);
       if(onlyDraft)state(r.request.status==='draft');
-      if(await expireLocked(tx,r))return r.request;
+      if(await expireLocked(tx,r))return shown(r);
       state(r.request.status==='draft'||r.request.status==='in_progress');
       await terminate(tx,r,'voided',{...actor(c,o),reason:parse(VoidRequestSchema,{reason}).reason});
-      return r.request;
+      return shown(r);
     }),
     listEvidence: (c,id)=>store.forAccount(c.accountId,async tx=>{await request(tx,c,id);const events=await tx.listEvidence(id);if(!events.length)throw new EsignError('not_found');return events;}),
     async readFile(c,id,file) {
@@ -776,6 +818,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const sec=secret(r,s);
         sec.signature={method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageBlobKey:imageKey};
         sec.tokenHash=null;
+        noReminder(sec);
         s.status='signed';
         const fold=(name:string)=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
         s.signedAt=await evidence(tx,r,'signed',{...o,occurredAt:signedAt,signerId:s.id,signature:{method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageSha256:png?hash(png):null,nameDifferenceStatement:sig.method==='typed'&&fold(sig.typedName)!==fold(s.name)?nameDifferenceStatement(s.name):null,...checked.filledIn},statement:{...checked.consent,agreedBy:s.name}});
@@ -844,8 +887,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       let failure:MailDeliveryError|undefined;
       try {
         await mail(s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
-          `Sign ${short(r.request.title,45)} — named sender: ${short(r.request.senderName,40)}`,
-          `A signing request for ${r.request.title} names ${r.request.senderName} as the sender and asks you to sign.\n${r.request.message??''}`,url,undefined,signal);
+          invitationSubject(r),invitationText(r),url,undefined,signal);
       } catch(error) { failure=mailDiagnostic(error); }
       await store.forAccount(j.accountId,async tx=>{
         const current=await tx.lockRequest(j.requestId);
@@ -858,11 +900,50 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(await expireLocked(tx,current))return;
         if(current.request.status==='in_progress'&&sec.linkGeneration===j.linkGeneration&&!alreadyAccepted){
           if(failure){if(!signal?.aborted&&sec.tokenHash)await evidence(tx,current,'invite_failed',{signerId:s.id});}
-          else await evidence(tx,current,'invited',{signerId:s.id});
+          else {await evidence(tx,current,'invited',{signerId:s.id});planReminder(current,signer);}
         }
         await tx.updateRequest(current);
       });
       if(failure)throw failure.code||failure.responseCode?failure:new EsignError('unavailable');
+    }),
+    runRemindSigner: (j,signal)=>worker(j,async()=>{
+      signal?.throwIfAborted();
+      const due=await store.forAccount(j.accountId,async tx=>{
+        const r=await tx.lockRequest(j.requestId),s=r?.request.signers.find(person=>person.id===j.signerId);
+        signal?.throwIfAborted();
+        if(!r||!s||r.request.status!=='in_progress'||r.request.expiresAt!<=now())return null;
+        const sec=secret(r,s),sent=sec.reminder?.sent??0;
+        // Anything that changed since the job was made has changed one of these, so an old job and a second copy of it do nothing.
+        if(!r.remindEveryDays||sec.linkGeneration!==j.linkGeneration||sec.reminder?.nextAt!==j.dueAt||sent+1!==j.number)return null;
+        // Moved on before the email goes out. So whatever happens next, nobody gets this reminder twice on one day.
+        planReminder(r,s,1);
+        const linkWorks=matches(sec.tokenHash,token(r,s.id,j.linkGeneration));
+        if(!linkWorks)logger.warn('reminder_link_key_changed',{requestId:r.request.id});
+        const ready=linkWorks&&timeToRemind(r,now())&&await roomForReminder(tx,s);
+        await tx.updateRequest(r);
+        return ready?{r,s}:null;
+      });
+      if(!due)return;
+      const {r,s}=due;
+      try{
+        await mail(s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,'Reminder: '+invitationSubject(r),
+          invitationText(r).trimEnd()+`\nYou can sign it until ${spokenTime.format(new Date(r.request.expiresAt!))} UTC.\nYou do not want to sign? You can decline on the same page, then the reminders stop.`,
+          pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal);
+      }catch(error){
+        // The same one is tried again a day later.
+        logger.warn('reminder_not_accepted',{requestId:r.request.id,error:mailDiagnostic(error)});
+        return;
+      }
+      await store.forAccount(j.accountId,async tx=>{
+        const current=await tx.lockRequest(j.requestId),signer=current?.request.signers.find(person=>person.id===j.signerId);
+        if(!current||!signer||current.request.status!=='in_progress')return;
+        const sec=secret(current,signer);
+        if(sec.linkGeneration!==j.linkGeneration||!sec.reminder||sec.reminder.sent>=j.number)return;
+        await evidence(tx,current,'reminded',{signerId:signer.id});
+        sec.reminder.sent=j.number;
+        planReminder(current,signer);
+        await tx.updateRequest(current);
+      });
     }),
     runNotifyOutcome: (j,signal)=>worker(j,async()=>{
       signal?.throwIfAborted();
@@ -994,6 +1075,21 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         await event(tx,r,'request.completion_failed',occurredAt);
         await tx.updateRequest(r);
       });
+    },
+    async remindDue(limit){
+      let count=0;
+      for(const {accountId,requestId} of await store.system.listRemindersDue(now(),limit)){
+        try{
+          count+=await store.forAccount(accountId,async tx=>{
+            const r=await tx.lockRequest(requestId),at=now();
+            const due=r?.signerSecrets.filter(s=>s.reminder?.nextAt&&s.reminder.nextAt<=at)??[];
+            for(const {signerId,linkGeneration,reminder} of due)
+              await tx.enqueue({kind:'remind_signer',accountId,requestId,signerId,linkGeneration,number:reminder!.sent+1,dueAt:reminder!.nextAt!});
+            return due.length;
+          });
+        }catch(error){logFailure(requestId,'remind_due',error);}
+      }
+      return count;
     },
     async expireDue(limit){
       let count=0;

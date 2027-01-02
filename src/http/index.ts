@@ -555,7 +555,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req), stillAllowed);
         return;
       }
-      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res);
           await stillAllowed();
@@ -577,6 +577,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           case 'createPlacementSession': return signing.createPlacementSession(caller, requestId);
           case 'sendRequest': return signing.sendRequest(caller, requestId, network);
           case 'resendRequest': return signing.resendRequest(caller, requestId, network);
+          case 'changeReminders': return signing.changeReminders(caller, requestId, parse(c.ChangeRemindersSchema, body).everyDays);
           case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
           case 'listEvidence': return signing.listEvidence(caller, requestId);
           case 'listTemplates': return templates.list(caller);
@@ -654,7 +655,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         return;
       }
       if (name !== 'listOfficeRequests') parse(empty, req.query);
-      if (name === 'createOfficeDraft' || name === 'createOfficeDraftFromTemplate' || name === 'createOfficeTemplate' || name === 'saveOfficeTemplate' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
+      if (name === 'createOfficeDraft' || name === 'createOfficeDraftFromTemplate' || name === 'createOfficeTemplate' || name === 'saveOfficeTemplate' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'changeOfficeReminders' || name === 'voidOfficeRequest') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
         await officeBody(req, res, officePlaces(caller, officeBodyLimits));
         await stillAllowed();
@@ -711,6 +712,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           case 'saveOfficePlacement': return signing.saveOfficePlacement(caller, requestId, parse(c.SavePlacementSchema, req.body), network);
           case 'sendOfficeRequest': return signing.sendOfficeRequest(caller, requestId, parse(c.OfficeSendSchema, req.body), network);
           case 'resendOfficeRequest': return signing.resendRequest(caller, requestId, network);
+          case 'changeOfficeReminders': return signing.changeOfficeReminders(caller, requestId, parse(c.ChangeRemindersSchema, req.body).everyDays);
           case 'voidOfficeRequest': {
             const { reason, onlyDraft } = parse(c.OfficeVoidSchema, req.body);
             return signing.voidRequest(caller, requestId, reason, network, onlyDraft);

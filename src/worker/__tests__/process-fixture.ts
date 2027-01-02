@@ -6,7 +6,7 @@ import pg from 'pg';
 import { EvidenceEventSchema, WebhookEventSchema, type Job, type StoredRequest } from '../../contract/index.js';
 import { database } from '../../store/__tests__/database.js';
 
-export const kinds = ['invite_signer', 'notify_outcome', 'finalise_request', 'finalise_with_answers', 'fan_out_event', 'deliver_event'] as const;
+export const kinds = ['invite_signer', 'remind_signer', 'notify_outcome', 'finalise_request', 'finalise_with_answers', 'fan_out_event', 'deliver_event'] as const;
 
 export function makeJob(kind: Job['kind'], requestId: string): Job {
   const accountId = 'acc_' + 'a'.repeat(26);
@@ -17,6 +17,7 @@ export function makeJob(kind: Job['kind'], requestId: string): Job {
   };
   switch (kind) {
     case 'invite_signer': return { kind, accountId, requestId, signerId, linkGeneration: 1 };
+    case 'remind_signer': return { kind, accountId, requestId, signerId, linkGeneration: 1, number: 1, dueAt: '2026-01-01T00:00:00.000Z' };
     case 'notify_outcome': return { kind, accountId, requestId, signerId };
     case 'finalise_request':
     case 'finalise_with_answers': return { kind, accountId, requestId };

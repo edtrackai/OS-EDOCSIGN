@@ -27,6 +27,8 @@ export const API_ROUTES = {
   createPlacementSession: { method: 'POST', path: '/v1/signature-requests/:requestId/placement-session', scope: 'requests:write', status: 201 },
   sendRequest: { method: 'POST', path: '/v1/signature-requests/:requestId/send', scope: 'requests:write', status: 200 },
   resendRequest: { method: 'POST', path: '/v1/signature-requests/:requestId/resend', scope: 'requests:write', status: 200 },
+  /** Starts, changes or stops the automatic reminders of a draft or of a request in progress. */
+  changeReminders: { method: 'PUT', path: '/v1/signature-requests/:requestId/reminders', scope: 'requests:write', status: 200 },
   voidRequest: { method: 'POST', path: '/v1/signature-requests/:requestId/void', scope: 'requests:write', status: 200 },
   listEvidence: { method: 'GET', path: '/v1/signature-requests/:requestId/evidence', scope: 'requests:read', status: 200 },
   /** `file` is `original`, `presented`, `sealed`, `certificate` or `proof`. */
@@ -103,6 +105,7 @@ export const OFFICE_ROUTES = {
   saveOfficePlacement: { method: 'PUT', path: '/office/requests/:requestId/placement', status: 200 },
   sendOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/send', status: 200 },
   resendOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/resend', status: 200 },
+  changeOfficeReminders: { method: 'PUT', path: '/office/requests/:requestId/reminders', status: 200 },
   voidOfficeRequest: { method: 'POST', path: '/office/requests/:requestId/void', status: 200 },
   listOfficeEvidence: { method: 'GET', path: '/office/requests/:requestId/evidence', status: 200 },
   /** Everybody sees the templates that can be used. Only a manager can do the rest. */

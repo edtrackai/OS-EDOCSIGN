@@ -16,7 +16,7 @@ it('three blocked invitation sends cannot starve a ready finalisation',async()=>
       for(const job of selected)jobs.splice(jobs.indexOf(job),1);
       return selected;
     },async completeClaim(){return true;},async releaseClaim(){return true;},async failClaim(){return true;},async extendClaim(){return true;},async cleanUp(){}},
-    signing:{async runInviteSigner(){await hold;},async runNotifyOutcome(){},runFinalise,async expireDue(){return 0;}},
+    signing:{async runInviteSigner(){await hold;},async runNotifyOutcome(){},runFinalise,async runRemindSigner(){},async expireDue(){return 0;},async remindDue(){return 0;}},
     webhooks:{async runFanOut(){},async runDelivery(){}},clock:{now:()=>new Date()},logger:{info(){},warn(){},error(){}},retryDelaySeconds:()=>null,
   });
   worker.start();

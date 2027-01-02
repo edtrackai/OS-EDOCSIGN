@@ -20,7 +20,7 @@ function fixture() {
   };
   const signing = {
     runInviteSigner: vi.fn(async () => {}), runNotifyOutcome: vi.fn(async () => {}),
-    runFinalise: vi.fn(async () => {}), expireDue: vi.fn(async () => 0),
+    runFinalise: vi.fn(async () => {}), expireDue: vi.fn(async () => 0), remindDue: vi.fn(async () => 0), runRemindSigner: vi.fn(async () => {}),
   };
   const deps = { system, signing, webhooks: { runFanOut: vi.fn(async () => {}), runDelivery: vi.fn(async () => {}) },
     clock: { now: () => new Date(0) }, logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, retryDelaySeconds: () => null };

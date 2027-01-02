@@ -12,6 +12,7 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   createPlacementSession(id: string): Promise<PlacementSession>;
   sendRequest(id: string): Promise<SignatureRequest>;
   resendRequest(id: string): Promise<SignatureRequest>;
+  changeReminders(id: string, everyDays: number | null): Promise<SignatureRequest>;
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
   createTemplate(input: Partial<CreateTemplateInput> & Pick<CreateTemplateInput, 'name' | 'documentId' | 'title' | 'roles'>, key?: string): Promise<Template>;

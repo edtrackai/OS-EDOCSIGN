@@ -9,19 +9,20 @@ import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, SENDER_CONFIRMATION, type CustomerAccount, type EmailMessage, type SignatureRequest } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, type CustomerAccount, type EmailMessage, type SignatureRequest, type Template } from '../../contract/index.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
-// The one from version 4 also has an office user in the middle of their work, and the one from version 5 a product with a customer.
+// The one from version 4 also has an office user in the middle of their work, the one from version 5 a product with a customer,
+// and the one from version 7 a template.
 interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
   officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
-  productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest;
+  productKey?: string; customer?: CustomerAccount; customerDraft?: SignatureRequest; template?: Template;
 }
 const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+test.skipIf(!databaseUrl).each([3, 4, 5, 7])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
   const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
   const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
@@ -39,7 +40,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real docum
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString() });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from === 5 ? ['customers'] : [])];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions']), ...(from >= 5 ? ['customers'] : []), ...(from >= 7 ? ['templates', 'template_versions'] : [])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -48,7 +49,7 @@ test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real docum
     };
     const before = await contents();
     expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(from);
-    expect(before.requests?.rows).toBe(from);
+    expect(before.requests?.rows).toBe(Math.min(from, 5));
     url.username = role; url.password = password;
     await expect(createPostgresStore(url.toString())).rejects.toThrow();
     const cursorKey = (await migration.query('SELECT cursor_key FROM esign.schema_version')).rows[0].cursor_key;
@@ -72,6 +73,29 @@ test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real docum
     await clockShift.end();
     service = await startService(config, { logger: createLogger(() => {}), mailer: { async send(message) { mail.push(message); } } });
     const client = createClient({ baseUrl: config.baseUrl, apiKey: saved.apiKey });
+    /** The invitation went out before the upgrade. Somebody asks for reminders now, and the server is off or holds its work back until long after the first one. */
+    const remindAfterUpgrade = async () => {
+      await client.changeReminders(saved.open.id, 1);
+      await service!.close();
+      const shift = new pg.Client({ connectionString: new URL('/' + name, databaseUrl).toString() });
+      await shift.connect();
+      const late = '2027-01-03T00:00:00.000Z';
+      await shift.query(`UPDATE esign.requests SET data=jsonb_set(jsonb_set(data,'{remindAt}',to_jsonb($2::text)),'{signerSecrets,1,reminder,nextAt}',to_jsonb($2::text))||'{"remindEveryDays":1}'
+        || jsonb_build_object('request',data->'request'||jsonb_build_object('expiresAt',$3::text)) WHERE id=$1`, [saved.open.id, late, new Date(Date.now() + 10 * 86_400_000).toISOString()]);
+      await shift.query("INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,'job_held',$2,now())", [saved.accountId, { kind: 'remind_signer', accountId: saved.accountId, requestId: saved.open.id, signerId: saved.open.signers[1]!.id, linkGeneration: 1, number: 1, dueAt: late }]);
+      await shift.end();
+      const options = { logger: createLogger(() => {}), mailer: { async send(message: EmailMessage) { mail.push(message); } } };
+      const reminded = () => mail.filter(message => message.subject.startsWith('Reminder: '));
+      service = await startService(config, { ...options, runWorker: false });
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      expect([reminded(), (await client.getRequest(saved.open.id)).reminders]).toEqual([[], { everyDays: 1, sent: 0, nextAt: late }]);
+      await service.close();
+      service = await startService(config, options);
+      const after = await until(async () => { const { reminders } = await client.getRequest(saved.open.id); return reminders?.sent ? reminders : undefined; });
+      expect(after.sent).toBe(1);
+      expect(Date.parse(after.nextAt!)).toBeGreaterThan(Date.now() + 80_000_000);
+      expect(reminded().map(message => message.to.email)).toEqual(['cora@example.com']);
+    };
     expect(await client.getRequest(saved.completed.id)).toEqual(saved.completed);
     for (const file of ['original', 'presented', 'sealed', 'certificate', 'proof'] as const) {
       const response = await fetch(`${config.baseUrl}/v1/signature-requests/${saved.completed.id}/files/${file}`, { headers: { authorization: 'Bearer ' + saved.apiKey } });
@@ -79,6 +103,10 @@ test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real docum
     }
     // Exactly what it was, with nothing added to it.
     expect(JSON.parse(JSON.stringify(await client.getRequest(saved.draft.id)))).toStrictEqual(saved.draft);
+    if (from === 7) {
+      expect(JSON.parse(JSON.stringify(await client.getRequest(saved.open.id)))).toStrictEqual({ ...saved.open, expiresAt: expect.any(String) });
+      await remindAfterUpgrade();
+    }
     // The second person signs with the link they got before the upgrade.
     const second = saved.open.signers[1]!;
     const token = createHmac('sha256', config.linkKey).update(`${saved.open.id}.${second.id}.1`).digest('base64url');
@@ -115,6 +143,10 @@ test.skipIf(!databaseUrl).each([3, 4, 5])('a version %i database with real docum
       send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } });
     expect([made.template, made.documentId]).toEqual([{ id: template.id, version: 1 }, saved.draft.documentId]);
     if (from === 4) return;
+    if (saved.template) {
+      const reader = createClient({ baseUrl: config.baseUrl, apiKey: (await service.keys.createKey({ accountId: saved.accountId, label: 'Reader', scopes: ['templates:read'], expiresAt: null })).plaintext });
+      expect(JSON.parse(JSON.stringify(await reader.getTemplate(saved.template.id)))).toStrictEqual(saved.template);
+    }
 
     // The customer of the product is still the same account under the same name.
     const its = createClient({ baseUrl: config.baseUrl, apiKey: saved.productKey!, account: saved.customer!.reference });

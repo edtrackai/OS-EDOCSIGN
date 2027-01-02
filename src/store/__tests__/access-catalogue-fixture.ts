@@ -20,7 +20,7 @@ export async function catalogueFixture(){
       await admin.query('INSERT INTO esign.keys VALUES($1,$2,$3)',[a,a+'-key',{...data,keyHash:a+'-hash'}]);
       await admin.query('INSERT INTO esign.documents VALUES($1,$2,$3)',[a,a+'-document',data]);
       await admin.query('INSERT INTO esign.requests VALUES($1,$2,$3)',[a,requestId(a),{...data,request:{id:requestId(a),status:'in_progress',expiresAt:future}}]);
-      await admin.query('INSERT INTO esign.requests VALUES($1,$2,$3)',[a,a+'-expired',{...data,request:{id:a+'-expired',status:'in_progress',expiresAt:past}}]);
+      await admin.query('INSERT INTO esign.requests VALUES($1,$2,$3)',[a,a+'-expired',{...data,remindAt:past,request:{id:a+'-expired',status:'in_progress',expiresAt:past}}]);
       await admin.query('INSERT INTO esign.requests VALUES($1,$2,$3)',[a,a+'-outcome',{...data,request:{id:a+'-outcome',status:'voided'},signerSecrets:[{outcomeTokenHash:'fixture'}]}]);
       await admin.query('INSERT INTO esign.endpoints VALUES($1,$2,$3)',[a,a+'-endpoint',data]);
       await admin.query('INSERT INTO esign.evidence(account_id,id,request_id,data) VALUES($1,$2,$3,$4)',[a,a+'-evidence',requestId(a),data]);

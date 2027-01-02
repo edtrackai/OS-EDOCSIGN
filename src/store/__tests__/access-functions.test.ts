@@ -9,6 +9,7 @@ const cases={
   find_office_token:'pre-account office session by token hash',
   find_account:'pre-account link routing by exact request ID',
   expired:'cross-account expiry worker',
+  reminders_due:'cross-account reminder worker',
   claim_jobs:'cross-account job worker',
   lock_failed_finalise:'account-bound failure recovery',
   extend_claim:'current worker claim only',
@@ -52,6 +53,8 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
       expect((await result('SELECT esign.lock_failed_finalise($1,$2) AS allowed',[a,requestId(a)]))[0].allowed).toBe(false);
     });
     expect((await result('SELECT * FROM esign.expired($1,100)',[new Date().toISOString()])).map(r=>r.request_id).sort()).toEqual(accounts.map(x=>x+'-expired').sort());
+    // Only where to look. Nothing of the request itself leaves the account this way.
+    expect((await result('SELECT * FROM esign.reminders_due($1,100)',[new Date().toISOString()])).sort((x,y)=>x.request_id<y.request_id?-1:1)).toEqual(accounts.map(x=>({account_id:x,request_id:x+'-expired'})));
     expect((await result('SELECT * FROM esign.live_links($1)',[new Date().toISOString()])).map(r=>r.request_id).sort()).toEqual(accounts.flatMap(account=>[requestId(account),account+'-outcome']).sort());
     const claimed=await result("SELECT * FROM esign.claim_jobs(10,60,ARRAY['invite_signer'])");
     expect(claimed.map(r=>r.id).sort()).toEqual(accounts.map(jobId).sort());

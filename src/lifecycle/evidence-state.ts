@@ -1,10 +1,15 @@
-import type {AccountTx, EvidenceEvent, SignatureRequest, StoredSignerSecret} from '../contract/index.js';
+import type {AccountTx, EvidenceEvent, SignatureRequest, StoredRequest, StoredSignerSecret} from '../contract/index.js';
 
 /** Private delivery bookkeeping. Acceptance is distinct from the possibility of contact. */
 export type ContactRecord = StoredSignerSecret & {attemptedGeneration:number;attemptedAt:string|null;outcomeMessageId?:string};
 
 export function contacted(secret:StoredSignerSecret):boolean {
   return secret.sentGeneration>0||(secret as ContactRecord).attemptedGeneration>0;
+}
+
+/** The earliest reminder that is planned for anybody. Every end of a request and every new link clears them. */
+export function nextReminder(r:StoredRequest):string|null {
+  return r.signerSecrets.flatMap(s=>s.reminder?.nextAt??[]).sort()[0]??null;
 }
 
 /** Called with the request locked. Evidence sequence, rather than the wall clock, breaks ties. */

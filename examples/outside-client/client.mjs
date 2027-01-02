@@ -58,6 +58,8 @@ export function createClient({ baseUrl, apiKey, account }) {
     createPlacementSession: (id) => call('POST', `/v1/signature-requests/${id}/placement-session`),
     sendRequest: (id) => call('POST', `/v1/signature-requests/${id}/send`),
     resendRequest: (id) => call('POST', `/v1/signature-requests/${id}/resend`),
+    /** `null` stops the reminders. */
+    changeReminders: (id, everyDays) => call('PUT', `/v1/signature-requests/${id}/reminders`, { json: { everyDays } }),
     voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
     evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
     download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),

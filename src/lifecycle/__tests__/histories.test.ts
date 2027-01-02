@@ -55,6 +55,7 @@ it.skipIf(!databaseUrl)('seeded concurrent random signing histories preserve lif
         try{
           switch(j.kind){
             case 'invite_signer':await f.service.runInviteSigner(j);break;
+            case 'remind_signer':await f.service.runRemindSigner(j);break;
             case 'notify_outcome':await f.service.runNotifyOutcome(j);break;
             case 'finalise_request':await f.service.runFinalise(j);break;
             case 'fan_out_event':await webhooks.runFanOut(j);break;
@@ -87,7 +88,7 @@ it.skipIf(!databaseUrl)('seeded concurrent random signing histories preserve lif
     const link=links[h.pick(Math.max(links.length,1))];
     const token=link?.token??h.oldTokens.at(-1)??'wrong';
     if(link)h.oldTokens.push(token);
-    switch(h.pick(12)){
+    switch(h.pick(13)){
       case 0:await attempt(()=>f.service.openSigning(h.id,token,origin));break;
       case 1:await attempt(()=>submit(h,token,true));break;
       case 2:await attempt(()=>submit(h,token,false));break;
@@ -100,6 +101,13 @@ it.skipIf(!databaseUrl)('seeded concurrent random signing histories preserve lif
       case 9:await attempt(()=>f.service.openSigning(h.id,'wrong',origin));break;
       case 10:await attempt(()=>submit(h,token,true,true));break;
       case 11:await attempt(()=>f.service.signingOutcome(h.id,token));break;
+      // Every second one is due at once, so that it meets all the others.
+      case 12:await attempt(async()=>{
+        await f.service.changeReminders(h.caller,h.id,h.pick(3)?h.pick(5)+1:null);
+        await admin.query(`UPDATE esign.requests SET data=jsonb_set(data,'{remindAt}','"2026-01-01T00:00:00.000Z"')||jsonb_build_object('signerSecrets',(SELECT jsonb_agg(CASE WHEN s#>>'{reminder,nextAt}' IS NULL THEN s
+          ELSE jsonb_set(s,'{reminder,nextAt}','"2026-01-01T00:00:00.000Z"') END ORDER BY n) FROM jsonb_array_elements(data->'signerSecrets') WITH ORDINALITY x(s,n))) WHERE id=$1 AND data->>'remindAt' IS NOT NULL`,[h.id]);
+        await f.service.remindDue(100);
+      });break;
     }
     if(h.ended)expect(await read(h)).toEqual(h.ended);
   }

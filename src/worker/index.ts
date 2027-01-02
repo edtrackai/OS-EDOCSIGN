@@ -6,8 +6,9 @@ type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal
 
 export interface WorkerDependencies {
   system: Pick<Store['system'], 'claimJobs' | 'extendClaim' | 'completeClaim' | 'failClaim' | 'releaseClaim' | 'cleanUp'>;
-  signing: Pick<SigningService, 'expireDue'> & {
+  signing: Pick<SigningService, 'expireDue' | 'remindDue'> & {
     runInviteSigner: JobHandler<'invite_signer'>;
+    runRemindSigner: JobHandler<'remind_signer'>;
     runNotifyOutcome: JobHandler<'notify_outcome'>;
     runFinalise: JobHandler<'finalise_request' | 'finalise_with_answers'>;
   };
@@ -26,8 +27,10 @@ export interface WorkerDependencies {
 }
 
 const mailKinds = ['invite_signer', 'notify_outcome'] as const;
+/** Kept out of the way of invitations, which somebody is waiting for. */
+const reminderKinds = ['remind_signer'] as const;
 const processingKinds = ['finalise_request', 'finalise_with_answers', 'fan_out_event'] as const;
-const ordinaryKinds = [...mailKinds,...processingKinds] as const;
+const ordinaryKinds = [...mailKinds,...reminderKinds,...processingKinds] as const;
 const deliveryKinds = ['deliver_event'] as const;
 const SHUTDOWN_GRACE_MS = 20_000;
 
@@ -51,6 +54,7 @@ export function createWorker(deps: WorkerDependencies) {
     signal.throwIfAborted();
     switch (job.kind) {
       case 'invite_signer': return signing.runInviteSigner(job, signal);
+      case 'remind_signer': return signing.runRemindSigner(job, signal);
       case 'notify_outcome': return signing.runNotifyOutcome(job, signal);
       case 'finalise_request':
       case 'finalise_with_answers': return signing.runFinalise(job, signal);
@@ -228,6 +232,11 @@ export function createWorker(deps: WorkerDependencies) {
       try { await signing.expireDue(100); }
       catch (error) { logger.error('expiry_failed', { error }); }
       finally {activeOperations.delete(operation);}
+      if (controller.signal.aborted) return;
+      const reminding={kind:'remind_due'};activeOperations.add(reminding);
+      try { await signing.remindDue(100); }
+      catch (error) { logger.error('reminders_failed', { error }); }
+      finally {activeOperations.delete(reminding);}
       await sleep(30_000);
     }
   }
@@ -248,6 +257,7 @@ export function createWorker(deps: WorkerDependencies) {
     start() {
       running ??= Promise.all([
         ...Array.from({ length: 2 }, () => lane(mailKinds)),
+        lane(reminderKinds),
         ...Array.from({ length: 2 }, () => lane(processingKinds)),
         // An outside signer that does not answer can keep both of those waiting. Webhooks go on.
         lane(['fan_out_event']),

@@ -88,7 +88,7 @@ const worker = createWorker({
     },
   },
   signing: {
-    runInviteSigner: run, runNotifyOutcome: run, runFinalise: run, expireDue: async () => 0,
+    runInviteSigner: run, runRemindSigner: run, runNotifyOutcome: run, runFinalise: run, expireDue: async () => 0, remindDue: async () => 0,
 
   },
   webhooks: { runFanOut: run, runDelivery: run },
