@@ -6,6 +6,7 @@ import { canonical } from '../canonical.js';
 import * as c from '../contract/index.js';
 import { BATCH_LIMITS } from '../batches/check.js';
 import { registerHttpDrain } from '../server.js';
+import { named } from '../languages/index.js';
 import { pageAssets } from './page-assets.js';
 import { openapi } from './openapi.js';
 import { download, defaultDownloadTimeouts, type DownloadTimeouts } from './downloads.js';
@@ -1060,7 +1061,10 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
     if (res.headersSent) return next(new c.EsignError('internal_error'));
     // Every limit for calls counts for one minute, so after that the next call goes through.
     if(problem.status===429||problem.code==='unavailable')res.set('Retry-After',problem.code==='unavailable'?'5':'60');
-    res.status(problem.status).json(problem.toBody(requestId));
+    const body = problem.toBody(requestId);
+    // The page for signing may say it in another language. Everybody else gets what they always got.
+    if (req.path.startsWith('/link/') && body.error.issues) body.error.issues = body.error.issues.map(named);
+    res.status(problem.status).json(body);
   });
   return app;
 }
