@@ -97,7 +97,12 @@ describe('what was filled in', () => {
     const quick = (work: () => unknown) => { const start = performance.now(); work(); return performance.now() - start; };
     const letters = Array.from({ length: 50 }, (_, n) => blank({ key: 'k' + n, kind: n % 2 ? 'lines' : 'text', boxes: Array.from({ length: 10 }, () => ({ ...box, width: 500, height: 700 })) }));
     for (const text of ['王', 'ab ', 'f', '[U+', ' '])
-      expect(quick(() => issues(() => engine.layoutValues(letters, Object.fromEntries(letters.map(({ key }) => [key, text.repeat(2000 / text.length)])))))).toBeLessThan(3000);
+      expect(quick(() => issues(() => engine.layoutValues(letters, Object.fromEntries(letters.map(({ key }) => [key, text.repeat(200 / text.length)])))))).toBeLessThan(1000);
+    // A long text that fits everywhere takes its time in every place, so there is a limit for all of them together.
+    const everywhere = (count: number) => [blank({ kind: 'lines', size: 6, boxes: Array.from({ length: count }, (_, n) => ({ page: n + 1, x: 0, y: 0, width: 790 - n / 10, height: 790 })) })];
+    expect(quick(() => expect(engine.layoutValues(everywhere(10), { rent: 'i'.repeat(10_000) }).lines.length).toBeGreaterThan(100))).toBeLessThan(1000);
+    expect(issues(() => engine.layoutValues(everywhere(11), { rent: 'i'.repeat(10_000) }))).toEqual([{ path: 'values.rent', message: expect.stringContaining('at most 100000 letters') }]);
+    expect(issues(() => engine.layoutValues(everywhere(20), { rent: '王'.repeat(1000) }))[0]!.path).toBe('values.rent');
     // One signer whose name stands in two hundred boxes.
     const fields = Array.from({ length: 200 }, (_, n) => ({ signer: 'a', type: 'name' as const, page: 1, x: 10, y: 10, width: 200 + n / 10, height: 24 }));
     const pages = [{ widthPt: 600, heightPt: 800 }];

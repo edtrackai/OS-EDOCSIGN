@@ -47,6 +47,7 @@ function moneyText(value: string, symbol = ''): string | undefined {
  */
 export function layoutValues(blanks: readonly Blank[], input: Values): { values: Values; lines: PrintedLine[] } {
   const issues: ErrorIssue[] = [], lines: PrintedLine[] = [], values: [string, string][] = [];
+  let left = LIMITS.printedChars;
   for (const key of Object.keys(input)) if (!blanks.some((blank) => blank.key === key))
     issues.push({ path: 'values.' + key, message: 'The template has no blank with this key' });
   for (const { key, label, kind, required, size, symbol, boxes } of blanks) {
@@ -64,6 +65,10 @@ export function layoutValues(blanks: readonly Blank[], input: Values): { values:
     }
     values.push([key, value]);
     const printed = text.split('\n').map(formatValue).join('\n');
+    if ((left -= printed.length * boxes.length) < 0) {
+      wrong(`Everything that is printed can have at most ${LIMITS.printedChars} letters, counted in every place. Make the text for ${label} shorter`);
+      continue;
+    }
     for (const box of boxes) {
       const laid = fixedLines(printed, size, box, several);
       if (!laid) { wrong(`The text for ${label} does not fit in its place on the document. Make it shorter`); break; }

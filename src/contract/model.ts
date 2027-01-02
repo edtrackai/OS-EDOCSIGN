@@ -42,6 +42,8 @@ export const LIMITS = {
   blankTextPt: { min: 6, max: 24, default: 11 },
   /** All filled-in texts of one document together, because they stay in its evidence. */
   valueChars: 10_000,
+  /** The same text counts for every box that it is printed in, and a letter without a glyph counts as its code. */
+  printedChars: 100_000,
   webhookEndpoints: 20,
   /** For each account, with the ones that were put away. */
   templates: 200,
