@@ -26,6 +26,7 @@ docker run --rm -i --init --ipc=host --network host \
 set -euo pipefail
 export PLAYWRIGHT_MODULE=/browser/node_modules/playwright
 export PLAYWRIGHT_BROWSERS_PATH=/browser/browsers
+install -m 644 .github/ci/apt.conf /etc/apt/apt.conf.d/99-ci-slow-mirror
 node "$PLAYWRIGHT_MODULE/cli.js" install-deps webkit
 node scripts/page-browser-journeys.mjs webkit 18.4 --real-service iphone
 CONTAINER

@@ -3,8 +3,10 @@ name: CI
 # Split as small as it goes: one runner per test file, all at the same time.
 # A new test file gets its own runner without anybody editing this file.
 
+# A version tag names a commit that was checked already, so only branches start a run.
 on:
   push:
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -214,7 +216,8 @@ jobs:
   office-browser:
     name: office screens in ${{ matrix.browser }}, ${{ matrix.file }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Three attempts to install WebKit can take 12 minutes, and the tests need about two.
+    timeout-minutes: 16
     strategy:
       fail-fast: false
       matrix:
