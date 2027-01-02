@@ -50,7 +50,7 @@ export function createClient({ baseUrl, apiKey, account }) {
       }),
     getDocument: (id) => call('GET', `/v1/documents/${id}`),
     createRequest: (input, key) => call('POST', '/v1/signature-requests', { json: input, headers: once(key) }),
-    /** `input.template` is `{ id }` or `{ reference }`, and `input.people` has one `{ role, name, email }` for each role. */
+    /** `input.template` is `{ id }` or `{ reference }`, and `input.people` has one `{ role, name, email }` for each role. `input.values` has the texts for its blanks, by key. */
     createRequestFromTemplate: (input, key) => call('POST', '/v1/signature-requests/from-template', { json: input, headers: once(key) }),
     getRequest: (id) => call('GET', `/v1/signature-requests/${id}`),
     listRequests: (query = '') => call('GET', `/v1/signature-requests${query}`),

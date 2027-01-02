@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- Blanks in templates. Managers say what changes from one document to the next, for example an address, a date or a rent, and where it is printed. Whoever uses the template fills it in and sees the finished PDF before sending it.
+- The filled-in PDF is a new document, and it is exactly what people read and sign. The evidence and the certificate name the template, its version and the texts. The PDF of the template never changes, and a template never keeps what was filled in.
+- In the API, a template can have `blanks`, and a request from a template takes `values`. `template.values` and the new warning `value_printed_as_codes` only appear for templates with blanks. Everything else stays as it was.
+- `delete-request` also deletes the PDF that was filled in for the request, unless another request uses it.
+- No migration is needed when you come from 0.4.0.
+
 ## 0.4.0
 
 - **Run `migrate` when you upgrade.** The database changes from version 5 to 6. Everything that exists is kept. Make a backup first, as described in the operator procedures.

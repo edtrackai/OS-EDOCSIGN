@@ -18,7 +18,7 @@ Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
-- Automatic reminders or bulk sending, and blanks in a template that are filled in for each document. The caller can resend individual requests.
+- Automatic reminders or bulk sending, and blanks in a document that the signers fill in themselves. The caller can resend individual requests.
 - Languages other than English.
 - A PDF digital signature that Adobe Reader recognises as valid. The service supplies a separate Ed25519 proof file.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
@@ -371,6 +371,29 @@ To send it, call `POST /v1/signature-requests/from-template` with a key that has
 - The PDF, title and message of every version are kept for good. Do not put personal details in them.
 - A template is put away and taken back, never deleted. While it is put away, nobody can use or change it. An account can have 200 templates, with the ones that were put away.
 
+#### Blanks
+
+A blank is a place in the PDF of a template that gets its text for each document, for example an address or a rent. Give
+the version of a template `blanks`, and everybody who uses it gives the `values`:
+
+```json
+"blanks": [
+  { "key": "address", "label": "Address of the flat", "kind": "text", "boxes": [{ "page": 1, "x": 140, "y": 86, "width": 300, "height": 18 }] },
+  { "key": "rent", "label": "Rent each month", "kind": "money", "symbol": "£", "boxes": [{ "page": 1, "x": 140, "y": 166, "width": 200, "height": 18 }] }]
+```
+
+```json
+"values": { "address": "4 Main Street", "rent": "1250.50" }
+```
+
+- The service prints the texts on a new PDF. That one is what people read and sign, and all hashes, the proof and the certificate are about it. The PDF of the template is never changed.
+- `kind` is `text` for one line, `lines` for more, `date` or `money`. A date is given as `2027-01-31` and printed as 31 January 2027. An amount is given as `1250.50` and printed as £1,250.50.
+- A blank is `required` unless you say `false`. Its text is printed in every one of its boxes, at exactly its `size` in points (6 to 24, normally 11). One line stands just above the bottom of its box, so put that on the dotted line.
+- A text that is missing, wrong or too long is refused with the path `values.<key>`, and nothing is saved. Nothing is ever shortened or printed smaller. All texts together can have 10,000 characters.
+- Letters that the font does not have are printed as their code, as in names. `warnings` in the answer says which. Software that sends at once sees this only afterwards: use `send: false` to look first.
+- A box may cover dots and underscores, but a version is refused when a box covers words. The service cannot read words in a picture, such as a scan, and it lets a line pass that has both dots and words in it. Look at the first document yourself.
+- The request and its evidence keep the texts, and the certificate prints them. The template never does. In the office screens a correction fills the form in again, in the version that the draft was made from.
+
 The newest signing link can retrieve its recorded outcome even after signing or request termination at `/link/sign/{requestId}/outcome`. Replaced links and deleted requests cannot use it. A placement save includes the view’s `revision`; reload and review the latest boxes after `placement_changed`. Signature submission includes `printedDate` from the signing view. On `date_changed`, obtain the signing view again and review the new printed date before signing. The hosted page refreshes the date and asks the signer to check it and press **Sign document** again.
 
 HTTP HEAD requests to link routes are refused without recording evidence. Use the listed GET operations for link access.
@@ -512,7 +535,7 @@ of importance for your own use case:
    backup/restore automation, monitoring dashboard, or independent availability
    guarantee. Operators must configure TLS, database backups, monitoring,
    mail delivery, disk capacity and recovery procedures.
-6. Advanced workflows. Templates hold a fixed PDF with roles and signature boxes, without blanks to fill in. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
+6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes and blanks that are filled in before sending. Signers cannot fill in anything, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 

@@ -1,6 +1,6 @@
 {
   "name": "osedocsign",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Open-source e-signature service: any PDF, ordered signers, sealed files, evidence trail, HTTP API and signed webhooks.",
   "keywords": [

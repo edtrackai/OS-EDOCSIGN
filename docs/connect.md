@@ -165,7 +165,8 @@ To send documents without anybody using the screens, call the [HTTP API](../READ
 
 A document that is sent again and again can be set up once, with the places where people sign. Managers do this in the
 screens under **Templates**, or with **Save as template** on a draft. Everybody else then chooses it under **New document**
-and only says who signs. This works without a new key or any change in your software.
+and only says who signs. What changes from one document to the next, for example an address or a rent, can be a blank in the
+template: the sender fills it in on the screen, and it is printed on the PDF. This works without a new key or any change in your software.
 
 Your server can also make the templates, for example when a customer starts using your software. That needs the scopes
 `templates:read` and `templates:write`, which no existing key has: make a new key and revoke the old one. Give each template a
