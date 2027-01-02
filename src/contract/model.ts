@@ -345,8 +345,9 @@ export type CreateSignatureRequestInput = z.infer<typeof CreateSignatureRequestS
  * software's own permanent id for the person. People are only ever matched by it,
  * within one account, and never by email address, which can change hands.
  */
+const PersonIdSchema = z.string().regex(/^(?!\s)(?![\s\S]*\s$)/, 'No spaces at the start or end').pipe(lineSchema(200).min(1));
 export const OfficePersonSchema = z
-  .object({ id: lineSchema(200).min(1), name: lineSchema(200).min(1), email: z.email().max(254) })
+  .object({ id: PersonIdSchema, name: lineSchema(200).min(1), email: z.email().max(254) })
   .strict();
 export type OfficePerson = z.infer<typeof OfficePersonSchema>;
 
@@ -368,7 +369,7 @@ export type CreateOfficeSessionInput = z.infer<typeof CreateOfficeSessionSchema>
 export const OfficeSessionLinkSchema = z.object({ url: z.url(), expiresAt: IsoInstantSchema });
 export type OfficeSessionLink = z.infer<typeof OfficeSessionLinkSchema>;
 
-export const EndOfficeSessionsSchema = z.object({ personId: lineSchema(200).min(1) }).strict();
+export const EndOfficeSessionsSchema = z.object({ personId: PersonIdSchema }).strict();
 export const EndedOfficeSessionsSchema = z.object({ ended: z.number().int().min(0) });
 
 export const StartOfficeSessionSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict();
@@ -390,6 +391,12 @@ export const OfficeDraftSchema = z
     senderName: lineSchema(200).min(1),
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     expiresInDays: z.number().int().min(1).max(LIMITS.expiryDaysMax).default(LIMITS.expiryDaysDefault),
+    /**
+     * Corrects this draft of the same person: the new draft takes its place in one step and keeps its
+     * metadata. With the same document, signers with the same key keep their boxes. Refused when the
+     * old one is no longer a draft.
+     */
+    replaces: idSchema('request').optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -410,6 +417,8 @@ export type OfficeSendInput = z.infer<typeof OfficeSendSchema>;
 
 export const ReplacePlacementSchema = z.object({ placement: PlacementInputSchema }).strict();
 export const VoidRequestSchema = z.object({ reason: textSchema(500).min(1) }).strict();
+/** `onlyDraft` refuses to cancel a request that was sent in the meantime. */
+export const OfficeVoidSchema = VoidRequestSchema.extend({ onlyDraft: z.boolean().default(false) }).strict();
 
 export const SignatureRequestSchema = z.object({
   id: idSchema('request'),
@@ -474,7 +483,7 @@ export const PlacementViewSchema = z.object({
 export type PlacementView = z.infer<typeof PlacementViewSchema>;
 
 /** The same details for the office screens, where the session decides how long they stay open. */
-export type OfficePlacementView = Omit<PlacementView, 'expiresAt'>;
+export type OfficePlacementView = Omit<PlacementView, 'expiresAt'> & { filename: string };
 
 /** A request as the office screens see it. */
 export type OfficeRequest = SignatureRequest & {

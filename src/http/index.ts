@@ -20,10 +20,14 @@ interface Dependencies {
   proofSigner: c.ProofSigner;
   downloadTimeouts?: DownloadTimeouts;
   linkBodyLimits?: LinkBodyLimits;
+  officeBodyLimits?: OfficeBodyLimits;
+  officeUploadLimits?: OfficeUploadLimits;
   trustProxy?: boolean | number | string | string[] | ((ip: string, hop: number) => boolean);
 }
 
 export interface LinkBodyLimits { readonly total: number; readonly perAddress: number; readonly ms: number }
+export interface OfficeBodyLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
+export interface OfficeUploadLimits { readonly total: number; readonly perAccount: number; readonly ms: number; readonly idleMs: number }
 
 const descriptionJson = JSON.stringify(openapi());
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
@@ -33,6 +37,8 @@ const empty = z.object({}).strict();
 
 let activeUploads = 0;
 const accountUploads = new Map<string, number>();
+/** The people of the office screens who are uploading now, one file each. */
+const personUploads = new Set<string>();
 
 /** Drain a refused upload without retaining bytes. Bound both its idle and total time. */
 async function discardRefusedUpload(req: Request): Promise<void> {
@@ -57,16 +63,25 @@ async function discardRefusedUpload(req: Request): Promise<void> {
   });
 }
 
-async function withUploadSlot(req: Request, res: Response, accountId: string, work: () => Promise<void>) {
+// Every user of the connected software can upload in the office screens, over any connection. One file
+// each, a deadline, and places that only API keys can use keep slow or ill-meant uploads from blocking others.
+export const OFFICE_UPLOAD_LIMITS = { total: 6, perAccount: 2, ms: 300_000, idleMs: 20_000 } as const;
+const personKey = (caller: c.Caller) => caller.person && caller.accountId + ':' + sha(caller.person.id);
+
+async function withUploadSlot(req: Request, res: Response, caller: c.Caller, office: OfficeUploadLimits, work: () => Promise<void>) {
   if (res.destroyed) return;
+  const { accountId } = caller, person = personKey(caller);
   const count = accountUploads.get(accountId) ?? 0;
-  if (activeUploads >= 8 || count >= 3) {
+  if (activeUploads >= 8 || count >= 3 ||
+      (person !== undefined && (activeUploads >= office.total || count >= office.perAccount || personUploads.has(person)))) {
     res.set('Connection','close');
-    await discardRefusedUpload(req);
+    // Reading it holds the connection. A person in a browser could make any number of those.
+    if (person === undefined) await discardRefusedUpload(req);
     throw new c.EsignError('unavailable');
   }
   activeUploads++;
   accountUploads.set(accountId, count + 1);
+  if (person !== undefined) personUploads.add(person);
   let workEnded = false;
   let responseEnded = false;
   function release() {
@@ -74,6 +89,7 @@ async function withUploadSlot(req: Request, res: Response, accountId: string, wo
     res.off('finish', endResponse);
     res.off('close', endResponse);
     activeUploads--;
+    if (person !== undefined) personUploads.delete(person);
     const remaining = accountUploads.get(accountId)! - 1;
     if (remaining) accountUploads.set(accountId, remaining);
     else accountUploads.delete(accountId);
@@ -118,17 +134,19 @@ function readBody(req: Request, res: Response): Promise<void> {
   }));
 }
 
-// Anyone can send to the public link routes before their link is checked. Bound
-// the number and duration of unfinished bodies, so that slow senders leave
-// connections for everyone else.
+// Anyone can send to the public link routes before their link is checked, and every user of the connected
+// software to the office routes. Bound the number and duration of unfinished bodies, so that slow senders
+// leave connections for everyone else. The two kinds have their own places.
 export const LINK_BODY_LIMITS = { total: 128, perAddress: 16, ms: 120_000 } as const;
-function linkBodyReader(limits: LinkBodyLimits) {
+export const OFFICE_BODY_LIMITS = { total: 96, perAccount: 24, perPerson: 4, ms: 60_000 } as const;
+function boundedBodyReader(limits: { readonly total: number; readonly ms: number }) {
   let total = 0;
-  const byAddress = new Map<string, number>();
-  return async (req: Request, res: Response, address: string): Promise<void> => {
-    const count = byAddress.get(address) ?? 0;
-    if (total >= limits.total || count >= limits.perAddress) throw new c.EsignError('unavailable');
-    total++; byAddress.set(address, count + 1);
+  const active = new Map<string, number>();
+  /** `places` names who is sending, with how many unfinished bodies each of those may have. */
+  return async (req: Request, res: Response, places: [who: string, most: number][]): Promise<void> => {
+    if (total >= limits.total || places.some(([who, most]) => (active.get(who) ?? 0) >= most)) throw new c.EsignError('unavailable');
+    total++;
+    for (const [who] of places) active.set(who, (active.get(who) ?? 0) + 1);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([readBody(req, res), new Promise<never>((_, reject) => {
@@ -137,13 +155,15 @@ function linkBodyReader(limits: LinkBodyLimits) {
     } finally {
       clearTimeout(timer);
       total--;
-      const left = byAddress.get(address)! - 1;
-      if (left) byAddress.set(address, left); else byAddress.delete(address);
+      for (const [who] of places) {
+        const left = active.get(who)! - 1;
+        if (left) active.set(who, left); else active.delete(who);
+      }
     }
   };
 }
 
-function readPdf(req: Request, res: Response): Promise<Buffer> {
+function readPdf(req: Request, res: Response, limits?: { readonly ms: number; readonly idleMs: number }): Promise<Buffer> {
   if (req.get('content-encoding') && req.get('content-encoding') !== 'identity') {
     throw new c.EsignError('unsupported_media_type');
   }
@@ -152,7 +172,15 @@ function readPdf(req: Request, res: Response): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    const total = limits && setTimeout(onLate, limits.ms);
+    let idle = limits && setTimeout(onLate, limits.idleMs);
+    function onLate() {
+      req.pause();
+      res.set('Connection', 'close');
+      onError();
+    }
     function cleanup() {
+      clearTimeout(total); clearTimeout(idle);
       req.off('data', onData);
       req.off('end', onEnd);
       req.off('error', onError);
@@ -168,6 +196,7 @@ function readPdf(req: Request, res: Response): Promise<Buffer> {
     }
     function onData(chunk: Buffer) {
       size += chunk.length;
+      if (limits) { clearTimeout(idle); idle = setTimeout(onLate, limits.idleMs); }
       if (size > c.LIMITS.documentBytes) {
         req.pause();
         cleanup();
@@ -251,9 +280,11 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, office, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS }: Dependencies): express.Express {
+export function createHttpApp({ signing, keys, office, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+  officeBodyLimits = OFFICE_BODY_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
-  const readLinkBody = linkBodyReader(linkBodyLimits);
+  const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits);
+  const readLinkBody = (req: Request, res: Response, address: string) => linkBody(req, res, [[address, linkBodyLimits.perAddress]]);
   const active=new Map<Promise<unknown>,Record<string,unknown>>();
   let draining=false;
   function trackTask<T>(work:Promise<T>,operation:Record<string,unknown>={kind:'download_cleanup'}):Promise<T>{
@@ -326,11 +357,14 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
     }
   }
 
-  async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string) {
+  /** `stillAllowed` runs when the whole file is here, which can be minutes after the caller was checked. */
+  async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string,
+    stillAllowed: () => Promise<void> = async () => {}) {
     if (!req.is('application/pdf')) throw new c.EsignError('unsupported_media_type');
     const filename = cleanFilename(parse(filenameSchema, req.query).filename);
-    await withUploadSlot(req, res, caller.accountId, async () => {
-      const bytes = await readPdf(req, res);
+    await withUploadSlot(req, res, caller, officeUploadLimits, async () => {
+      const bytes = await readPdf(req, res, caller.person && officeUploadLimits);
+      await stillAllowed();
       if (!bytes.length) throw new c.EsignError('document_unreadable');
       const key = readKey();
       const fingerprint = sha(canonical([route.method, route.path, { filename, hash: sha(bytes) }]));
@@ -410,8 +444,12 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
     app[route.method.toLowerCase() as 'get' | 'post' | 'put' | 'delete'](String(route.path), tracked(async (req, res) => {
       const network = origin(req);
       const ip = rateAddress(network.ip);
-      // A whole company can share one address, so this only bounds the work of looking sessions up.
-      await limit('office-ip:' + ip, 1200);
+      // A whole company can share one address, so only refused attempts count there. Nobody can use them up
+      // for a colleague whose session works, and a page whose session ended still gets told so.
+      const sessionEnded = async () => {
+        await limit('office-failed:' + ip, 1200);
+        return new c.EsignError('office_session_ended');
+      };
       if (name === 'startOffice') {
         parse(empty, req.query);
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
@@ -419,34 +457,33 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
         const { code } = parse(c.StartOfficeSessionSchema, req.body);
         try { send(res, route.status, await office.start(code)); }
         catch (error) {
-          if (error instanceof c.EsignError && error.code === 'office_session_ended') await limit('failed-ip:' + ip, 30);
-          throw error;
+          throw error instanceof c.EsignError && error.code === 'office_session_ended' ? await sessionEnded() : error;
         }
         return;
       }
       const token = bearer(req);
-      if (/^ost_[A-Za-z0-9_-]{43}$/.test(token)) await limit('office:' + sha(token), 240);
       const caller = await office.authenticate(token);
-      if (!caller) {
-        await limit('failed-ip:' + ip, 30);
-        throw new c.EsignError('office_session_ended');
-      }
+      if (!caller) throw await sessionEnded();
+      await limit('office:' + sha(token), 240);
+      // A body can take minutes to arrive. Somebody who lost access in the meantime must not finish with it.
+      const stillAllowed = async () => { if (!await office.authenticate(token)) throw await sessionEnded(); };
       validatePath(req);
       const requestId = String(req.params.requestId);
       // Two people in one company may pick the same key and must never get each other's answer.
       const ownKey = () => 'office:' + sha(caller.person.id) + ':' + idempotencyKey(req);
       if (name === 'uploadOfficeDocument') {
-        await receiveUpload(req, res, caller, route, ownKey);
+        await receiveUpload(req, res, caller, route, ownKey, stillAllowed);
         return;
       }
       if (name !== 'listOfficeRequests') parse(empty, req.query);
       if (name === 'createOfficeDraft' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'voidOfficeRequest') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
-        await readBody(req, res);
+        await officeBody(req, res, [['person:' + personKey(caller), officeBodyLimits.perPerson], ['account:' + caller.accountId, officeBodyLimits.perAccount]]);
+        await stillAllowed();
       } else rejectBody(req);
       if (name === 'readOfficeFile') {
         const { file } = parse(z.object({ file: c.RequestFileSchema }), { file: req.params.file });
-        await download(res, { kind: 'api', accountId: caller.accountId, filename: downloadNames[file] },
+        await download(res, { kind: 'office', accountId: caller.accountId, linkId: personKey(caller)!, filename: downloadNames[file] },
           downloadTimeouts, () => signing.readFile(caller, requestId, file), trackTask);
         return;
       }
@@ -467,7 +504,10 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           case 'saveOfficePlacement': return signing.saveOfficePlacement(caller, requestId, parse(c.SavePlacementSchema, req.body), network);
           case 'sendOfficeRequest': return signing.sendOfficeRequest(caller, requestId, parse(c.OfficeSendSchema, req.body), network);
           case 'resendOfficeRequest': return signing.resendRequest(caller, requestId, network);
-          case 'voidOfficeRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, req.body).reason, network);
+          case 'voidOfficeRequest': {
+            const { reason, onlyDraft } = parse(c.OfficeVoidSchema, req.body);
+            return signing.voidRequest(caller, requestId, reason, network, onlyDraft);
+          }
           case 'listOfficeEvidence': return signing.listEvidence(caller, requestId);
         }
       };

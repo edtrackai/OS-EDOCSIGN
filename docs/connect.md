@@ -121,8 +121,9 @@ To fill and send documents without anybody using the screens, call the [HTTP API
 ## Sessions
 
 - A session ends after 30 minutes without use and after 8 hours in any case.
-- When somebody signs out of your software, leaves the company or changes role, end their sessions at once:
-  `POST /v1/office-sessions/end` with `{"personId":"user-42"}`.
+- When somebody signs out of your software, leaves the company or loses access, end their sessions at once:
+  `POST /v1/office-sessions/end` with `{"personId":"user-42"}`. Opening a link in another role does this for the
+  earlier role by itself, but until then the old one goes on, so call it as well when you take the manager role away.
 - Revoking the key ends every session opened with it.
 - The frame uses no cookies, so it also works where browsers block third-party cookies. It keeps no names,
   documents or passwords in the browser, only the positions of boxes that are not saved yet, until the tab is

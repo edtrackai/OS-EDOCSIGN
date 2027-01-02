@@ -192,7 +192,8 @@ Verify a known completed request and its downloaded file hashes using the origin
 
 ## Upgrade
 
-Stop all old instances, make and test a backup, then obtain the new release.
+Stop all old instances, make and test a backup, then obtain the new release. An old
+instance left running does not know the new rules and must not use the upgraded database.
 Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.

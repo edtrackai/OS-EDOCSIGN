@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { ID_PREFIX, EsignError } from '../contract/index.js';
+import { ID_PREFIX, OFFICE_ROUTES, EsignError } from '../contract/index.js';
 import { createLogger } from '../config/logger.js';
 
 it('retains contract IDs and safe diagnostic fields', () => {
@@ -12,6 +12,10 @@ it('retains contract IDs and safe diagnostic fields', () => {
       reason: 'not_ready', method: 'GET', route: '/v1/signature-requests/:requestId' });
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ requestId: value, endpointId: value, deliveryId: value,
       reason: 'not_ready', method: 'GET', route: '/v1/signature-requests/:requestId' });
+  }
+  for (const { path } of Object.values(OFFICE_ROUTES)) {
+    logger.info('request_finished', { route: path });
+    expect(JSON.parse(lines.at(-1)!).route).toBe(path);
   }
   logger.error('request_failed', { error: new EsignError('not_found') });
   expect(JSON.parse(lines.at(-1)!)).toMatchObject({ code: 'not_found', errorClass: 'EsignError' });

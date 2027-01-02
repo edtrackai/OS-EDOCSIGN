@@ -58,3 +58,5 @@ fieldset { max-width: 100%; }
 .documents li { background: var(--surface); border: 1px solid var(--edge); border-radius: .5rem; padding: .75rem 1rem; margin-block: .5rem; }
 .documents button { border-color: transparent; padding-inline: 0; font-weight: 600; text-align: left; text-decoration: underline; }
 .documents p { margin: 0; color: var(--muted); }
+#problem { grid-column: 1 / -1; margin: 0 0 .5rem; padding-left: .6rem; border-left: 4px solid #c5372c; font-weight: 600; }
+[aria-invalid=true] { border-color: #c5372c !important; }

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { RequestStatusSchema } from '../../contract/index.js';
-import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from '../client/office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from '../client/office-logic.js';
 
 test('every status has a name people understand', () => {
   expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
@@ -9,6 +9,17 @@ test('people get one turn together or one each, in the order typed', () => {
   const rows = [{ name: ' Ada ', email: ' ada@example.com ' }, { name: 'Ben', email: 'ben@example.com' }];
   expect(signersFrom(rows, true)).toEqual([{ key: 'person1', name: 'Ada', email: 'ada@example.com', order: 1 }, { key: 'person2', name: 'Ben', email: 'ben@example.com', order: 1 }]);
   expect(signersFrom(rows, false).map(signer => signer.order)).toEqual([1, 2]);
+});
+test('a person keeps their key when moved, and a new person never gets the key of somebody removed', () => {
+  const ada = { key: 'person1', name: 'Ada', email: 'ada@example.com' }, ben = { key: 'person2', name: 'Ben', email: 'ben@example.com' }, cat = { name: 'Cat', email: 'cat@example.com' };
+  const before = [{ id: 'sgn_1', key: 'person1' }, { id: 'sgn_2', key: 'person2' }], keys = before.map(signer => signer.key);
+  const named = (rows: Parameters<typeof signersFrom>[0]) => signersFrom(rows, false, keys).map(({ key, name, order }) => [key, name, order]);
+  expect(named([ben, ada])).toEqual([['person2', 'Ben', 1], ['person1', 'Ada', 2]]);
+  expect(named([cat, ben])).toEqual([['person3', 'Cat', 1], ['person2', 'Ben', 2]]);
+  const field = (id: string, signerId: string, x: number) => ({ id, signerId, type: 'signature' as const, page: 1, x, y: 0, width: 100, height: 40 });
+  const placement = { mode: 'fields' as const, fields: [field('fld_1', 'sgn_1', 10), field('fld_2', 'sgn_2', 20)] };
+  expect(carryBoxes(placement, before, [{ key: 'person3' }, { key: 'person2' }])).toEqual([{ signer: 'person2', type: 'signature', page: 1, x: 20, y: 0, width: 100, height: 40 }]);
+  expect(carryBoxes({ mode: 'signature_page' }, before, before)).toEqual([]);
 });
 test('titles and file names are safe to use', () => {
   expect(titleFrom('Supply_agreement  2027.PDF')).toBe('Supply agreement 2027');

@@ -2,13 +2,13 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from './office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from './office-logic.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
 // The token is kept here only. It is never written to storage, so closing the page forgets it.
 let token = null, me = null, lastCall = 0;
 
-async function call(name, { requestId = '', file = '', query = '', body, key, progress } = {}) {
+async function call(name, { requestId = '', file = '', query = '', body, key, progress, signal } = {}) {
   const route = routes[name], pdf = body instanceof Blob;
   lastCall = Date.now();
   try {
@@ -16,7 +16,7 @@ async function call(name, { requestId = '', file = '', query = '', body, key, pr
       method: route.method, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(key ? { 'Idempotency-Key': key } : {}),
         ...(body === undefined ? {} : { 'Content-Type': pdf ? 'application/pdf' : 'application/json' }) },
-      body: body === undefined ? undefined : pdf ? body : JSON.stringify(body),
+      body: body === undefined ? undefined : pdf ? body : JSON.stringify(body), signal,
     });
     if (!response.ok) {
       const problem = await response.json().catch(() => ({}));
@@ -74,6 +74,20 @@ function askFirst(parent, label, question, yes, work) {
   element('span', question, box);
   button(yes, box, work);
   const no = button('Keep it', box, () => { box.hidden = true; first.hidden = false; first.focus(); });
+}
+/** The service takes a few uploads at a time. Waits for a place instead of asking the person to try again. */
+async function whenFree(work, waiting) {
+  const mine = turn;
+  for (let tries = 1; ; tries++) {
+    try { return await work(); }
+    catch (error) {
+      if (error.code !== 'unavailable' || tries === 12 || mine !== turn) throw error;
+      waiting();
+      await new Promise(resolve => setTimeout(resolve, 5000));
+      // Somebody who went to another screen has given up waiting.
+      if (mine !== turn) throw error;
+    }
+  }
 }
 async function load(alive, work, again) {
   try { return await work(); }
@@ -191,13 +205,19 @@ const started = draft => Boolean(draft && (draft.file || draft.title.trim() || d
 /** A form that was left without finishing it. It is kept until the page closes. */
 let unfinished = null;
 
-/** With `replaces`, the form corrects a draft: it makes a new one and deletes the old one. */
+/** With `replaces`, the form corrects a draft: the service puts the new one in its place. */
 function newDocument(draft) {
+  if (!draft && unfinished?.making) {
+    const alive = enter('New document', 'One moment. The document you started is being checked.');
+    unfinished.making.catch(() => {}).then(() => { if (alive()) newDocument(); });
+    return;
+  }
   // Leaving the screen before stores what was typed there, so this comes first.
   enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
+  let note;
   if (!draft) {
     if (started(unfinished)) {
-      const note = element('div', undefined, content); note.className = 'actions';
+      note = element('div', undefined, content); note.className = 'actions';
       element('span', 'The document you started is still here.', note);
       button('Start with an empty form', note, () => { leave = null; unfinished = null; newDocument(); });
     } else unfinished = blank();
@@ -222,7 +242,7 @@ function newDocument(draft) {
   element('h2', '2. The people who sign', group);
   const rows = element('div', undefined, group);
   const inputs = [];
-  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, from: row.from })); }
+  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, key: row.key })); }
   function show() {
     rows.replaceChildren(); inputs.length = 0;
     draft.rows.forEach((row, index) => {
@@ -231,7 +251,7 @@ function newDocument(draft) {
       const grid = element('div', undefined, box); grid.className = 'grid';
       const name = control(grid, 'Full name'); name.maxLength = 200; name.value = row.name; name.autocomplete = 'off';
       const email = control(grid, 'Email address', 'input', 'email'); email.maxLength = 254; email.value = row.email; email.autocomplete = 'off';
-      inputs.push({ name, email, from: row.from });
+      inputs.push({ name, email, key: row.key });
       if (draft.rows.length > 1) {
         const change = element('div', undefined, box); change.className = 'actions';
         if (index) button('Move person ' + (index + 1) + ' up', change, () => { keep(); draft.rows.splice(index - 1, 0, ...draft.rows.splice(index, 1)); show(); inputs[index - 1].name.focus(); });
@@ -257,7 +277,9 @@ function newDocument(draft) {
     keep();
     Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns.value === 'together', days: days.valueAsNumber });
   }
-  leave = store;
+  // Leaving stops an upload that is still running. What was typed is kept, and nothing is made from it.
+  const stop = new AbortController();
+  leave = () => { store(); stop.abort(); };
   let problem = null;
   /** Puts a message beside the field it belongs to. */
   function complain(field, words) {
@@ -289,25 +311,42 @@ function newDocument(draft) {
     const first = missing();
     if (first) { complain(...first); return; }
     // What was checked is what gets sent, so nothing can be changed until the answer is here.
-    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra]) part.inert = on; };
+    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...(note ? [note] : [])]) part.inert = on; };
     lock(true);
     let failed = null;
     const attempt = work => async () => { try { return await work(); } catch (error) { failed = error; throw error; } };
     doing.run('Checking the PDF. This can take a moment…', attempt(async () => {
-      if (!draft.documentId)
-        draft.documentId = (await call('uploadOfficeDocument', { query: '?filename=' + encodeURIComponent(draft.file.name.slice(0, 200)), body: new Blob([draft.file], { type: 'application/pdf' }), key: draft.uploadKey })).id;
+      if (!draft.documentId) {
+        const { id } = await whenFree(() => call('uploadOfficeDocument', { query: '?filename=' + encodeURIComponent(draft.file.name.slice(0, 200)), body: new Blob([draft.file], { type: 'application/pdf' }), key: draft.uploadKey, signal: stop.signal }), () => { doing.feedback.textContent = 'Other documents are being uploaded. Yours is next…'; });
+        // The form may be open again by now, with another file.
+        if (stop.signal.aborted) throw { code: 'left' };
+        draft.documentId = id;
+      }
       const body = { documentId: draft.documentId, title: draft.title, senderName: draft.senderName, expiresInDays: draft.days,
-        ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together) };
+        ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
+        ...(draft.replaces ? { replaces: draft.replaces.id } : {}) };
       // The same details give the same draft, also when the first answer was lost.
       const shape = JSON.stringify(body);
       if (draft.shape !== shape) { draft.shape = shape; draft.key = crypto.randomUUID(); }
-      const request = await call('createOfficeDraft', { body, key: draft.key });
-      if (!draft.replaces) { if (unfinished === draft) unfinished = null; return { request }; }
-      const placed = await keepBoxes(draft, request);
-      // An old draft that could not be deleted is still only a draft.
-      await call('voidOfficeRequest', { requestId: draft.replaces.id, body: { reason: 'Replaced by a corrected draft' } }).catch(error => { if (error.code === 'ended') throw error; });
-      return { request, placed };
-    }), ({ request, placed }) => placed ? check(request.id) : boxes(request.id)).finally(() => {
+      draft.making = (async () => {
+        try {
+          const made = await call('createOfficeDraft', { body, key: draft.key });
+          if (unfinished === draft) unfinished = null;
+          return made;
+        } finally { draft.making = undefined; }
+      })();
+      const old = draft.replaces;
+      try {
+        const { id, placement, signers } = await draft.making;
+        // Another PDF needs new boxes. With the same one, only new people still need theirs.
+        if (!old || draft.file) return () => boxes(id);
+        if (old.placement.mode !== 'fields' || placement.mode === 'fields') return () => check(id);
+        return () => placeBoxes(id, carryBoxes(old.placement, old.signers, signers));
+      } catch (error) {
+        if (!old || error.code !== 'invalid_state') throw error;
+        return () => details(old.id, 'This document was sent or deleted in the meantime, so your changes were not used. This is where it stands.');
+      }
+    }), go => go()).finally(() => {
       lock(false);
       const field = failed && fieldOf(failed);
       if (field && form.isConnected) { doing.feedback.textContent = ''; complain(field, officeMessage(failed)); }
@@ -325,18 +364,6 @@ function newDocument(draft) {
     if (!Number.isInteger(draft.days) || draft.days < 1 || draft.days > 90) return [days, 'Choose between 1 and 90 days.'];
     return null;
   }
-}
-
-/** Puts the boxes of the old draft on the corrected one. Says false when they have to be placed again. */
-async function keepBoxes(draft, request) {
-  const { placement } = draft.replaces;
-  if (draft.file) return false;
-  if (placement.mode === 'signature_page') return true;
-  const key = id => 'person' + (draft.rows.findIndex(row => row.from === id) + 1);
-  const fields = placement.fields.filter(field => key(field.signerId) !== 'person0').map(({ id, signerId, ...box }) => ({ ...box, signer: key(signerId) }));
-  if (!draft.rows.every(row => row.from && fields.some(field => field.type === 'signature' && field.signer === key(row.from)))) return false;
-  try { await call('saveOfficePlacement', { requestId: request.id, body: { revision: request.placementRevision, placement: { mode: 'fields', fields } } }); return true; }
-  catch (error) { if (error.code === 'ended') throw error; return false; }
 }
 
 /** The placing page speaks in its own route names. */
@@ -357,12 +384,12 @@ function boxes(requestId) {
     if (view.placement.mode !== 'signature_page') await call('saveOfficePlacement', { requestId, body: { revision: view.revision, placement: { mode: 'signature_page' } } });
   }, () => check(requestId)));
 }
-async function placeBoxes(requestId) {
+async function placeBoxes(requestId, start) {
   const alive = enter('Put boxes on the document', 'Loading the document…');
   const opened = await load(alive, async () => {
     const { placement } = await import('./place.js');
-    return placement(placing(requestId), { key: 'office:' + requestId, active: alive, saved: () => { if (alive()) return check(requestId); } });
-  }, () => placeBoxes(requestId));
+    return placement(placing(requestId), { key: 'office:' + requestId, active: alive, start, saved: () => { if (alive()) return check(requestId); } });
+  }, () => placeBoxes(requestId, start));
   if (!opened) return;
   if (!alive()) { opened.dispose(); return; }
   leave = opened.dispose;
@@ -386,6 +413,7 @@ async function check(requestId, message = '') {
   status.textContent = message || 'This is exactly what the signers get. Nothing has been sent yet.';
   const about = element('section', undefined, content);
   text(about, 'Title', request.title);
+  text(about, 'PDF file', boxed.filename);
   text(about, 'Sender shown to the signers', request.senderName);
   if (request.message) { const line = text(about, 'Message', request.message); line.className = 'transcript'; }
   const days = Math.round((Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 86_400_000);
@@ -401,9 +429,9 @@ async function check(requestId, message = '') {
   else element('p', 'On a page that is added at the end of the document.', about);
   const change = element('div', undefined, about); change.className = 'actions';
   button('Change where they sign', change, () => boxes(requestId));
-  if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement }, documentId: request.documentId, file: null,
+  if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement, signers: request.signers }, documentId: request.documentId, file: null,
     title: request.title, message: request.message ?? '', senderName: request.senderName, days, together: !ordered,
-    rows: request.signers.map(signer => ({ name: signer.name, email: signer.email, from: signer.id })) }));
+    rows: request.signers.map(signer => ({ name: signer.name, email: signer.email, key: signer.key })) }));
 
   let shown = false;
   view = ready.viewer(content, pdf, boxed.pages, () => boxed.placement.mode === 'fields' ? boxed.placement.fields : [], (_page, _unread, rendered) => { shown ||= rendered; update(); });
@@ -420,6 +448,10 @@ async function check(requestId, message = '') {
       doing.feedback.textContent = pdf.incomplete || !shown ? 'The document has to be shown completely first.' : 'Tick the statement first.';
       return;
     }
+    if (change.inert) return;
+    // Nothing else can be done with the draft until it is known whether it was sent.
+    const lock = on => { change.inert = on; removal.inert = on; };
+    lock(true);
     doing.run('Sending…', async () => {
       // Always what the service says, never a guess: an answer can be lost, and a draft can be deleted elsewhere.
       try {
@@ -432,10 +464,17 @@ async function check(requestId, message = '') {
         if (!now.sentAt) return () => details(requestId, 'This draft was deleted in the meantime. It was not sent.');
       }
       return () => details(requestId, 'Sent. Each person gets an email with their own private link' + (ordered ? ' when it is their turn.' : '.'));
-    }, go => go());
+    }, go => go()).finally(() => lock(false));
   }, true);
-  askFirst(element('div', undefined, last), 'Delete this draft', 'Delete it for good?', 'Yes, delete it',
-    () => doing.run('Deleting…', () => call('voidOfficeRequest', { requestId, body: { reason: 'Draft cancelled before sending' } }), documents));
+  const removal = element('div', undefined, last);
+  askFirst(removal, 'Delete this draft', 'Delete it for good?', 'Yes, delete it', () => doing.run('Deleting…', async () => {
+    try { await call('voidOfficeRequest', { requestId, body: { reason: 'Draft cancelled before sending', onlyDraft: true } }); }
+    catch (error) {
+      if (error.code !== 'invalid_state') throw error;
+      return () => details(requestId, 'This document was sent or deleted in the meantime, so nothing was changed now. This is where it stands.');
+    }
+    return documents;
+  }, go => go()));
   function update() { if (agree.checked) doing.feedback.textContent = ''; go.setAttribute('aria-disabled', String(!agree.checked || !shown || pdf.incomplete)); }
   agree.addEventListener('change', update);
   update();

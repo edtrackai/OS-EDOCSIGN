@@ -34,9 +34,21 @@ export function describeEvent(event, signers) {
   return localTime(event.occurredAt) + ': ' + (history[event.type] ?? event.type) + (who ? ' (' + who + ')' : '') + reason;
 }
 
-/** The rows as typed in, in order. `together` gives everybody the same turn. */
-export function signersFrom(rows, together) {
-  return rows.map((row, index) => ({ key: 'person' + (index + 1), name: row.name.trim(), email: row.email.trim(), order: together ? 1 : index + 1 }));
+/**
+ * The rows as typed in, in order. `together` gives everybody the same turn. Boxes follow the key, so a
+ * person keeps theirs when moved, and a new person never gets a key that somebody in the old draft had.
+ */
+export function signersFrom(rows, together, taken = []) {
+  const used = new Set([...taken, ...rows.map(row => row.key)]);
+  let number = 0;
+  const free = () => { do number++; while (used.has('person' + number)); return 'person' + number; };
+  return rows.map((row, index) => ({ key: row.key ?? free(), name: row.name.trim(), email: row.email.trim(), order: together ? 1 : index + 1 }));
+}
+/** The boxes of the people who are still there, by key. */
+export function carryBoxes(placement, before, now) {
+  if (placement.mode !== 'fields') return [];
+  return placement.fields.map(({ id, signerId, ...box }) => ({ ...box, signer: before.find(signer => signer.id === signerId)?.key }))
+    .filter(box => now.some(signer => signer.key === box.signer));
 }
 export function titleFrom(filename) {
   return filename.replace(/\.pdf$/i, '').replace(/[_\s]+/g, ' ').trim().slice(0, 200);

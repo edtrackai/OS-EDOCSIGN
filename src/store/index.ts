@@ -391,8 +391,8 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
     async endOfficeSession(id,now){
       await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE id=$1 AND data->>'endedAt' IS NULL",[id,now]);
     },
-    async endOfficeSessionsOf(personId,now){
-      return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL",[personId,now])).rowCount??0;
+    async endOfficeSessionsOf(personId,now,except){
+      return (await q("UPDATE esign.office_sessions SET data=jsonb_set(data,'{endedAt}',to_jsonb($2::text)) WHERE data->'person'->>'id'=$1 AND data->>'endedAt' IS NULL AND ($3::text IS NULL OR data->>'role'<>$3)",[personId,now,except??null])).rowCount??0;
     },
     async lastEvidenceAt(id){
       return (await q("SELECT data->>'occurredAt' AS at FROM esign.evidence WHERE request_id=$1 ORDER BY seq DESC LIMIT 1",[id])).rows[0]?.at??null;

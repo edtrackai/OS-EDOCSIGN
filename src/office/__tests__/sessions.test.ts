@@ -37,6 +37,21 @@ test.skipIf(!databaseUrl)('a link works once, a session ends in every way it sho
     await change('long', { startedAt: ago(LIMITS.officeMaxHours * 3_600_000 + 1000) });
     await refused(long.call('openOffice'), 401, 'office_session_ended');
 
+    // Using the page is written down, so somebody who keeps working is not cut off.
+    const active = await t.open(person('active'));
+    await change('active', { lastUsedAt: ago(20 * 60_000) });
+    await active.ok('openOffice');
+    const [{ used }] = (await admin.query("SELECT data->>'lastUsedAt' AS used FROM esign.office_sessions WHERE data->'person'->>'id'='active'")).rows as [{ used: string }];
+    expect(Date.now() - Date.parse(used)).toBeLessThan(60_000);
+
+    // A new role ends the sessions in the old one. The same role leaves them open.
+    const boss = await t.open(person('boss'), { role: 'manager' });
+    const alsoBoss = await t.open(person('boss'), { role: 'manager' });
+    await boss.ok('openOffice');
+    const demoted = await t.open(person('boss'));
+    for (const user of [boss, alsoBoss]) await refused(user.call('openOffice'), 401, 'office_session_ended');
+    expect((await demoted.ok('openOffice')).role).toBe('sender');
+
     const left = await t.open(person('left')), again = await t.open(person('left')), unused = await t.link(person('left')), stays = await t.open(person('stays'));
     const other = await t.f.account(t.service);
     expect(await (await t.send('POST', API_ROUTES.endOfficeSessions.path, other.apiKey, { personId: 'left' })).json()).toEqual({ ended: 0 });
@@ -66,7 +81,7 @@ test.skipIf(!databaseUrl)('a link works once, a session ends in every way it sho
     await refused(t.send('POST', API_ROUTES.createOfficeSession.path, plain.plaintext, { person: people.ann, role: 'manager' }), 403, 'insufficient_scope');
     const onlyManager = await t.service.keys.createKey({ accountId: t.account.accountId, label: 'Odd', scopes: ['sessions:create_manager'], expiresAt: null });
     await refused(t.send('POST', API_ROUTES.createOfficeSession.path, onlyManager.plaintext, { person: people.ann }), 403, 'insufficient_scope');
-    for (const body of [{}, { person: { ...people.ann, id: '' } }, { person: people.ann, role: 'owner' }, { person: { ...people.ann, admin: true } }, { person: people.ann, extra: 1 }])
+    for (const body of [{}, { person: { ...people.ann, id: '' } }, { person: { ...people.ann, id: ' ann' } }, { person: { ...people.ann, id: 'ann ' } }, { person: people.ann, role: 'owner' }, { person: { ...people.ann, admin: true } }, { person: people.ann, extra: 1 }])
       await refused(t.send('POST', API_ROUTES.createOfficeSession.path, plain.plaintext, body), 400, 'invalid_request');
 
     // An office token is no API key, an API key is no office token.

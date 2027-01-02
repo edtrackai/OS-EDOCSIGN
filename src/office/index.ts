@@ -34,10 +34,14 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
       const code = randomBytes(32).toString('base64url');
       const createdAt = now();
       const codeExpiresAt = after(createdAt, LIMITS.officeCodeSeconds * 1000);
-      await store.forAccount(caller.accountId, tx => tx.insertOfficeSession({
-        id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId, person, role, metadata,
-        codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
-      }));
+      await store.forAccount(caller.accountId, async tx => {
+        // A person has one role. Somebody who is no longer a manager must not go on as one in an older page.
+        await tx.endOfficeSessionsOf(person.id, createdAt, role);
+        await tx.insertOfficeSession({
+          id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId, person, role, metadata,
+          codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
+        });
+      });
       return { url: officeUrl(baseUrl, code), expiresAt: codeExpiresAt };
     },
     endForPerson: (caller, personId) => store.forAccount(caller.accountId, tx => tx.endOfficeSessionsOf(personId, now())),

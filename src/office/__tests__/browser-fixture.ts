@@ -26,9 +26,10 @@ export async function officeBrowser() {
     mkdirSync(shots, { recursive: true });
     await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
   }
-  async function software({ at = port, width = 1280, clock = false } = {}) {
+  async function software({ at = port, width = 1280, clock = false, script = '' } = {}) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     if (clock) await page.clock.install();
+    if (script) await page.addInitScript(script);
     page.setDefaultTimeout(8_000);
     page.on('request', request => { if (request.url().endsWith('/office/session') && request.method() === 'POST') state.opened++; });
     page.on('pageerror', error => state.problems.push('error: ' + error.message));

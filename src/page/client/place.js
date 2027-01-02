@@ -6,9 +6,10 @@ import { placementIssues } from './form-issues.js';
 
 /**
  * The private placing link opens this on its own. The office screens pass `key` (where the unsaved
- * boxes are kept), `active` (false once the person went elsewhere) and `saved` (what to do next).
+ * boxes are kept), `active` (false once the person went elsewhere), `saved` (what to do next) and
+ * `start` (boxes to begin with when none are saved yet).
  */
-export async function placement(call,{key=location.pathname,active=()=>true,saved}={}){
+export async function placement(call,{key=location.pathname,active=()=>true,saved,start=[]}={}){
   const view=await call('openPlacement'),{pages}=view;
   let signers=view.signers,revision=view.revision,conflict=null;
   // PlacementView intentionally carries no document hash. Signing verifies the
@@ -25,7 +26,9 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const draft=readTab(draftKey);
   function savedFields(value){return value.placement.mode==='fields'?value.placement.fields.map(({signerId,id,...box})=>({...box,signer:value.signers.find(p=>p.id===signerId)?.key})):[];}
   const restored=Array.isArray(draft?.fields)&&(draft.fingerprint===fingerprint||draft.pages===JSON.stringify(pages));
-  const fields=restored?draft.fields:savedFields(view);
+  const begin=!restored&&view.placement.mode!=='fields'&&start.length>0;
+  const fields=restored?draft.fields:begin?start:savedFields(view);
+  if(begin)element('p','The boxes you already placed are here. Add a signature box for everybody who has none, then save.',content);
   if(restored){revision=Number.isInteger(draft.revision)?draft.revision:-1;element('p','Your draft boxes were restored from this tab.',content);}
   let selected=null,ready=false,busy=false,finished=false,lastUse=Date.now();
   const doc=viewer(content,pdf,pages,()=>fields,(_,missing,rendered)=>{ready=rendered;refresh();},true);

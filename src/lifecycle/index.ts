@@ -10,7 +10,7 @@ import {
 import type {
   Store, BlobStore, PdfEngine, Clock, IdGenerator, Logger, SigningService, AccountTx,
   StoredRequest, StoredDocument, Document, CreateSignatureRequestInput, Caller, RequestOrigin, EvidenceEvent, EvidenceType, Signer,
-  PlacementInput, Placement, OfficePlacementView, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
+  PlacementInput, Placement, OfficePlacementView, OfficeDraftInput, OfficeRequest, WebhookEventType, Job, SealSigner, FileDownload, ProofSigner, SignedFile, PlacementView,
 } from '../contract/index.js';
 
 export const realClock: Clock = { now: () => new Date() };
@@ -51,7 +51,11 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const allowed = (c: Caller,ownerId: string|undefined) => c.person===undefined||c.person.role==='manager'||(ownerId!==undefined&&ownerId===c.person.id);
   const own = <T>(c: Caller,record: T|null,ownerId: (record:T)=>string|undefined) => record!==null&&allowed(c,ownerId(record))?record:null;
   const request = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.getRequest(id),r=>r.owner?.id));
-  const lock = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.lockRequest(id),r=>r.owner?.id));
+  const lock = async (tx: AccountTx,c: Caller,id: string) => {
+    // Refuse before waiting for the lock: a wait would tell that somebody else's record exists.
+    if(c.person)await request(tx,c,id);
+    return required(own(c,await tx.lockRequest(id),r=>r.owner?.id));
+  };
   const ownDocument = async (tx: AccountTx,c: Caller,id: string) => required(own(c,await tx.getDocument(id),d=>d.ownerId));
   const document = (tx: AccountTx,id: string) => tx.getDocument(id).then(d=>required(d));
   const documentKey = async (tx: AccountTx,r: StoredRequest,presented=true) => {
@@ -264,7 +268,18 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   };
   const officePlacement=async(tx:AccountTx,r:StoredRequest):Promise<OfficePlacementView>=>{
     state(r.request.status==='draft');
-    return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages:(await document(tx,r.request.documentId)).pages};
+    const {pages,filename}=await document(tx,r.request.documentId);
+    return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages,filename};
+  };
+  /** The boxes of a draft for its correction. They only fit the same document, and only count when everybody still signs somewhere. */
+  const boxesFrom=(old:StoredRequest,draft:OfficeDraftInput):PlacementInput=>{
+    const {placement:before,signers,documentId}=old.request;
+    if(before.mode!=='fields'||documentId!==draft.documentId)return {mode:'signature_page'};
+    const fields=before.fields.flatMap(({id:_id,signerId,...box})=>{
+      const signer=signers.find(s=>s.id===signerId)?.key;
+      return signer!==undefined&&draft.signers.some(s=>s.key===signer)?[{...box,signer}]:[];
+    });
+    return draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature'))?{mode:'fields',fields}:{mode:'signature_page'};
   };
   const proofDownload=(r:StoredRequest):FileDownload=>{
     const bytes=Buffer.from(required(r.proof,'not_ready'));
@@ -339,9 +354,18 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
     }),
     createOfficeDraft(c,input,metadata,o,existingTx){
-      office(c);
-      const draft=parse(OfficeDraftSchema,input);
-      const create=async(tx:AccountTx)=>officeRequest(c,await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
+      const person=office(c);
+      const {replaces,...draft}=parse(OfficeDraftSchema,input);
+      const create=async(tx:AccountTx)=>{
+        if(!replaces)return officeRequest(c,await insertDraft(tx,c,o,{...draft,placement:{mode:'signature_page'},metadata},null));
+        // One step, so the old draft is never lost without its correction and a sent document is never cancelled.
+        const old=await lock(tx,c,replaces);
+        if(old.owner?.id!==person.id)throw new EsignError('not_found');
+        state(old.request.status==='draft');
+        const r=await insertDraft(tx,c,o,{...draft,placement:boxesFrom(old,draft),metadata:old.request.metadata},null);
+        await terminate(tx,old,'voided',{...actor(c,o),reason:'Replaced by a corrected draft'});
+        return officeRequest(c,r);
+      };
       return existingTx?create(existingTx):store.forAccount(c.accountId,create);
     },
     getOfficeRequest: (c,id)=>store.forAccount(c.accountId,async tx=>{office(c);return officeRequest(c,await request(tx,c,id));}),
@@ -388,8 +412,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(!result)throw new EsignError('invalid_state');
       return result;
     },
-    voidRequest: (c,id,reason,o)=>store.forAccount(c.accountId,async tx=>{
+    voidRequest: (c,id,reason,o,onlyDraft)=>store.forAccount(c.accountId,async tx=>{
       const r=await lock(tx,c,id);
+      if(onlyDraft)state(r.request.status==='draft');
       if(await expireLocked(tx,r))return r.request;
       state(r.request.status==='draft'||r.request.status==='in_progress');
       await terminate(tx,r,'voided',{...actor(c,o),reason:parse(VoidRequestSchema,{reason}).reason});

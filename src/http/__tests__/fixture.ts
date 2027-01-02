@@ -4,12 +4,12 @@ import type { Server } from 'node:http';
 import { serve } from '../../server.js';
 import { vi, type Mock } from 'vitest';
 import { LIMITS } from '../../contract/index.js';
-import type { FileDownload, AccountTx, ApiScope, Caller, CreateSignatureRequestInput, IdempotencyRecord, RequestOrigin, SigningService, Store, StoredRequest, WebhookService, UploadAnswer } from '../../contract/index.js';
+import type { FileDownload, AccountTx, ApiScope, Caller, CreateSignatureRequestInput, IdempotencyRecord, OfficeSessionService, RequestOrigin, SigningService, Store, StoredRequest, WebhookService, UploadAnswer } from '../../contract/index.js';
 import { createProofSigner } from '../../keys/proof.js';
 import { createApiKeyService } from '../../keys/index.js';
 import { createOfficeSessionService } from '../../office/index.js';
 import type { DownloadTimeouts } from '../downloads.js';
-import { createHttpApp, type LinkBodyLimits } from '../index.js';
+import { createHttpApp, type LinkBodyLimits, type OfficeBodyLimits, type OfficeUploadLimits } from '../index.js';
 
 export const id = 'req_' + 'a'.repeat(26);
 export const token = randomBytes(32).toString('base64url');
@@ -52,6 +52,8 @@ interface Fixture {
     openFiles: Mock;
     readSignedFile: Mock<SigningService['readSignedFile']>;
     submitSignature: Mock<() => Promise<void>>;
+    saveOfficePlacement: Mock;
+    sendOfficeRequest: Mock;
   };
   rotateSecret: Mock;
   logger: { error: Mock; info: Mock; warn: Mock };
@@ -59,7 +61,7 @@ interface Fixture {
   records: Map<string, IdempotencyRecord>;
   close(): Promise<void>;
 }
-export async function fixture(scopes: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage'], downloadTimeouts?: DownloadTimeouts, serverOptions?: { inactivityMs?: number; storeClosed?: ()=>void; linkBodyLimits?: LinkBodyLimits }): Promise<Fixture> {
+export async function fixture(scopes: ApiScope[] = ['documents:write', 'documents:read', 'requests:write', 'requests:read', 'webhooks:manage'], downloadTimeouts?: DownloadTimeouts, serverOptions?: { inactivityMs?: number; storeClosed?: ()=>void; linkBodyLimits?: LinkBodyLimits; officeBodyLimits?: OfficeBodyLimits; officeUploadLimits?: OfficeUploadLimits; office?: OfficeSessionService }): Promise<Fixture> {
   let failFinish = false;
   let failReadiness = false;
   let attempts = 0;
@@ -86,6 +88,9 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     openFiles: vi.fn(async () => ({title:'Files'})),
     readSignedFile: vi.fn<SigningService['readSignedFile']>(async () => fileDownload(Buffer.from('{}'))),
     submitSignature: vi.fn(async () => {}),
+    saveOfficePlacement: vi.fn(async () => ({title:'Document'})),
+    sendOfficeRequest: vi.fn(async () => ({title:'Document'})),
+    listOfficeRequests: vi.fn(async () => ({data:[],nextCursor:null})),
     readFile: vi.fn<SigningService['readFile']>(async () => fileDownload(new Uint8Array([1, 2, 3]))),
     readSigningDocument: vi.fn<SigningService['readSigningDocument']>(async () => fileDownload(new Uint8Array([1, 2, 3]))),
     readPlacementDocument: vi.fn<SigningService['readPlacementDocument']>(async () => fileDownload(new Uint8Array([1, 2, 3]))),
@@ -172,9 +177,10 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     if(answer)await store.forAccount(caller.accountId,tx=>tx.finishIdempotent(answer.key,{status:answer.status,body:result},answer.owner));
     return result;
   }};
-  const office = createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost' });
+  const office = serverOptions?.office ?? createOfficeSessionService({ store, clock, ids: { next: () => { throw new Error('Unexpected creation'); } }, baseUrl: 'http://localhost' });
   const app = createHttpApp({ signing: atomicSigning as unknown as SigningService, keys, office, store,
-    webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits });
+    webhooks: {rotateSecret} as unknown as WebhookService, proofSigner:createProofSigner(randomBytes(32)), pages, logger, clock, downloadTimeouts, linkBodyLimits:serverOptions?.linkBodyLimits,
+    officeBodyLimits:serverOptions?.officeBodyLimits, officeUploadLimits:serverOptions?.officeUploadLimits });
   const service = serverOptions && await serve(app, 0, { ping: async () => {}, close: async () => {serverOptions.storeClosed?.();} },
     { start() {}, async stop() {} }, logger, 1000, serverOptions.inactivityMs);
   const server = service ? service.server : app.listen(0, '127.0.0.1');

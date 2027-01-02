@@ -10,6 +10,8 @@ export interface DownloadTimeouts {
 export const downloadLimits = {
   api: { perPool: 32, perAccount: 8 },
   link: { perPool: 128, perAccount: 32, perLink: 2 },
+  /** Here a link is one person. */
+  office: { perPool: 32, perAccount: 8, perLink: 3 },
 } as const;
 export const defaultDownloadTimeouts: DownloadTimeouts = { idleMs: 30_000, totalMs: 3_600_000 };
 
@@ -18,8 +20,9 @@ interface Pool {
   accounts: Map<string, number>;
 }
 
-const pools: Record<'api' | 'link', Pool> = {
+const pools: Record<'api' | 'link' | 'office', Pool> = {
   api: { active: 0, accounts: new Map() },
+  office: { active: 0, accounts: new Map() },
   link: { active: 0, accounts: new Map() },
 };
 
@@ -27,7 +30,7 @@ const links = new Map<string, number>();
 
 type DownloadTarget =
   | { kind: 'api'; accountId: string; filename: string }
-  | { kind: 'link'; accountId: string; linkId: string; filename?: string };
+  | { kind: 'link' | 'office'; accountId: string; linkId: string; filename?: string };
 
 function increment(counts: Map<string, number>, key: string) {
   counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -46,12 +49,12 @@ export async function download(res: Response, target: DownloadTarget,
   const pool = pools[kind];
   const limits = downloadLimits[kind];
   if (pool.active >= limits.perPool || (pool.accounts.get(accountId) ?? 0) >= limits.perAccount ||
-      (target.kind === 'link' && (links.get(target.linkId) ?? 0) >= downloadLimits.link.perLink)) {
+      (target.kind !== 'api' && (links.get(target.linkId) ?? 0) >= downloadLimits[target.kind].perLink)) {
     throw new EsignError('unavailable');
   }
   pool.active++;
   increment(pool.accounts, accountId);
-  if (target.kind === 'link') increment(links, target.linkId);
+  if (target.kind !== 'api') increment(links, target.linkId);
 
   let workEnded = false;
   let responseEnded = false;
@@ -67,7 +70,7 @@ export async function download(res: Response, target: DownloadTarget,
     res.off('timeout',expire);
     pool.active--;
     decrement(pool.accounts, accountId);
-    if (target.kind === 'link') decrement(links, target.linkId);
+    if (target.kind !== 'api') decrement(links, target.linkId);
   }
   function endResponse() {
     res.off('finish', endResponse);

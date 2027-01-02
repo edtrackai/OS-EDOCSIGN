@@ -1,3 +1,4 @@
+import pg from 'pg';
 import { expect, test } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { OFFICE_ROUTES, type OfficeRequest, type OfficeRouteName } from '../../contract/index.js';
@@ -38,6 +39,16 @@ test.skipIf(!databaseUrl)('a sender reaches only their own records on every rout
       for (const [user, id] of [[bob, mine.id], [ann, bobs.id], [ann, machine.id], [stranger, mine.id], [boss, nonexistent(mine.id)]] as const)
         await refused(user.call(name, params(id), body(mine, ann.seen)), 404, 'not_found');
     }
+    // Not even while somebody works on the record: waiting for it would tell that it exists.
+    const admin = new pg.Client({ connectionString: t.f.db.adminUrl });
+    await admin.connect();
+    try {
+      await admin.query('BEGIN');
+      await admin.query('SELECT 1 FROM esign.requests WHERE id=$1 FOR UPDATE', [mine.id]);
+      const started = Date.now();
+      await refused(bob.call('voidOfficeRequest', { requestId: mine.id }, { reason: 'Not needed' }), 404, 'not_found');
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally { await admin.query('ROLLBACK'); await admin.end(); }
     // Nobody can build a request on a file somebody else uploaded.
     const draft = { title: 'Borrowed', senderName: 'Example Ltd', signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }] };
     for (const [user, id] of [[bob, mine.documentId], [ann, machine.documentId], [stranger, mine.documentId]] as const)
@@ -57,6 +68,11 @@ test.skipIf(!databaseUrl)('a sender reaches only their own records on every rout
     await refused(bob.call('listOfficeRequests', { query: next }), 400, 'invalid_request');
     await refused(boss.call('listOfficeRequests', { query: next }), 400, 'invalid_request');
     expect((await boss.ok('getOfficeRequest', { requestId: mine.id })).ownerName).toBe('Ann Sender');
+    expect([(await boss.ok('getOfficeRequest', { requestId: mine.id })).mine, (await ann.ok('getOfficeRequest', { requestId: mine.id })).mine]).toEqual([false, true]);
+    // The statement is from the person who sends, not from the one who made the draft.
+    await boss.ok('sendOfficeRequest', { requestId: mine.id }, boss.seen(mine));
+    const sent = (await boss.ok('listOfficeEvidence', { requestId: mine.id })).find((event: { type: string }) => event.type === 'sent');
+    expect([sent.statement.agreedBy, sent.person.id]).toEqual(['Boss', 'boss']);
   } finally { await t.close(); }
 }, 45_000);
 

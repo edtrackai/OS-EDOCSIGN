@@ -36,10 +36,10 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     const body = (name: OfficeRouteName): unknown => {
       switch (name) {
         case 'startOffice': return { code: 'a'.repeat(43) };
-        case 'createOfficeDraft': return own.input('Own title');
+        case 'createOfficeDraft': return { ...own.input('Own title'), ...(g.chance(0.3) ? { replaces: g.pick([mine.id, ...hidden.map(each => each.id)]) } : {}) };
         case 'saveOfficePlacement': return { revision: mine.placementRevision, placement: { mode: 'signature_page' } };
         case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation };
-        case 'voidOfficeRequest': return { reason: 'No longer needed' };
+        case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
         default: return undefined;
       }
     };

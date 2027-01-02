@@ -312,7 +312,8 @@ export interface AccountTx {
   touchOfficeSession(sessionId: string, now: string): Promise<void>;
   endOfficeSession(sessionId: string, now: string): Promise<void>;
   /** Ends every open session and unused link of one person. Returns how many. */
-  endOfficeSessionsOf(personId: string, now: string): Promise<number>;
+  /** With `except`, sessions in that role go on. */
+  endOfficeSessionsOf(personId: string, now: string, except?: OfficeRole): Promise<number>;
 
   /** There is no update or delete for evidence, on purpose. */
   appendEvidence(requestId: string, event: EvidenceEvent): Promise<void>;
@@ -467,7 +468,8 @@ export interface SigningService {
   sendRequest(caller: Caller, requestId: string, origin: RequestOrigin): Promise<SignatureRequest>;
   /** Replaces the live links, so older ones stop working. */
   resendRequest(caller: Caller, requestId: string, origin: RequestOrigin): Promise<SignatureRequest>;
-  voidRequest(caller: Caller, requestId: string, reason: string, origin: RequestOrigin): Promise<SignatureRequest>;
+  /** With `onlyDraft`, a request that was sent is left alone and the call is refused. */
+  voidRequest(caller: Caller, requestId: string, reason: string, origin: RequestOrigin, onlyDraft?: boolean): Promise<SignatureRequest>;
   listEvidence(caller: Caller, requestId: string): Promise<EvidenceEvent[]>;
   readFile(caller: Caller, requestId: string, file: RequestFile): Promise<FileDownload>;
   createPlacementSession(caller: Caller, requestId: string): Promise<PlacementSession>;

@@ -1,11 +1,12 @@
-import type { EvidenceEvent, Placement, RequestFile, RequestStatus, Signer } from '../../contract/index.js';
+import type { EvidenceEvent, Placement, PlacementInput, RequestFile, RequestStatus, Signer } from '../../contract/index.js';
 export const statusNames: Record<RequestStatus, string>;
 type Progress = { status: RequestStatus; sentAt: string | null };
 export function statusOf(request: Progress): string;
 export function describeSigner(signer: Pick<Signer, 'id' | 'status' | 'viewedAt' | 'signedAt' | 'declinedAt'>, request: Progress, history?: Pick<EvidenceEvent, 'type' | 'signerId'>[]): string;
 export function localTime(instant: string): string;
 export function describeEvent(event: Pick<EvidenceEvent, 'type' | 'occurredAt' | 'signerId' | 'reason' | 'person'>, signers: Pick<Signer, 'id' | 'name'>[]): string;
-export function signersFrom(rows: { name: string; email: string }[], together: boolean): { key: string; name: string; email: string; order: number }[];
+export function signersFrom(rows: { name: string; email: string; key?: string }[], together: boolean, taken?: string[]): { key: string; name: string; email: string; order: number }[];
+export function carryBoxes(placement: Placement, before: Pick<Signer, 'id' | 'key'>[], now: Pick<Signer, 'key'>[]): Extract<PlacementInput, { mode: 'fields' }>['fields'];
 export function titleFrom(filename: string): string;
 export function fileName(title: string, file: RequestFile): string;
 export function describeBoxes(placement: Placement, signers: Pick<Signer, 'id' | 'name'>[]): string[];
