@@ -134,7 +134,7 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   const whole=button('Show the whole page',offers,()=>resize(0));
   // A button never disappears while it has the focus.
   for(const node of [retry,readable,whole])node.addEventListener('blur',()=>updateNavigation(node));
-  const jumps=element('div',undefined,rare);jumps.className='actions';
+  const jumps=element('div',undefined,rare);jumps.className='actions';jumps.hidden=pages.length===1;
   const unread=button('Next unread page',jumps,()=>{const n=progress.nextUnread(current);if(n!==null)show(n);});
   const jump=control(jumps,'Page number','input','number');
   jump.min='1';jump.max=String(pages.length);jump.step='1';jump.value='1';
@@ -285,6 +285,8 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,
   frame.addEventListener('scroll',scheduleTile);
   const observer=new ResizeObserver(()=>{if(rendered){updateReadingText();updateNavigation();scheduleTile();}});observer.observe(frame);
   async function draw(number) {
+    // A new page starts at its beginning, and not where the last one was left.
+    if(number!==current)frame.scrollTo(0,0);
     current=number;loading=true;rendered=false;clearTimeout(timer);
     say('Loading page '+number);updateNavigation();notify();
     clearCanvas(tile);clearCanvas(preview);tile=preview=undefined;

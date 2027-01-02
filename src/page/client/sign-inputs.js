@@ -137,22 +137,23 @@ export function inputForm(view, call, draft, changed) {
   }
   return {
     boxes, otherBoxes, build, check, show, given,
-    /** Goes to the field of a box on the page, or to the first one that still needs something. */
+    /** Goes to the field of a box on the page. */
     open(box) {
-      const row = box ? rows.find(row => row.boxes.includes(box)) : rows.find(row => wanted(row) || row.node.validity?.badInput || row.issue.textContent) ?? rows[0];
+      const row = rows.find(row => row.boxes.includes(box));
       if (row) goTo(row.node);
       return Boolean(row);
     },
     /** What stands on the pages because somebody filled it in. */
     printed: () => [...earlier, ...lines, ...rows.filter(row => row.value() === true).flatMap(row => crosses(row.boxes))],
-    /** What is missing before signing, in words. */
+    /** What is missing before signing, in words, and where it is done. */
     missing() {
-      const empty = rows.filter(wanted);
-      const messages = empty.length ? [(empty[0].input?.kind === 'checkbox' ? 'Tick ' : 'Fill in ') + (empty[0].input ? quoted(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : '')] : [];
+      const empty = rows.filter(wanted), messages = [], add = (message, node) => messages.push({ message, go: () => goTo(node) });
+      if (empty.length) add((empty[0].input?.kind === 'checkbox' ? 'Tick ' : 'Fill in ') + (empty[0].input ? quoted(empty[0].input.label) : 'your initials') + (empty.length > 1 ? ' and ' + (empty.length - 1) + ' more' : ''), empty[0].node);
       const half = rows.find(row => row.node.validity?.badInput);
-      if (half) messages.push('Complete the date for ' + quoted(half.input.label) + ', or empty it');
-      if (rows.some(row => row.issue.textContent)) messages.push('Correct what you filled in');
-      else if (rows.length && typed() !== checkedAs) messages.push('Wait until what you filled in is checked');
+      if (half) add('Complete the date for ' + quoted(half.input.label) + ', or empty it', half.node);
+      const wrong = rows.find(row => row.issue.textContent);
+      if (wrong) add('Correct what you filled in', wrong.node);
+      else if (rows.length && typed() !== checkedAs) add('Wait until what you filled in is checked', retry.hidden ? state : retry);
       return messages;
     },
     /** The last check before signing. False when something has to be looked at again. */

@@ -117,7 +117,6 @@ export async function signing(call) {
   if(filling.boxes.length)element('li','What you fill in here. The certificate lists it with your name.',additions);
   if(view.otherInputs?.some(input=>input.answer===undefined))element('li','Boxes of others that are still empty are filled in when those people sign. The finished PDF shows them.',additions);
   const dateLine=element('li','Printed signing date: '+view.printedDate+'.',additions);
-  element('li','The certificate records the name and email on the invitation, the internet address and browser details reported when you respond (if available), and the times recorded by the service. The service does not check your identity.',additions);
   element('li','If the PDF cannot print some letters in a name, those letters appear as codes instead.',additions);
   const signers=element('details',undefined,preview);
   element('summary','Signers: '+view.signers.filter(person=>person.status==='signed').length+' of '+view.signers.length+' signed',signers);
@@ -217,6 +216,8 @@ export async function signing(call) {
   for(const event of ['pointercancel','lostpointercapture'])canvas.addEventListener(event,e=>{if(pointer===e.pointerId)interruptDrawing();});
   window.addEventListener('resize',interruptDrawing);
   button('Clear drawing',drawing,()=>{if(!busy){ctx.clearRect(0,0,canvas.width,canvas.height);drawn=false;pointer=null;drawingDirty=false;savedDrawing=null;drawingFeedback.textContent='';saveDraft();update();}});
+  // Right above the agreement, so that nobody gets there without passing it.
+  element('p','The certificate records the name and email on the invitation, the internet address and browser details reported when you respond (if available), and the times recorded by the service. The service does not check your identity.',form);
   const consentLabel=element('label',undefined,form);
   const consent=element('input',undefined,consentLabel);consent.type='checkbox';consent.checked=false;
   element('span',view.consent.text,consentLabel);
@@ -251,13 +252,13 @@ export async function signing(call) {
     // One list for the button and for the bar, in the order of the page. Each step knows where it is done.
     const missing=signingRequirements(remaining,signed,consent.checked,busy).map(message=>({message,go:places[message.split(' ')[0]]}));
     const before=(word,...more)=>{const at=missing.findIndex(each=>each.message.startsWith(word));missing.splice(at<0?missing.length:at,0,...more);};
-    if(!busy)before(signed?'Tick the box':'Add',...filling.missing().map(message=>({message,go:()=>filling.open()})));
+    if(!busy)before(signed?'Tick the box':'Add',...filling.missing());
     if(!busy&&differs&&!difference.checked)before('Tick the box',{message:'Confirm the different typed name',go:()=>goTo(difference)});
     if(!busy&&!pageReady)missing.push({message:'Wait for the page to display',go:()=>documentView.frame.scrollIntoView({block:'nearest'})});
     filling.busy(busy);
     if(datePending)missing.push({message:'Check the new printed date',go:()=>goTo(dateRetry.hidden?submit:dateRetry)});
     const message=missing.length?missing.map(each=>each.message).join('. ')+'.':'Ready to sign.';
-    bar.show(missing[0]??{message:'Ready to sign',go:()=>goTo(submit)},!missing.length);
+    bar.show(missing[0]??{message:'Ready to sign',go:()=>goTo(submit)},!missing.length,busy);
     if(requirements.textContent!==message)requirements.textContent=message;
     // Keep focus on the action while a request is pending.
     submit.disabled=!busy&&missing.length>0;

@@ -5,14 +5,14 @@ export function nextBar(parent) {
   const bar = element('div', undefined, parent); bar.className = 'next-bar';
   bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', 'What comes next');
   const text = element('p', '', bar); text.id = 'next-step';
-  let step, ready = false;
+  let step, ready = false, busy = false;
   const seen = new Map();
   const go = button('Next', bar, () => step?.go(), true); go.setAttribute('aria-describedby', text.id);
-  function place() { bar.classList.toggle('away', Boolean(seen.get('always') || (ready && seen.get('ready')))); }
+  function place() { bar.classList.toggle('away', Boolean(busy || seen.get('always') || (ready && seen.get('ready')))); }
   const watches = [];
   return {
-    /** The first step that is still missing, or the last one when nothing is. */
-    show(next, isReady) { step = next; ready = isReady; if (text.textContent !== next.message) text.textContent = next.message; place(); },
+    /** The first step that is still missing, or the last one when nothing is. While something is sent there is no step. */
+    show(next, isReady, isBusy) { step = next; ready = isReady; busy = isBusy; if (text.textContent !== next.message) text.textContent = next.message; place(); },
     /** Out of the way while `node` is on the screen: always, or only once everything is ready. */
     awayFor(node, when) {
       if (!('IntersectionObserver' in window)) return;
