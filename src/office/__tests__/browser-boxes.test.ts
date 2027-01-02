@@ -345,9 +345,9 @@ check('boxes that touch each other stay apart on the signer’s page', async () 
   expect(await printed(page)).toEqual(['AF']);
   // A tick stands beside the first line of a long text, also on a phone.
   await field(page, 'Your name').fill('Somebody Else');
-  const tick = page.getByRole('checkbox').first(), words = page.locator('label span').filter({ visible: true }).first();
-  await tick.waitFor();
-  const [left, right] = [(await tick.boundingBox())!, (await words.boundingBox())!];
+  await page.getByRole('checkbox').first().waitFor();
+  // Both in one step, because the page still scrolls to the field.
+  const [left, right] = await page.evaluate('[...[...document.querySelectorAll("label")].find(label => label.offsetParent && label.querySelector("input[type=checkbox] + span")).children].map(node => node.getBoundingClientRect().toJSON())') as [{ x: number; y: number; width: number }, { x: number; y: number }];
   expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
   expect(Math.abs(right.y - left.y)).toBeLessThan(20);
   await b.shot(page, 'boxes-8-phone-other-name');

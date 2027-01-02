@@ -250,7 +250,7 @@ export async function signing(call) {
     const signed=method.value==='typed'?Boolean(typed.value.trim()):drawn;
     for(const {item,description} of signatureEntries)item.textContent=description+(method.value==='typed'&&typed.value.trim()?': '+typed.value.trim():method.value==='drawn'&&drawn?': drawn signature':'');
     // One list for the button and for the bar, in the order of the page. Each step knows where it is done.
-    const missing=signingRequirements(remaining,signed,consent.checked,busy).map(message=>({message,go:places[message.split(' ')[0]]}));
+    const missing=signingRequirements(remaining,view.pages.length,signed,consent.checked,busy).map(message=>({message,go:places[message.split(' ')[0]]}));
     const before=(word,...more)=>{const at=missing.findIndex(each=>each.message.startsWith(word));missing.splice(at<0?missing.length:at,0,...more);};
     if(!busy)before(signed?'Tick the box':'Add',...filling.missing());
     if(!busy&&differs&&!difference.checked)before('Tick the box',{message:'Confirm the different typed name',go:()=>goTo(difference)});

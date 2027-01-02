@@ -46,6 +46,8 @@ async function element(description,selector){
 async function click(description,selector){
   const found=await element(description,selector);
   const id=found['element-6066-11e4-a52e-4f735466cecf'];
+  // Like a person, who scrolls until the bar at the bottom no longer lies over it. The driver clicks wherever it is on the screen.
+  await script('arguments[0].scrollIntoView({block:"center"})',[found]);
   await call('POST','/element/'+id+'/click',{});
 }
 const button=label=>'Array.from(document.querySelectorAll("button,a")).find(e=>e.getClientRects().length&&!e.disabled&&e.textContent.trim()==='+JSON.stringify(label)+')';

@@ -50,7 +50,7 @@ for (const width of [360, 1280]) check(`somebody signs by pressing Next, ${width
     const now = (await step(page))!;
     // The bar shows the first of the things that the button waits for, and never anything else.
     expect((await page.locator('#sign-requirements').textContent())!.startsWith(now)).toBe(true);
-    steps.push(now.replace(/\d+ more pages?/, 'more'));
+    steps.push(now.replace(/\d+ (more )?pages?/, 'more'));
     await next(page).click();
   };
   for (let n = 0; n < 6 && (await step(page))!.startsWith('Read'); n++) { const before = await step(page); await go(); await until(async () => await step(page) !== before || undefined); }
@@ -145,6 +145,7 @@ check('the bar covers nothing that somebody uses', async () => {
 check('Next opens exactly what the bar names, and a new page at its beginning', async () => {
   const { page } = await open('exact', { width: 390, height: 700 });
   const top = () => page.evaluate('document.querySelector(".page-frame").scrollTop') as Promise<number>;
+  expect(await step(page)).toBe('Read 2 pages');
   await next(page).click();
   await until(async () => await step(page) === 'Read 1 more page' || undefined);
   await page.evaluate('document.querySelector(".page-frame").scrollTo(0, 9999)');

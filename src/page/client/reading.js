@@ -28,11 +28,11 @@ export function navigationState(current, total, loading, failed) {
   return { previous: !loading && current > 1, next: !loading && current < total, retry: !loading && failed };
 }
 
-/** @param {number} remaining @param {boolean} signature @param {boolean} consent @param {boolean} busy */
-export function signingRequirements(remaining, signature, consent, busy) {
+/** @param {number} remaining @param {number} total @param {boolean} signature @param {boolean} consent @param {boolean} busy */
+export function signingRequirements(remaining, total, signature, consent, busy) {
   if (busy) return ['Sending…'];
   const messages = [];
-  if (remaining) messages.push('Read ' + remaining + ' more ' + (remaining === 1 ? 'page' : 'pages'));
+  if (remaining) messages.push('Read ' + remaining + (remaining < total ? ' more ' : ' ') + (remaining === 1 ? 'page' : 'pages'));
   if (!signature) messages.push('Add your signature');
   if (!consent) messages.push('Tick the box to agree');
   return messages;
