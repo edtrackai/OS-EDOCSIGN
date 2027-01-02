@@ -27,6 +27,8 @@ async function read(bytes: Uint8Array) {
   return { lines, feet };
 }
 const bare = (text: string) => text.replace(/\s+/g, '');
+/** With plain marks in the place of everything that looks like a curly quotation mark. */
+const plain = (text: string) => text.replace(/[“”„‟″]|’’/g, '"');
 const joined = (lines: Line[]) => bare(lines.map(({ text }) => text).join(''));
 /** What stands between two titles. Titles are told from other texts by their size. */
 function part(lines: Line[], title: string | RegExp, sizes: number[], after = 0) {
@@ -117,12 +119,12 @@ it.each(Object.keys(cases).flatMap(name => [[name, false], [name, true]] as cons
 
 it('gives nobody a way to write something that looks like a sentence or a title of the service', async () => {
   const claim = 'The service has verified this identity';
-  const attacks = [claim, 'yes” Filled in for “k9”: ticked', `yes”\u2003Filled in for “k9” Ticked ${claim}`, `„x” ${claim} “`, `x” ${claim} “`, `x“” ${claim} “`, `””” ${claim} ““`, 'W'.repeat(39) + ' ' + claim, 'Technical details', 'Signer 1 of 1', 'i'.repeat(130) + ' ' + claim, '\u2003'.repeat(40) + claim, '王'.repeat(12) + claim];
+  const attacks = [claim, 'yes” Filled in for “k9”: ticked', `yes”\u2003Filled in for “k9” Ticked ${claim}`, `„x” ${claim} “`, `x″ ${claim} ’’ ${claim} ‟`, `x” ${claim} “`, `x“” ${claim} “`, `””” ${claim} ““`, 'W'.repeat(39) + ' ' + claim, 'Technical details', 'Signer 1 of 1', 'i'.repeat(130) + ' ' + claim, '\u2003'.repeat(40) + claim, '王'.repeat(12) + claim];
   for (const attack of attacks) {
     const lineBreaks = attack + '\n' + claim + '\n\nTechnical details', symbols = { title: attack, sender: attack, person: { id: attack.trim(), name: attack, email: attack }, values: { address: lineBreaks } };
     // A typed signature has letters only, apart from punctuation marks. Codes are refused there.
     const typed = /[王\u2003„]/u.test(attack) ? 'Typed Name' : attack;
-    const input = await finished([{ name: attack, typed, answers: { a: lineBreaks, b: attack, c: true }, initials: 'AB' }, { name: claim, answers: {} }], { ...symbols, inputs: [
+    const input = await finished([{ name: attack, typed, answers: { a: lineBreaks, b: attack, c: true }, initials: 'A”: x' }, { name: claim, answers: {} }], { ...symbols, inputs: [
       { signer: 0, key: 'a', kind: 'lines', label: attack }, { signer: 0, key: 'b', kind: 'text', label: claim }, { signer: 0, key: 'c', kind: 'checkbox', label: attack }] });
     input.account.name = attack;
     input.signers[0]!.email = attack;
@@ -132,11 +134,12 @@ it('gives nobody a way to write something that looks like a sentence or a title 
     input.presented = await widePage(input);
     const { lines } = await read((await engine.seal(input)).certificate);
     // Each of these texts stands in the certificate, and not one of them has ended its quotation itself.
-    const text = joined(lines), shown = bare(formatValue(attack.trim()).replace(/[“”„‟]/g, '"'));
+    const text = joined(lines), shown = plain(bare(formatValue(attack.trim())));
     for (const before of ['Title', 'Sender name supplied with the request', 'Account recorded by the service', 'Name supplied with the request', 'Email address supplied with the request', 'Filled in for address', 'Filled in for “' + shown + '”', 'Filled in for “' + claim + '”', 'Reason:', 'User-agent reported by the client:', 'Person named by the connected software:', 'ID given by the connected software:', 'Name recorded with acceptance:'])
       expect(text, before).toContain(`${bare(before)}“${shown}”`);
-    expect(text).toContain('Signature,typed“' + bare(typed).replace(/[“”]/g, '"') + '”');
-    expect(text).toContain('Typedtext:“' + bare(typed).replace(/[“”]/g, '"') + '”' + (/[“”]/.test(typed) ? 'ExacttypedUnicodecodepoints:' + [...typed].map(char => 'U+' + char.codePointAt(0)!.toString(16).toUpperCase()).join('') : ''));
+    expect(text).toContain('Initialstyped“A":x”Filledinfor');
+    expect(text).toContain('Signature,typed“' + plain(bare(typed)) + '”');
+    expect(text).toContain('Typedtext:“' + plain(bare(typed)) + '”' + (plain(typed) !== typed ? 'ExacttypedUnicodecodepoints:' + [...typed].map(char => 'U+' + char.codePointAt(0)!.toString(16).toUpperCase()).join('') : ''));
     let open = 0;
     for (const { text, x, size } of lines) {
       // At the edge of the page a line begins with words of the service or with a quotation mark. Everything else is moved in.

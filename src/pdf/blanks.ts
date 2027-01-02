@@ -156,7 +156,6 @@ export function layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[]
   return { answers: Object.fromEntries(answers), ...(initials === undefined ? {} : { initials }), lines, issues };
 }
 
-
 /** What the worker prints for the signers, and what the certificate says about it. */
 export interface FilledIn {
   lines: PrintedLine[];
