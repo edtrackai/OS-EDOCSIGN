@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Go back to a backup on the server that is in use, see what that changes, and go back again.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+install_first
+client sign first
+cp "$space/key" "$space/good-key"
+server backup
+backup=$(ls "$folder"/backups/manual-*.backup)
+
+step 'Life goes on after the backup'
+client sign after
+leaked=$(server products | grep -o 'key_[a-z0-9]*' | head -n 1)
+server revoke "$leaked"
+id=$(jq -r .id "$space/first.json")
+account=$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc "SELECT account_id FROM esign.requests WHERE id='$id'")
+server operator delete-request "$account" "$id" 'Asked to be forgotten' --confirm "$id"
+
+step 'Without the right answer nothing changes'
+refuses 'Nothing was changed' server restore "$backup" --confirm yes
+client same after
+client status first not_found
+server status
+[ -z "$(docker exec osedocsign-db-1 psql -U postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'osedocsign_%'")" ] || wrong 'a database was left behind'
+if [ -e "$folder/settings.next" ]; then wrong 'settings were left behind'; fi
+
+step 'Go back'
+server restore "$backup" --confirm "$address" | tee "$space/said"
+grep -q '1 request made after the backup will be missing, 1 of them' "$space/said"
+grep -A1 'were revoked and will work again' "$space/said" | grep "$leaked"
+grep -A1 'were erased and will be back' "$space/said" | grep "request $id"
+client same first
+client status after not_found
+old=$(server delete-old | grep -o 'osedocsign_before_.*')
+[ -d "$folder/settings-${old#osedocsign_}" ] || wrong 'the old settings were not kept'
+
+step 'And back again'
+server use-old "$old" --confirm "$address"
+client same after
+client status first not_found
+other=$(server delete-old | grep -o 'osedocsign_before_.*')
+[ "$other" != "$old" ]
+refuses 'Nothing was changed' server delete-old "$other" --confirm no
+server delete-old "$other" --confirm "$other"
+[ -z "$(server delete-old | grep -o 'osedocsign_before_.*')" ]
+server send-waiting --confirm 'the old server is off'
+client sign last
+
+step 'A backup of another address is refused here'
+folder=$space/other
+override "$folder"
+sed "s#^ADDRESS=.*#ADDRESS=https://other.example.com#" "$space/answers" >"$space/other-answers"
+first install --answers "$space/other-answers" --way behind --port 3009 --name other
+server export --plain "$space/other.backup"
+folder=$space/server
+refuses 'This backup belongs to https://other.example.com' server restore "$space/other.backup" --confirm "$address"
+client same last

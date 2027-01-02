@@ -1,0 +1,21 @@
+# The way "https": Caddy on ports 80 and 443 gets and renews the certificate by itself.
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      OSEDOCSIGN_HOST: ${OSEDOCSIGN_HOST:?}
+      OSEDOCSIGN_CADDY_CERTIFICATES: ${OSEDOCSIGN_CADDY_CERTIFICATES:?}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - "${OSEDOCSIGN_SOURCE:?}/server/Caddyfile:/etc/caddy/Caddyfile:ro,z"
+      - certificates:/data
+      - proxy-config:/config
+    networks: [outside]
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+volumes:
+  # Kept between attempts, because the certificate authority limits how many it makes in a week.
+  certificates:
+  proxy-config:

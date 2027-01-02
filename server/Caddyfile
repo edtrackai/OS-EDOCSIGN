@@ -1,0 +1,20 @@
+{
+	# "local_certs" in the automatic checks, otherwise nothing that changes the normal certificates.
+	{$OSEDOCSIGN_CADDY_CERTIFICATES}
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 20m
+			idle 1m
+		}
+		max_header_size 16KB
+	}
+}
+{$OSEDOCSIGN_HOST} {
+	reverse_proxy app:3000 {
+		transport http {
+			max_conns_per_host 384
+			keepalive 10s
+		}
+	}
+}

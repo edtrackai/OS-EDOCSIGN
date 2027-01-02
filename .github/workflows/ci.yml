@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        task: [typecheck, build]
+        task: [typecheck, build, shellcheck]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -57,7 +57,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run ${{ matrix.task }}
+      - if: matrix.task != 'shellcheck'
+        run: pnpm run ${{ matrix.task }}
+      - if: matrix.task == 'shellcheck'
+        run: git ls-files '*.sh' | xargs shellcheck --external-sources --severity=warning
       - if: matrix.task == 'typecheck'
         run: pnpm exec tsc --ignoreConfig --allowJs --checkJs --noEmit --strict --skipLibCheck --types node --target ES2023 --module NodeNext examples/outside-client/compose-demo.mjs
       - if: matrix.task == 'build'
@@ -531,6 +534,35 @@ jobs:
       - run: bash .github/ci/pull.sh postgres:16-alpine
       - run: bash .github/ci/backup.sh
 
+  server:
+    name: server ${{ matrix.scenario }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [install, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, faults,
+          cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
+          cut-off restore-empty before, cut-off restore-empty after, cut-off upgrade before, cut-off upgrade after]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      # Only for the side of the person who signs. The script itself must do without.
+      - run: pnpm install --frozen-lockfile
+      - run: bash .github/ci/pull.sh postgres:16 caddy:2 node:22-bookworm-slim axllent/mailpit:v1.27.8
+      - run: |
+          read -r name arguments <<< "$SCENARIO"
+          read -r -a list <<< "$arguments"
+          bash ".github/ci/server/$name.sh" "${list[@]}"
+      - if: failure()
+        run: docker ps --all; docker ps --all --quiet | xargs -r -n 1 docker logs --tail 40 2>&1 || true
+
   server-proxy:
     name: Caddy connection handling regression
     runs-on: ubuntu-latest
@@ -570,7 +602,7 @@ jobs:
   ci:
     name: CI result
     if: always()
-    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, office-browser, office-container, generated, histories, crash, load, load-proxy, old-browser, production, backup, server-proxy, pdf-campaign]
+    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, office-browser, office-container, generated, histories, crash, load, load-proxy, old-browser, production, backup, server, server-proxy, pdf-campaign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

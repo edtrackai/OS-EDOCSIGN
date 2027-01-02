@@ -1,0 +1,76 @@
+# Used by osedocsign.sh, which sets every OSEDOCSIGN_ name. To add something of your own, for example a certificate authority,
+# put a compose.override.yaml into the folder of the installation and leave this file as it is: an upgrade replaces it.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }]
+    volumes: ["database:/var/lib/postgresql/data"]
+    networks: [inside]
+    healthcheck:
+      # Over the network: while the first start prepares the database, it answers only on its socket.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 60
+    logging: *logs
+
+  app:
+    image: ${OSEDOCSIGN_IMAGE:?}
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 40s
+    # Without a value nothing starts, so a mistake can never let the waiting emails of a restored copy go.
+    command: ["serve", "--outgoing-work=${OSEDOCSIGN_OUTGOING:?}"]
+    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/service.env", format: raw }]
+    depends_on: { db: { condition: service_healthy } }
+    networks: [inside, outside]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logs
+
+  backup:
+    image: postgres:16
+    restart: unless-stopped
+    init: true
+    entrypoint: ["bash", "/backup.sh"]
+    command: ["daily"]
+    env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: osedocsign
+      SERVICE_VERSION: ${OSEDOCSIGN_DATA_VERSION:?}
+    volumes:
+      - "${OSEDOCSIGN_SOURCE:?}/server/backup.sh:/backup.sh:ro,z"
+      - "${OSEDOCSIGN_SETTINGS:?}:/settings:ro,z"
+      - "${OSEDOCSIGN_FOLDER:?}/backups:/backups:z"
+    depends_on: { db: { condition: service_healthy } }
+    networks: [inside]
+    logging: *logs
+
+  # One command at a time. Docker writes no log for it, because a new product key is shown here.
+  tools:
+    image: ${OSEDOCSIGN_IMAGE:?}
+    pull_policy: never
+    profiles: [tools]
+    entrypoint: ["node", "dist/cli/index.js"]
+    env_file:
+      - { path: "${OSEDOCSIGN_SETTINGS:?}/service.env", format: raw }
+      - { path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }
+    networks: [inside, outside]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: { driver: none }
+
+networks:
+  # No way out: nothing but the service can reach the database, and the database can reach nobody.
+  inside: { internal: true }
+  outside: {}
+volumes:
+  database:

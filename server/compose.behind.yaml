@@ -1,0 +1,5 @@
+# The way "behind": your own web server does HTTPS. Only this computer can reach the port. An address other than 127.0.0.1
+# would be open to everybody, because Docker goes past the usual firewall rules.
+services:
+  app:
+    ports: ["127.0.0.1:${OSEDOCSIGN_PORT:?}:3000"]

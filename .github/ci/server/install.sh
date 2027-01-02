@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# An empty server becomes a running service, and no secret is seen anywhere on the way.
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
+step 'Install'
+folder=$space/server
+start_watch
+install_first TEST_EMAIL=operator@example.com
+remember_secrets "$folder/settings"
+[ "$(mails)" = 1 ] || wrong 'the test email did not arrive'
+[[ $(<"$folder/settings/service.env") == *"SMTP_PASSWORD=$mail_password"* ]] || wrong 'the mail password was changed'
+server status | tee "$space/status"
+grep -q 'Certificate until: 20' "$space/status"
+[ "$(stat -c %a "$folder/settings/service.env" "$folder/settings/admin.env" "$folder/settings" "$folder" | tr '\n' ' ')" = '600 600 700 700 ' ]
+
+step 'Use'
+client sign first
+server products | tee "$space/products"
+[ "$(grep -c acc_ "$space/products")" = 1 ] || wrong 'a customer was listed as a product'
+
+step 'Nothing else can be reached'
+compose_id() { docker ps --quiet --filter "label=com.docker.compose.project=osedocsign" --filter "label=com.docker.compose.service=$1"; }
+[ "$(docker ps --filter label=com.docker.compose.project=osedocsign --format '{{.Names}} {{.Ports}}' | grep -v caddy | grep -c -- '->' || true)" = 0 ] || wrong 'another port is open'
+if docker exec "$(compose_id db)" timeout 5 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443' 2>/dev/null; then wrong 'the database can reach the internet'; fi
+[ -z "$(docker exec "$(compose_id app)" printenv ADMIN_DATABASE_URL POSTGRES_PASSWORD || true)" ] || wrong 'the service has the administrator of the database'
+
+step 'Products and addresses'
+refuses 'a product with this name already' server product 'my PRODUCT'
+server new-key 'My product' --replace >/dev/null
+product_key
+client same first
+refuses 'OFFICE_FRAME_ORIGINS must list exact' server allow http://app.example.com
+server allow https://app.example.com
+curl --silent --dump-header "$space/headers" --output /dev/null --cacert "$folder/local-authority.crt" "$address/office"
+grep -q -i 'content-security-policy:.*frame-ancestors.*https://app.example.com' "$space/headers"
+cp "$folder/settings/service.env" "$space/good"
+sed -i 's/^SMTP_FROM=.*/SMTP_FROM=nobody/' "$folder/settings/service.env"
+refuses 'SMTP_FROM must be' server apply
+client same first
+cp "$space/good" "$folder/settings/service.env"
+echo ACCOUNT_EMAILS_PER_DAY=77 >>"$folder/settings/service.env"
+server apply
+[ "$(docker exec "$(compose_id app)" printenv ACCOUNT_EMAILS_PER_DAY)" = 77 ]
+
+step 'Install again: nothing new is made'
+cp "$folder/settings/service.env" "$space/settings-before"
+first install --answers "$space/answers" --local >"$space/again"
+cmp "$folder/settings/service.env" "$space/settings-before"
+if grep -q esk_ "$space/again"; then wrong 'a second key was made'; fi
+client same first
+
+step 'The daily backup'
+timeout 150 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 2; done"
+server backup
+server status | grep 'Last good backup'
+printf 'a password for the export\n' >"$space/password"
+cat "$space/password" >>"$secrets"
+server export --password-file "$space/password"
+
+step 'Operator commands'
+server operator retry-failed | grep 'Made 0 failed jobs'
+id=$(jq -r .id "$space/first.json")
+account=$(docker exec "$(compose_id db)" psql -U postgres -d osedocsign -Atc "SELECT account_id FROM esign.requests WHERE id='$id'")
+refuses 'Deletion cancelled' server operator delete-request "$account" "$id" 'The test is over' --confirm wrong
+client same first
+server operator delete-request "$account" "$id" 'The test is over' --confirm "$id"
+client status first not_found
+
+step 'Two commands at the same time, and a restart of Docker'
+exec 7>"$folder/.lock"
+flock 7
+refuses 'Another command is working' server backup
+exec 7>&-
+sudo systemctl restart docker
+timeout 90 bash -c "until curl --fail --silent --cacert '$folder/local-authority.crt' '$address/readyz'; do sleep 1; done"
+
+step 'Secrets'
+sleep 1
+no_foreign_tools
+end_watch 's/^Key: esk_.*//'
