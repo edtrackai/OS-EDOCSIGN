@@ -15,7 +15,8 @@ it('gives back exactly what was encrypted, in pieces of any size, and never make
     const file = await collect(encryptBackup(password, pieces(plain)));
     expect(await collect(decryptBackup(password, pieces(file, 11)))).toEqual(plain);
     if (length > 15) expect(file.includes(plain)).toBe(false);
-    expect((await collect(encryptBackup(password, pieces(plain)))).equals(file)).toBe(false);
+    const again = await collect(encryptBackup(password, pieces(plain)));
+    for (const [from, to] of [[20, 36], [36, 48]]) expect(again.subarray(from, to).equals(file.subarray(from, to))).toBe(false);
   }
 });
 

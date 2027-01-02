@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from '../../../store/__tests__/database.js';
 import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
 import { compareDatabases, deleteDatabase, listDatabases, migrateDatabase, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
@@ -50,6 +50,15 @@ it('makes the roles and the database as often as it is asked, with the passwords
   await expect(prepareDatabase(live, true)).rejects.toThrow('Only an unfinished restore');
   await mark(live, 'old');
   expect(await marks()).toEqual(['acc_old']);
+});
+
+it('turns the log of PostgreSQL off before it sends a password', async () => {
+  const sent = vi.spyOn(pg.Client.prototype, 'query');
+  await prepareDatabase();
+  const texts = sent.mock.calls.map(([text]) => String(text));
+  sent.mockRestore();
+  expect(texts[0]).toContain("log_min_error_statement='panic'; SET log_statement='none'; SET log_min_duration_statement=-1");
+  expect(texts.filter(text => text.includes(' PASSWORD '))).toHaveLength(2);
 });
 
 it('refuses a database of a newer version', async () => {
