@@ -128,7 +128,7 @@ test('has the logo with the name next to it and the button in the colour of the 
     f.advance(3 * DAY);
     expect(await f.turn()).toBe(1);
     expect(f.reminders()[1]).not.toHaveProperty('logo');
-    expect(f.reminders()[1]!.html).toMatch(/^<p>A signing request[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p>https:[^<]+<\/p>$/);
+    expect(f.reminders()[1]!.html).toMatch(/^<p style="[^"]*">A signing request[^]*<\/p><p><a href="[^"]+">Open the document to sign<\/a><\/p><p style="[^"]*">https:[^<]+<\/p>$/);
   } finally { await admin.end(); await f.db.close(); }
 });
 
