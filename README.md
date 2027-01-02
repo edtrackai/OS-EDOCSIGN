@@ -107,6 +107,20 @@ node examples/connect/server.mjs
 
 Open http://localhost:4000 and choose **Documents to sign**. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
 
+### Update a local trial
+
+Get the new version and keep what is already in the trial. Read the [changelog](CHANGELOG.md) first:
+
+```sh
+git pull
+docker compose stop app
+docker compose build app
+docker compose run --rm -e ADMIN_DATABASE_URL app migrate
+docker compose up -d app
+```
+
+This is for the disposable trial only. For a service with real documents, follow [Upgrade](docs/operators.md#upgrade) and make a backup first.
+
 ### Place boxes before sending
 
 With the same account key, create an unsent test request and a private placement session. The example uses the disposable PDF from the demo and the current sender confirmation version.
