@@ -561,7 +561,7 @@ jobs:
           read -r -a list <<< "$arguments"
           bash ".github/ci/server/$name.sh" "${list[@]}"
       - if: failure()
-        run: docker ps --all; docker ps --all --quiet | xargs -r -n 1 docker logs --tail 40 2>&1 || true
+        run: docker ps --all; sudo ss -tanp '( sport = :443 or sport = :80 )'; docker ps --all --quiet | xargs -r -n 1 docker logs --tail 40 2>&1 || true
 
   server-proxy:
     name: Caddy connection handling regression

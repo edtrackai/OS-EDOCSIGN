@@ -57,8 +57,8 @@ answers_for() { # FILE [more lines]
 }
 
 # --- the script, as on a server that has only Docker ---
-# Programs of this machine that a server may not have. Using one is a mistake in the script.
-for name in node pnpm npm jq openssl psql pg_dump git python3 python perl; do
+# Programs of this machine that a server may not have. Using one is a mistake in the script. (Docker itself looks for git when it builds.)
+for name in node pnpm npm jq openssl psql pg_dump python3 python perl; do
   printf '#!/bin/sh\necho "%s" >>"%s/used-tools"\nexit 127\n' "$name" "$space" >"$space/tools/$name"
   chmod 755 "$space/tools/$name"
 done

@@ -34,6 +34,14 @@ first install --answers "$space/answers" --local
 product_key
 client sign first
 
+step 'A port is taken while the service is off'
+server stop
+docker run -d --name test-web -p 127.0.0.1:443:443 caddy:2 >/dev/null
+refuses 'The service did not start' server start
+docker rm --force test-web >/dev/null
+server start
+client same first
+
 step 'The disk is full'
 server backup
 timeout 120 bash -c "until ls '$folder'/backups/daily-*.backup 2>/dev/null; do sleep 2; done"

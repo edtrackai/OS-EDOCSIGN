@@ -233,9 +233,14 @@ wait_app() {
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
-  local services=(db app backup)
+  local services=(db app backup) attempt
   if [ "$OSEDOCSIGN_WAY" = https ]; then services+=(caddy); fi
-  compose up -d "${services[@]}" && wait_app
+  # Docker sometimes finds a free port taken for a moment, and then leaves that container off.
+  for attempt in 1 2 3; do
+    if compose up -d "${services[@]}"; then wait_app; return; fi
+    if ((attempt < 3)); then warn 'Docker could not start everything. Trying again.'; sleep 3; fi
+  done
+  return 1
 }
 
 # --- reaching it from outside -----------------------------------------------------------------------------------------
