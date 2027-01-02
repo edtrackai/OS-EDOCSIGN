@@ -7,7 +7,7 @@ import { openapi } from '../http/openapi.js';
 import { createClient, signFromLink } from '../../examples/outside-client/client.mjs';
 import {
   API_ROUTES, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION,
-  SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, SigningOutcomeSchema, ProofSchema, type ErrorCode,
+  SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, SigningOutcomeSchema, ProofSchema, TemplateSchema, TemplateSummarySchema, type ErrorCode,
 } from '../contract/index.js';
 
 /** Small repeatable generator, so that a failure can be run again from its seed. */
@@ -117,7 +117,9 @@ export async function hostileService(product = false) {
     const filesLink=await until(()=>f.mail.find(m=>m.to.email===completedEmail&&m.text.includes('/files/'))?.text.match(/http:\/\/localhost:\d+\/files\/[^\s]+/)?.[0]);
     const filesToken=tokenOf(filesLink);
     secrets.push(filesToken);
-    return { endpoint: await addWebhook(side), documentId: document.id, presented: document.presentedSha256, draft: draft.id, sent: sent.id, completed:completed.id, decline:decline.id, tokens:{...tokens,files:filesToken,decline:declineToken} };
+    // The name carries the marker on the other side, so reading anything of it would be noticed.
+    const template = await side.client.createTemplate({ reference: 'template-' + randomBytes(4).toString('hex'), name: title, documentId: document.id, title, roles, placement: { mode: 'fields', fields: [{ ...box, type: 'signature' }] } });
+    return { template, endpoint: await addWebhook(side), documentId: document.id, presented: document.presentedSha256, draft: draft.id, sent: sent.id, completed:completed.id, decline:decline.id, tokens:{...tokens,files:filesToken,decline:declineToken} };
   }
 
   function call(method: string, path: string, headers: Record<string, string>, body?: string | Uint8Array, retried = false): Promise<Answer> {
@@ -171,7 +173,10 @@ export async function hostileService(product = false) {
     } else if (route && answer.status < 300 && answer.type.includes('json')) {
       const body: unknown = JSON.parse(Buffer.from(answer.text, 'latin1').toString('utf8'));
       if (route.name === 'getDocument' || route.name === 'uploadDocument') DocumentSchema.parse(body);
-      if (['createRequest', 'getRequest', 'replacePlacement', 'sendRequest', 'resendRequest', 'voidRequest'].includes(route.name))
+      if (['createTemplate', 'getTemplate', 'saveTemplate'].includes(route.name)) TemplateSchema.parse(body);
+      if (['archiveTemplate', 'restoreTemplate'].includes(route.name)) TemplateSummarySchema.parse(body);
+      if (route.name === 'listTemplates') TemplateSummarySchema.array().parse(body);
+      if (['createRequest', 'createRequestFromTemplate', 'getRequest', 'replacePlacement', 'sendRequest', 'resendRequest', 'voidRequest'].includes(route.name))
         SignatureRequestSchema.parse(body);
       if (['openPlacement','savePlacement','keepPlacement'].includes(route.name)) PlacementViewSchema.parse(body);
       if (route.name==='saveAccount') CustomerAccountSchema.parse(body);
@@ -201,12 +206,17 @@ export async function hostileService(product = false) {
 type Service = Awaited<ReturnType<typeof hostileService>>;
 type Prepared = Awaited<ReturnType<Service['prepare']>>;
 
+const roles = [{ key: 'one', label: 'Signer', order: 1 }];
 const box = { signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 };
 function validBody(name: string, side: Prepared): unknown {
   switch (name) {
     case 'createRequest': return { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' },
       signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] }, send: false,
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
+    case 'createRequestFromTemplate': return { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com', order: 2 }],
+      signaturePage: true, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' }, send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
+    case 'createTemplate': return { name: 'Template', documentId: side.documentId, title: 'Title', message: 'Hello', expiresInDays: 5, roles, placement: { mode: 'fields', fields: [box] } };
+    case 'saveTemplate': return { baseVersion: 1, name: 'Changed', documentId: side.documentId, title: 'Title', roles, placement: { mode: 'signature_page' } };
     case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
     case 'saveAccount': return { name: 'Customer Ltd' };
@@ -243,10 +253,10 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       signers:[{key:'one',name:'Signer',email:'void@example.com',order:1}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},
     });
-    for(const name of ['uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
+    for(const name of ['createTemplate','listTemplates','getTemplate','createRequestFromTemplate','saveTemplate','archiveTemplate','restoreTemplate','uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
       const route=routes.find(r=>r.name===name)!;
       const requestId=name==='voidRequest'?draft.id:name==='readFile'?own.completed:own.draft;
-      const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint).replace(':accountReference','customer-2');
+      const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint).replace(':templateId',own.template.id).replace(':accountReference','customer-2');
       const body=name==='uploadDocument'?s.f.bytes:validBody(name,own);
       const headers:Record<string,string>={...(name==='saveAccount'?{authorization:'Bearer '+s.own.product}:s.as(s.own)),'idempotency-key':'valid-'+name};
       if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':'application/json';
@@ -270,10 +280,11 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
     const id = (good: string) => g.chance(0.85) ? good : encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?')) || '-';
     const place = route.path.includes('/place') || route.name === 'replacePlacement' || route.name === 'sendRequest' || route.name === 'createPlacementSession';
     let path = route.path.replace(':documentId', () => id(side.documentId)).replace(':requestId', () => id(route.name==='decline'?side.decline:route.name==='openFiles'||route.name==='readSignedFile'||route.name==='readFile'?side.completed:place !== g.chance(0.15) ? side.draft : side.sent))
-      .replace(':file', () => id(g.pick(route.name==='readSignedFile'?['sealed','certificate','proof']:['original','presented','sealed','certificate','proof']))).replace(':endpointId', () => id(side.endpoint)).replace(':accountReference', () => id('customer-' + g.int(5)));
+      .replace(':file', () => id(g.pick(route.name==='readSignedFile'?['sealed','certificate','proof']:['original','presented','sealed','certificate','proof']))).replace(':endpointId', () => id(side.endpoint)).replace(':templateId', () => id(side.template.id)).replace(':accountReference', () => id('customer-' + g.int(5)));
     if (g.chance(0.02)) path = path.replace(/[^/]*$/, g.pick(['%', '%ff', '%c0%af', '..%2f..', '%00']));
     if (route.name === 'listRequests' && g.chance(0.8)) path += '?' + g.pick(['limit', 'cursor', 'status', 'x']) + '=' + encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?'));
     else if (route.name === 'uploadDocument' && g.chance(0.8)) path += '?filename=' + encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?'));
+    else if (route.name === 'getTemplate' && g.chance(0.5)) path += '?version=' + encodeURIComponent(g.chance(0.4) ? '1' : g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?'));
     else if (g.chance(0.05)) path += g.pick(['?a=1', '?a[b]=1', '?a=1&a=2', '?__proto__[x]=1', '?', '?%']);
     const token = kind === 'api' ? route.name === 'saveAccount' ? s.own.product : s.own.apiKey : route.name==='decline'?own.tokens.decline:route.path.includes('/place') ? own.tokens.place : route.path.includes('/files')?own.tokens.files:own.tokens.sign;
     const headers: Record<string, string> = { 'x-forwarded-for': [1, 2, 3, 4].map(() => 1 + g.int(250)).join('.') };

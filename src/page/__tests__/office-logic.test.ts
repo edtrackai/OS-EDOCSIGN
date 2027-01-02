@@ -1,19 +1,51 @@
 import { expect, test } from 'vitest';
 import { RequestStatusSchema } from '../../contract/index.js';
-import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from '../client/office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from '../client/office-logic.js';
 
 test('every status has a name people understand', () => {
   expect(Object.keys(statusNames).sort()).toEqual([...RequestStatusSchema.options].sort());
 });
 test('people get one turn together or one each, in the order typed', () => {
   const rows = [{ name: ' Ada ', email: ' ada@example.com ' }, { name: 'Ben', email: 'ben@example.com' }];
-  expect(signersFrom(rows, true)).toEqual([{ key: 'person1', name: 'Ada', email: 'ada@example.com', order: 1 }, { key: 'person2', name: 'Ben', email: 'ben@example.com', order: 1 }]);
-  expect(signersFrom(rows, false).map(signer => signer.order)).toEqual([1, 2]);
+  expect(signersFrom(rows, 'together')).toEqual([{ key: 'person1', name: 'Ada', email: 'ada@example.com', order: 1 }, { key: 'person2', name: 'Ben', email: 'ben@example.com', order: 1 }]);
+  expect(signersFrom(rows, 'ordered').map(signer => signer.order)).toEqual([1, 2]);
+});
+test('turns that other software mixed stay as they are, and who is new comes last', () => {
+  const at = (...orders: number[]) => orders.map((order, index) => ({ order, name: 'P' + index, email: 'p@example.com', key: 'k' + index }));
+  expect([at(1), at(1, 1), at(1, 2), at(1, 1, 2)].map(turnsOf)).toEqual(['together', 'together', 'ordered', 'kept']);
+  expect(signersFrom([...orderOf(at(2, 1, 1)), { name: 'New', email: 'n@example.com' }], 'kept').map(({ key, order }) => [key, order])).toEqual([['k1', 1], ['k2', 1], ['k0', 2], ['person1', 3]]);
+  expect(signersFrom([...at(1, 20, 20), { name: 'New', email: 'n@example.com' }], 'kept').at(-1)!.order).toBe(20);
+});
+test('a role gets a key that software can use, once and for good', () => {
+  const keys = (rows: Parameters<typeof rolesFrom>[0], taken?: string[]) => rolesFrom(rows, 'ordered', taken).map(role => role.key);
+  expect(keys([{ label: ' Véndor & Son ' }, { label: 'Buyer' }, { label: 'buyer' }, { label: '买方' }, { label: '卖方' }])).toEqual(['vendor_son', 'buyer', 'buyer2', 'role1', 'role2']);
+  // Another name, another place in the order, and a role that was removed before.
+  expect(rolesFrom([{ key: 'buyer', label: 'Purchaser', order: 1 }, { label: 'Seller' }], 'ordered', ['seller'])).toEqual([{ key: 'buyer', label: 'Purchaser', order: 1 }, { key: 'seller2', label: 'Seller', order: 2 }]);
+  expect(keys([{ label: 'x'.repeat(200) }])[0]).toMatch(/^[a-z0-9_]{1,64}$/);
+  const at = { type: 'signature' as const, page: 1, x: 0, y: 0, width: 100, height: 40 };
+  const placement = { mode: 'fields' as const, fields: [{ signer: 'a', ...at }, { signer: 'b', ...at }] };
+  expect(roleBoxes(placement, [{ key: 'b' }])).toEqual({ mode: 'fields', fields: [{ signer: 'b', ...at }] });
+  expect(roleBoxes(placement, [{ key: 'c' }])).toEqual({ mode: 'signature_page' });
+  expect(describeBoxes(placement, [{ key: 'a', label: 'Buyer' }, { key: 'b', label: 'Seller' }])).toEqual(['Box 1: Buyer – signature, page 1', 'Box 2: Seller – signature, page 1']);
+});
+test('people are matched to the roles by row, and a refusal is shown at the right person', () => {
+  const roles = [{ key: 'person1', label: 'A', order: 1 }, { key: 'b', label: 'B', order: 2 }], row = (name: string) => ({ name, email: name + '@example.com' });
+  expect(templatePeople(roles, [row('ada'), row('ben'), row('cat'), row('dan')])).toEqual({
+    people: [{ role: 'person1', ...row('ada') }, { role: 'b', ...row('ben') }],
+    // Never the key of a role, and always after everybody else.
+    extraPeople: [{ key: 'person2', ...row('cat'), order: 3 }, { key: 'person3', ...row('dan'), order: 4 }] });
+  expect(templatePeople(roles.map(role => ({ ...role, order: 1 })), [row('ada'), row('ben'), row('cat')]).extraPeople[0]!.order).toBe(1);
+  const box = { type: 'name' as const, page: 1, x: 0, y: 0, width: 100, height: 40 };
+  const placement = { mode: 'fields' as const, fields: [{ signer: 'b', ...box }] };
+  const shown = (path: string) => officeMessage(templateProblem({ code: 'invalid_request', issues: [{ path, message: 'Wrong' }] }, { roles, placement }));
+  expect([shown('people.1.email'), shown('extraPeople.0.name'), shown('title')]).toEqual(['Person 2, email: Wrong', 'Person 3, name: Wrong', 'Title: Wrong']);
+  expect(shown('fields.0')).toContain('Person 2, name: This name is too long for its box.');
+  expect(templateProblem({ code: 'connection' }, { roles, placement })).toEqual({ code: 'connection' });
 });
 test('a person keeps their key when moved, and a new person never gets the key of somebody removed', () => {
   const ada = { key: 'person1', name: 'Ada', email: 'ada@example.com' }, ben = { key: 'person2', name: 'Ben', email: 'ben@example.com' }, cat = { name: 'Cat', email: 'cat@example.com' };
   const before = [{ id: 'sgn_1', key: 'person1' }, { id: 'sgn_2', key: 'person2' }], keys = before.map(signer => signer.key);
-  const named = (rows: Parameters<typeof signersFrom>[0]) => signersFrom(rows, false, keys).map(({ key, name, order }) => [key, name, order]);
+  const named = (rows: Parameters<typeof signersFrom>[0]) => signersFrom(rows, 'ordered', keys).map(({ key, name, order }) => [key, name, order]);
   expect(named([ben, ada])).toEqual([['person2', 'Ben', 1], ['person1', 'Ada', 2]]);
   expect(named([cat, ben])).toEqual([['person3', 'Cat', 1], ['person2', 'Ben', 2]]);
   const field = (id: string, signerId: string, x: number) => ({ id, signerId, type: 'signature' as const, page: 1, x, y: 0, width: 100, height: 40 });

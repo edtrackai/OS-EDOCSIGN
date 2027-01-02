@@ -34,15 +34,67 @@ export function describeEvent(event, signers) {
   return localTime(event.occurredAt) + ': ' + (history[event.type] ?? event.type) + (who ? ' (' + who + ')' : '') + reason;
 }
 
+/** How the turns are shared out: everybody at once, one after another, or a mix that only other software makes. */
+export function turnsOf(people) {
+  const orders = new Set(people.map(person => person.order)).size;
+  return orders <= 1 ? 'together' : orders === people.length ? 'ordered' : 'kept';
+}
+export const orderOf = people => [...people].sort((a, b) => a.order - b.order);
+/** One turn for each row. With `kept` everybody keeps their own, and who is new comes after them. */
+function turnsFor(rows, turns) {
+  let last = Math.max(0, ...rows.map(row => row.order ?? 0));
+  return rows.map((row, index) => turns === 'together' ? 1 : turns === 'ordered' ? index + 1 : row.order ?? Math.min(20, ++last));
+}
+/** The roles of a template. The key comes from the name when a role is new, because software has to use it. */
+export function rolesFrom(rows, turns, taken = []) {
+  const used = new Set([...taken, ...rows.map(row => row.key)]), orders = turnsFor(rows, turns);
+  return rows.map((row, index) => {
+    let { key } = row;
+    if (!key) {
+      const base = row.label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50) || 'role';
+      for (let n = 1; !key || used.has(key); n++) key = n === 1 && base !== 'role' ? base : base + n;
+      used.add(key);
+    }
+    return { key, label: row.label.trim(), order: orders[index] };
+  });
+}
+/** The boxes of the roles that are still there. */
+export function roleBoxes(placement, roles) {
+  const fields = placement.mode === 'fields' ? placement.fields.filter(box => roles.some(role => role.key === box.signer)) : [];
+  return fields.length ? { mode: 'fields', fields } : { mode: 'signature_page' };
+}
+/** Who signs when a template is used. The rows of the roles come first, in the order of the template. */
+export function templatePeople(roles, rows) {
+  const together = turnsOf(roles) === 'together', last = Math.max(...roles.map(role => role.order));
+  const typed = rows.map(row => ({ name: row.name.trim(), email: row.email.trim() }));
+  const extra = signersFrom(typed.slice(roles.length), 'ordered', roles.map(role => role.key));
+  return { people: roles.map((role, index) => ({ role: role.key, ...typed[index] })),
+    extraPeople: extra.map(person => ({ ...person, order: together ? last : Math.min(20, last + person.order) })) };
+}
+/** The service names roles and boxes. On the screen they are all people, in the order of the rows. */
+export function templateProblem(error, template) {
+  if (!Array.isArray(error?.issues)) return error;
+  const { roles, placement } = template;
+  return { ...error, issues: error.issues.map(issue => {
+    const [, kind, index, rest = ''] = /^(people|extraPeople|fields)\.(\d+)(\..*)?$/.exec(issue.path ?? '') ?? [];
+    if (!kind) return issue;
+    const box = kind === 'fields' && placement.mode === 'fields' ? placement.fields[index] : undefined;
+    if (kind === 'fields') return box ? { path: 'signers.' + roles.findIndex(role => role.key === box.signer) + '.name',
+      message: 'This name is too long for its box. Use a shorter one, or choose that they sign on a page at the end.' } : issue;
+    return { ...issue, path: 'signers.' + (Number(index) + (kind === 'extraPeople' ? roles.length : 0)) + rest };
+  }) };
+}
+
 /**
- * The rows as typed in, in order. `together` gives everybody the same turn. Boxes follow the key, so a
+ * The rows as typed in, in order. `turns` says who gets the document when. Boxes follow the key, so a
  * person keeps theirs when moved, and a new person never gets a key that somebody in the old draft had.
  */
-export function signersFrom(rows, together, taken = []) {
+export function signersFrom(rows, turns, taken = []) {
   const used = new Set([...taken, ...rows.map(row => row.key)]);
+  const orders = turnsFor(rows, turns);
   let number = 0;
   const free = () => { do number++; while (used.has('person' + number)); return 'person' + number; };
-  return rows.map((row, index) => ({ key: row.key ?? free(), name: row.name.trim(), email: row.email.trim(), order: together ? 1 : index + 1 }));
+  return rows.map((row, index) => ({ key: row.key ?? free(), name: row.name.trim(), email: row.email.trim(), order: orders[index] }));
 }
 /** The boxes of the people who are still there, by key. */
 export function carryBoxes(placement, before, now) {
@@ -58,10 +110,11 @@ export function fileName(title, file) {
   return base + { sealed: ' (signed).pdf', certificate: ' (certificate).pdf', proof: ' (proof).json', original: ' (original).pdf', presented: '.pdf' }[file];
 }
 
-/** The boxes as the placing page numbers them, with the person's name instead of an id. */
+/** The boxes as the placing page numbers them, with the person's name instead of an id. In a template they belong to roles. */
 export function describeBoxes(placement, signers) {
   if (placement.mode !== 'fields') return [];
-  return placement.fields.map((field, index) => 'Box ' + (index + 1) + ': ' + (signers.find(signer => signer.id === field.signerId)?.name ?? 'Unknown') +
+  const whose = field => { const owner = signers.find(each => field.signerId ? each.id === field.signerId : each.key === field.signer); return owner?.name ?? owner?.label ?? 'Unknown'; };
+  return placement.fields.map((field, index) => 'Box ' + (index + 1) + ': ' + whose(field) +
     ' – ' + field.type + ', page ' + field.page);
 }
 
@@ -77,7 +130,8 @@ export function officeMessage(error) {
   const issues = Array.isArray(error?.issues) ? error.issues.filter(issue => typeof issue?.message === 'string') : [];
   if (issues.length) return issues.map(({ path = '', message }) => {
     const person = /^signers\.(\d+)(?:\.(\w+))?/.exec(path);
-    const label = person ? 'Person ' + (Number(person[1]) + 1) + (person[2] ? ', ' + person[2] : '') : labels[path];
+    const role = /^roles\.(\d+)/.exec(path);
+    const label = role ? 'Role ' + (Number(role[1]) + 1) : person ? 'Person ' + (Number(person[1]) + 1) + (person[2] ? ', ' + person[2] : '') : labels[path];
     return (label ? label + ': ' : '') + message;
   }).join('\n');
   // Only messages written by the service or this page, never the browser's own wording.

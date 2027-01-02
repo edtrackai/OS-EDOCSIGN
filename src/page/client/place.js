@@ -7,9 +7,9 @@ import { placementIssues } from './form-issues.js';
 /**
  * The private placing link opens this on its own. The office screens pass `key` (where the unsaved
  * boxes are kept), `active` (false once the person went elsewhere), `saved` (what to do next) and
- * `start` (boxes to begin with when none are saved yet).
+ * `start` (boxes to begin with when none are saved yet). `intro` is the first line on the screen.
  */
-export async function placement(call,{key=location.pathname,active=()=>true,saved,start=[]}={}){
+export async function placement(call,{key=location.pathname,active=()=>true,saved,start=[],intro='Choose where each person will sign. Check the presented copy before sending.'}={}){
   const view=await call('openPlacement'),{pages}=view;
   let signers=view.signers,revision=view.revision,conflict=null;
   // PlacementView intentionally carries no document hash. Signing verifies the
@@ -17,7 +17,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const pdf=await verifiedDocument(await call('readPlacementDocument'));
   if(pdf.numPages!==pages.length){await pdf.destroy();throw {code:'hash'};}
   if(!active())return {dispose:()=>pdf.destroy()};
-  screen(view.title,'Choose where each person will sign. Check the presented copy before sending.');
+  screen(view.title,intro);
   const deadline=element('p','',content);deadline.setAttribute('role','status');
   function expiry(instant){if(!saved)deadline.textContent='Placing link ends '+printableTime(instant)+'. It is extended while you use this page, up to 12 hours.';}
   expiry(view.expiresAt);

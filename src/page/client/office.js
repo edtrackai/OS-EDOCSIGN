@@ -2,17 +2,18 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, signersFrom, statusNames, statusOf, titleFrom } from './office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
+import { templateScreens } from './office-templates.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
 // The token is kept here only. It is never written to storage, so closing the page forgets it.
 let token = null, me = null, lastCall = 0;
 
-async function call(name, { requestId = '', file = '', query = '', body, key, progress, signal } = {}) {
+async function call(name, { requestId = '', templateId = '', documentId = '', file = '', query = '', body, key, progress, signal } = {}) {
   const route = routes[name], pdf = body instanceof Blob;
   lastCall = Date.now();
   try {
-    const response = await fetch(route.path.replace(':requestId', encodeURIComponent(requestId)).replace(':file', encodeURIComponent(file)) + query, {
+    const response = await fetch(route.path.replace(':requestId', encodeURIComponent(requestId)).replace(':templateId', encodeURIComponent(templateId)).replace(':documentId', encodeURIComponent(documentId)).replace(':file', encodeURIComponent(file)) + query, {
       method: route.method, credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
       headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(key ? { 'Idempotency-Key': key } : {}),
         ...(body === undefined ? {} : { 'Content-Type': pdf ? 'application/pdf' : 'application/json' }) },
@@ -22,7 +23,7 @@ async function call(name, { requestId = '', file = '', query = '', body, key, pr
       const problem = await response.json().catch(() => ({}));
       throw { code: problem.error?.code ?? 'unknown', message: problem.error?.message, issues: problem.error?.issues };
     }
-    if (name === 'readOfficeFile') return await readBytes(response, progress);
+    if (name === 'readOfficeFile' || name === 'readOfficeDocument') return await readBytes(response, progress);
     return response.status === 204 ? null : await response.json();
   } catch (error) {
     if (error?.code === 'office_session_ended') { ended(); throw { code: 'ended' }; }
@@ -103,6 +104,27 @@ function text(parent, label, value) {
   element('strong', label + ': ', line);
   line.append(value);
   return line;
+}
+/** Puts a message beside the field it belongs to. */
+function complaints() {
+  let clear = () => {};
+  return { clear: () => clear(), show(field, words) {
+    clear();
+    const note = element('p', words); note.id = 'problem'; note.className = 'transcript'; note.setAttribute('role', 'alert');
+    field.closest('label').after(note);
+    field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', note.id);
+    clear = () => { note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); clear = () => {}; };
+    field.focus();
+  } };
+}
+/** The third choice is only there when other software made a mix, and keeps it. */
+function turnsControl(parent, now) {
+  const turns = control(parent, 'When do they get the document?', 'select');
+  for (const [value, name] of [['together', 'All at the same time'], ['ordered', 'One after another, in the order above'], ...(now === 'kept' ? [['kept', 'As it was set up: some at the same time, others after them']] : [])])
+    element('option', name, turns).value = value;
+  turns.value = now;
+  // Moving somebody up means nothing unless the order counts.
+  return { value: () => turns.value, moved() { if (turns.value === 'kept') turns.value = 'ordered'; } };
 }
 
 // --- the list ---------------------------------------------------------------------
@@ -200,10 +222,48 @@ async function details(requestId, message = '') {
 
 // --- a new document ---------------------------------------------------------------------
 
-const blank = () => ({ rows: [{ name: '', email: '' }], together: true, file: null, title: '', message: '', senderName: me.accountName, days: 14 });
+const blank = () => ({ rows: [{ name: '', email: '' }], together: 'together', file: null, title: '', message: '', senderName: me.accountName, days: 14 });
 const started = draft => Boolean(draft && (draft.file || draft.title.trim() || draft.message.trim() || draft.rows.some(row => row.name.trim() || row.email.trim())));
 /** A form that was left without finishing it. It is kept until the page closes. */
 let unfinished = null;
+
+/** What a template fills in. The roles are in the order in which they sign. */
+const fromTemplate = (t, before = blank()) => {
+  const roles = orderOf(t.roles);
+  return { ...before, template: { ...t, roles }, rows: roles.map(() => ({ name: '', email: '' })), atEnd: t.placement.mode !== 'fields', file: null, documentId: undefined,
+    title: t.title, message: t.message ?? '', days: t.expiresInDays };
+};
+/** Puts the choice of a template above the form, once there is one to choose. */
+async function offerTemplates(parent, form) {
+  let found;
+  try { found = (await call('listOfficeTemplates')).filter(each => !each.archived); }
+  catch (error) {
+    if (error.code === 'ended' || !parent.isConnected) return;
+    const again = element('div', undefined, parent); again.className = 'actions';
+    element('span', 'The templates could not be loaded.', again);
+    button('Load the templates again', again, () => { again.remove(); offerTemplates(parent, form); });
+    return;
+  }
+  if (!found.length || !parent.isConnected) return;
+  const section = element('section', undefined, parent);
+  const choose = control(section, 'From a template', 'select');
+  element('option', 'Choose a template', choose).value = '';
+  for (const each of found) element('option', each.name, choose).value = each.id;
+  const doing = action(section);
+  let asked = false;
+  button('Use this template', section, () => doing.run('Loading the template…', async () => {
+    if (!choose.value) { choose.focus(); throw { code: 'choice', message: 'Choose a template first.' }; }
+    form.store();
+    if (!asked && started(form.draft)) { asked = true; throw { code: 'choice', message: 'The template replaces what you filled in below. Choose Use this template again if that is what you want.' }; }
+    return call('getOfficeTemplate', { templateId: choose.value });
+  }, t => useTemplate(t, form.draft)));
+}
+function useTemplate(t, before) {
+  // What was typed in the form before goes away with it.
+  leave = null;
+  unfinished = fromTemplate(t, before && { ...blank(), senderName: before.senderName });
+  newDocument();
+}
 
 /** With `replaces`, the form corrects a draft: the service puts the new one in its place. */
 function newDocument(draft) {
@@ -215,8 +275,13 @@ function newDocument(draft) {
   // Leaving the screen before stores what was typed there, so this comes first.
   enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
   let note;
+  const choice = !draft && !unfinished?.template && element('div', undefined, content);
   if (!draft) {
-    if (started(unfinished)) {
+    if (unfinished?.template) {
+      note = element('div', undefined, content); note.className = 'actions';
+      element('span', 'This document is made from the template ' + unfinished.template.name + '.', note);
+      button('Start without a template', note, () => { leave = null; unfinished = null; newDocument(); });
+    } else if (started(unfinished)) {
       note = element('div', undefined, content); note.className = 'actions';
       element('span', 'The document you started is still here.', note);
       button('Start with an empty form', note, () => { leave = null; unfinished = null; newDocument(); });
@@ -227,8 +292,10 @@ function newDocument(draft) {
   form.noValidate = true;
   const about = element('section', undefined, form);
   element('h2', '1. The document', about);
-  const file = control(about, 'PDF file, up to 20 MB', 'input', 'file');
+  const { template } = draft, fixed = template ? template.roles.length : 0;
+  const file = control(template ? element('div') : about, 'PDF file, up to 20 MB', 'input', 'file');
   file.accept = 'application/pdf,.pdf';
+  if (template) text(about, 'PDF file', template.filename);
   const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : '', about);
   const title = control(about, 'Title'); title.maxLength = 200; title.value = draft.title;
   file.addEventListener('change', () => {
@@ -242,30 +309,43 @@ function newDocument(draft) {
   element('h2', '2. The people who sign', group);
   const rows = element('div', undefined, group);
   const inputs = [];
-  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, key: row.key })); }
+  function keep() { draft.rows = inputs.map(row => ({ name: row.name.value, email: row.email.value, key: row.key, order: row.order })); }
   function show() {
     rows.replaceChildren(); inputs.length = 0;
     draft.rows.forEach((row, index) => {
       const box = element('fieldset', undefined, rows);
-      element('legend', 'Person ' + (index + 1), box);
+      element('legend', 'Person ' + (index + 1) + (index < fixed ? ': ' + template.roles[index].label : ''), box);
       const grid = element('div', undefined, box); grid.className = 'grid';
       const name = control(grid, 'Full name'); name.maxLength = 200; name.value = row.name; name.autocomplete = 'off';
       const email = control(grid, 'Email address', 'input', 'email'); email.maxLength = 254; email.value = row.email; email.autocomplete = 'off';
-      inputs.push({ name, email, key: row.key });
-      if (draft.rows.length > 1) {
+      inputs.push({ name, email, key: row.key, order: row.order });
+      if (draft.rows.length > 1 && index >= fixed) {
         const change = element('div', undefined, box); change.className = 'actions';
-        if (index) button('Move person ' + (index + 1) + ' up', change, () => { keep(); draft.rows.splice(index - 1, 0, ...draft.rows.splice(index, 1)); show(); inputs[index - 1].name.focus(); });
+        if (index > fixed) button('Move person ' + (index + 1) + ' up', change, () => { keep(); draft.rows.splice(index - 1, 0, ...draft.rows.splice(index, 1)); turns?.moved(); show(); inputs[index - 1].name.focus(); });
         button('Remove person ' + (index + 1), change, () => { keep(); draft.rows.splice(index, 1); show(); inputs[Math.max(0, index - 1)].name.focus(); });
       }
     });
     add.hidden = draft.rows.length >= 20;
+    places?.show();
   }
+  // The boxes of a template are for its own roles. This comes before anything changes, never after.
+  const places = template?.placement.mode === 'fields' ? (() => {
+    const choose = control(group, 'Where do they sign?', 'select');
+    element('option', 'In the boxes of the template', choose).value = 'boxes';
+    element('option', 'Everybody on a page added at the end', choose).value = 'page';
+    const why = element('p', '', group);
+    choose.addEventListener('change', () => { draft.atEnd = choose.value === 'page'; });
+    return { show() {
+      const more = draft.rows.length > fixed;
+      choose.value = more || draft.atEnd ? 'page' : 'boxes'; choose.disabled = more;
+      why.textContent = more ? 'The template has boxes only for its own roles. Because you added somebody, everybody signs on a page added at the end.'
+        : 'The template has boxes only for its own roles. If you add another person, everybody signs on a page added at the end.';
+    } };
+  })() : null;
   const add = button('Add another person', group, () => { keep(); draft.rows.push({ name: '', email: '' }); show(); inputs.at(-1).name.focus(); });
   show();
-  const turns = control(group, 'When do they get the document?', 'select');
-  element('option', 'All at the same time', turns).value = 'together';
-  element('option', 'One after another, in the order above', turns).value = 'ordered';
-  turns.value = draft.together ? 'together' : 'ordered';
+  const turns = template ? null : turnsControl(group, draft.together);
+  if (template) element('p', turnsOf(template.roles) === 'together' ? 'They all get the document at the same time.' : 'They get the document one after another, as the template says. Anybody you add comes last.', group);
 
   const extra = element('section', undefined, form);
   element('h2', '3. The email', extra);
@@ -275,21 +355,13 @@ function newDocument(draft) {
 
   function store() {
     keep();
-    Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns.value === 'together', days: days.valueAsNumber });
+    Object.assign(draft, { title: title.value, message: message.value, senderName: sender.value, together: turns?.value(), days: days.valueAsNumber });
   }
   // Leaving stops an upload that is still running. What was typed is kept, and nothing is made from it.
   const stop = new AbortController();
   leave = () => { store(); stop.abort(); };
-  let problem = null;
-  /** Puts a message beside the field it belongs to. */
-  function complain(field, words) {
-    problem?.();
-    const note = element('p', words); note.id = 'problem'; note.className = 'transcript'; note.setAttribute('role', 'alert');
-    field.closest('label').after(note);
-    field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', note.id);
-    problem = () => { note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); problem = null; };
-    field.focus();
-  }
+  if (choice) offerTemplates(choice, { draft, store });
+  const problem = complaints();
   function fieldOf(error) {
     if (!Array.isArray(error?.issues)) return /^document_/.test(error?.code) ? file : undefined;
     const fields = { title, message, senderName: sender, expiresInDays: days };
@@ -301,36 +373,38 @@ function newDocument(draft) {
   }
   const next = element('section', undefined, form);
   const doing = action(next);
-  const go = button('Next: where they sign', next, () => form.requestSubmit(), true);
+  const go = button(template ? 'Next: check and send' : 'Next: where they sign', next, () => form.requestSubmit(), true);
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (go.getAttribute('aria-disabled') === 'true') return;
     store();
-    problem?.();
+    problem.clear();
     doing.feedback.textContent = '';
     const first = missing();
-    if (first) { complain(...first); return; }
+    if (first) { problem.show(...first); return; }
     // What was checked is what gets sent, so nothing can be changed until the answer is here.
-    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...(note ? [note] : [])]) part.inert = on; };
+    const lock = on => { go.setAttribute('aria-disabled', String(on)); for (const part of [about, group, extra, ...[note, choice].filter(Boolean)]) part.inert = on; };
     lock(true);
     let failed = null;
-    const attempt = work => async () => { try { return await work(); } catch (error) { failed = error; throw error; } };
-    doing.run('Checking the PDF. This can take a moment…', attempt(async () => {
-      if (!draft.documentId) {
+    const attempt = work => async () => { try { return await work(); } catch (error) { failed = template ? templateProblem(error, template) : error; throw failed; } };
+    doing.run(template ? 'Making the draft…' : 'Checking the PDF. This can take a moment…', attempt(async () => {
+      if (!template && !draft.documentId) {
         const { id } = await whenFree(() => call('uploadOfficeDocument', { query: '?filename=' + encodeURIComponent(draft.file.name.slice(0, 200)), body: new Blob([draft.file], { type: 'application/pdf' }), key: draft.uploadKey, signal: stop.signal }), () => { doing.feedback.textContent = 'Other documents are being uploaded. Yours is next…'; });
         // The form may be open again by now, with another file.
         if (stop.signal.aborted) throw { code: 'left' };
         draft.documentId = id;
       }
-      const body = { documentId: draft.documentId, title: draft.title, senderName: draft.senderName, expiresInDays: draft.days,
-        ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
+      const common = { title: draft.title, senderName: draft.senderName, expiresInDays: draft.days };
+      const body = template ? { template: { id: template.id, version: template.version }, ...common, message: draft.message, ...templatePeople(template.roles, draft.rows),
+        signaturePage: template.placement.mode === 'fields' && (draft.atEnd || draft.rows.length > fixed) }
+        : { documentId: draft.documentId, ...common, ...(draft.message.trim() ? { message: draft.message } : {}), signers: signersFrom(draft.rows, draft.together, draft.replaces?.signers.map(signer => signer.key)),
         ...(draft.replaces ? { replaces: draft.replaces.id } : {}) };
       // The same details give the same draft, also when the first answer was lost.
       const shape = JSON.stringify(body);
       if (draft.shape !== shape) { draft.shape = shape; draft.key = crypto.randomUUID(); }
       draft.making = (async () => {
         try {
-          const made = await call('createOfficeDraft', { body, key: draft.key });
+          const made = await call(template ? 'createOfficeDraftFromTemplate' : 'createOfficeDraft', { body, key: draft.key });
           if (unfinished === draft) unfinished = null;
           return made;
         } finally { draft.making = undefined; }
@@ -338,6 +412,7 @@ function newDocument(draft) {
       const old = draft.replaces;
       try {
         const { id, placement, signers } = await draft.making;
+        if (template) return () => check(id);
         // Another PDF needs new boxes. With the same one, only new people still need theirs.
         if (!old || draft.file) return () => boxes(id);
         if (old.placement.mode !== 'fields' || placement.mode === 'fields') return () => check(id);
@@ -349,11 +424,11 @@ function newDocument(draft) {
     }), go => go()).finally(() => {
       lock(false);
       const field = failed && fieldOf(failed);
-      if (field && form.isConnected) { doing.feedback.textContent = ''; complain(field, officeMessage(failed)); }
+      if (field && form.isConnected) { doing.feedback.textContent = ''; problem.show(field, officeMessage(failed)); }
     });
   });
   function missing() {
-    if (!draft.file && !draft.documentId) return [file, 'Choose a PDF file first.'];
+    if (!template && !draft.file && !draft.documentId) return [file, 'Choose a PDF file first.'];
     if (draft.file?.size > 20 * 1024 * 1024) return [file, 'This file is larger than 20 MB. Choose a smaller PDF.'];
     if (!draft.title.trim()) return [title, 'Give the document a title.'];
     for (const [index, row] of inputs.entries()) {
@@ -418,10 +493,10 @@ async function check(requestId, message = '') {
   if (request.message) { const line = text(about, 'Message', request.message); line.className = 'transcript'; }
   const days = Math.round((Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 86_400_000);
   text(about, 'Days to sign', String(days));
-  const ordered = new Set(request.signers.map(signer => signer.order)).size > 1;
+  const signers = orderOf(request.signers), together = turnsOf(signers), ordered = together !== 'together';
   element('h2', ordered ? 'They sign one after another' : 'They sign in any order', about);
   const people = element('ol', undefined, about);
-  for (const signer of request.signers) element('li', signer.name + ' – ' + signer.email, people);
+  for (const signer of signers) element('li', signer.name + ' – ' + signer.email, people);
   for (const warning of request.warnings) element('p', 'The name of ' + request.signers.find(signer => signer.id === warning.signerId)?.name + ' has letters that cannot be printed. It will appear as ' + warning.printed + '.', about);
   element('h2', 'Where they sign', about);
   const lines = describeBoxes(boxed.placement, request.signers);
@@ -430,8 +505,11 @@ async function check(requestId, message = '') {
   const change = element('div', undefined, about); change.className = 'actions';
   button('Change where they sign', change, () => boxes(requestId));
   if (request.mine) button('Change the details', change, () => newDocument({ replaces: { id: requestId, placement: boxed.placement, signers: request.signers }, documentId: request.documentId, file: null,
-    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together: !ordered,
-    rows: request.signers.map(signer => ({ name: signer.name, email: signer.email, key: signer.key })) }));
+    title: request.title, message: request.message ?? '', senderName: request.senderName, days, together,
+    rows: signers.map(({ name, email, key, order }) => ({ name, email, key, order })) }));
+  if (me.role === 'manager') button('Save as template', change, () => templates.edit('draft:' + requestId, { fromDraft: true, name: '', documentId: request.documentId, filename: boxed.filename, pages: boxed.pages,
+    title: request.title, message: request.message ?? '', expiresInDays: days, roles: signers.map(({ name, key, order }) => ({ label: '', was: name, key, order })),
+    placement: boxed.placement.mode === 'fields' ? { mode: 'fields', fields: carryBoxes(boxed.placement, signers, signers) } : boxed.placement }));
 
   let shown = false;
   view = ready.viewer(content, pdf, boxed.pages, () => boxed.placement.mode === 'fields' ? boxed.placement.fields : [], (_page, _unread, rendered) => { shown ||= rendered; update(); });
@@ -481,6 +559,10 @@ async function check(requestId, message = '') {
   await view.show(1);
 }
 
+// --- templates, for managers ---------------------------------------------------------------
+
+const templates = templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, leaving: work => { leave = work; }, busy: () => started(unfinished), use: useTemplate });
+
 // --- opening --------------------------------------------------------------------------
 
 async function open() {
@@ -500,6 +582,7 @@ async function open() {
   who.textContent = me.accountName + ' · ' + me.person.name + (me.role === 'manager' ? ' (manager)' : '');
   button('Documents', menu, documents);
   button('New document', menu, () => newDocument(), true);
+  if (me.role === 'manager') button('Templates', menu, () => templates.list());
   bar.hidden = false;
   await documents();
 }

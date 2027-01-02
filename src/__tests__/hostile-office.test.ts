@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { databaseUrl } from '../store/__tests__/database.js';
-import { OFFICE_ROUTES, SENDER_CONFIRMATION, type OfficeRequest, type OfficeRouteName } from '../contract/index.js';
+import { OFFICE_ROUTES, SENDER_CONFIRMATION, type OfficeRequest, type OfficeRouteName, type Template } from '../contract/index.js';
 import { generator, hostileService, spoil } from './hostile-fixture.js';
 
 const seed=Number(process.env.HOSTILE_SEED??2);
@@ -15,8 +15,8 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
   const names = Object.keys(OFFICE_ROUTES) as OfficeRouteName[];
   const succeeded = new Set<string>();
   try {
-    async function open(side: typeof s.own, id: string) {
-      const { url } = await side.client.createOfficeLink({ id, name: 'Office ' + id, email: id + '@example.com' });
+    async function open(side: typeof s.own, id: string, role?: 'manager') {
+      const { url } = await side.client.createOfficeLink({ id, name: 'Office ' + id, email: id + '@example.com' }, role && { role });
       const code = new URLSearchParams(new URL(url).hash.slice(1)).get('c')!;
       const { token } = await (await fetch(base + '/office/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).json() as { token: string };
       s.keepPrivate(code); s.keepPrivate(token);
@@ -28,32 +28,45 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       const document = await send('/office/documents?filename=a.pdf', new Uint8Array(s.f.bytes), 'application/pdf');
       const input = (title: string) => ({ documentId: document.id as string, title, senderName: 'Sender', message: 'Hello', expiresInDays: 5,
         signers: [{ key: 'one', name: 'Signer', email: randomUUID().slice(0, 8) + '@example.com', order: 1 }] });
-      return { token, input, draft: (title: string) => send('/office/requests', JSON.stringify(input(title)), 'application/json') as Promise<OfficeRequest> };
+      const template = (name: string) => ({ name, documentId: document.id as string, title: name, roles: [{ key: 'one', label: 'Signer', order: 1 }],
+        placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 }] } });
+      return { token, input, template, make: (name: string) => send('/office/templates', JSON.stringify(template(name)), 'application/json') as Promise<Template>, draft: (title: string) => send('/office/requests', JSON.stringify(input(title)), 'application/json') as Promise<OfficeRequest> };
     }
     const own = await open(s.own, 'ann'), colleague = await open(s.own, 'bob'), stranger = await open(s.other, 'ann');
     const hidden = [await colleague.draft(s.marker), await stranger.draft(s.marker)];
     let mine = await own.draft('Own title');
+    // Only a manager can change templates and read their files. This session is used for nothing else, because a manager may see the colleague's drafts.
+    const boss = await open(s.own, 'boss', 'manager'), otherBoss = await open(s.other, 'boss', 'manager');
+    const theirs = await otherBoss.make(s.marker);
+    let template = await boss.make('Own template');
+    const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {
       switch (name) {
         case 'startOffice': return { code: 'a'.repeat(43) };
         case 'createOfficeDraft': return { ...own.input('Own title'), ...(g.chance(0.3) ? { replaces: g.pick([mine.id, ...hidden.map(each => each.id)]) } : {}) };
         case 'saveOfficePlacement': return { revision: mine.placementRevision, placement: { mode: 'signature_page' } };
+        case 'createOfficeTemplate': return boss.template('Own template');
+        case 'saveOfficeTemplate': return { ...boss.template('Own template'), baseVersion: 1 };
+        case 'createOfficeDraftFromTemplate': return { template: { id: g.chance(0.8) ? template.id : theirs.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }],
+          ...(g.chance(0.3) ? { extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com' }], signaturePage: g.chance(0.7) } : {}), senderName: 'Sender', title: 'Own title', message: '', expiresInDays: 5 };
         case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation };
         case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
         default: return undefined;
       }
     };
     for (let n = 0; n < count; n++) {
-      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); }
+      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); }
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
-      const route = OFFICE_ROUTES[name];
+      // Each route gets one call that is right before the others, so that none is only ever refused.
+      const route = OFFICE_ROUTES[name], plain = n < names.length;
       // Ending the session would end the test, so that route is only called with somebody else's wrong token.
-      const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : g.chance(0.95) ? own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
-      const foreign = g.chance(0.3), target = foreign ? g.pick(hidden).id : g.chance(0.9) ? mine.id : encodeURIComponent(g.pick(['%', '../x', 'req_' + 'z'.repeat(26), '\u0000']));
-      let path = route.path.replace(':requestId', target).replace(':file', g.pick(['original', 'presented', 'sealed', 'proof', 'other']));
+      const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : plain || g.chance(0.95) ? managing.has(name) && (plain || g.chance(0.9)) ? boss.token : own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
+      const foreign = !plain && g.chance(0.3), about = route.path.includes(':templateId') ? [theirs.id, template.id] : route.path.includes(':documentId') ? [theirs.documentId, template.documentId] : [g.pick(hidden).id, mine.id];
+      const target = foreign ? about[0]! : plain || g.chance(0.9) ? about[1]! : encodeURIComponent(g.pick(['%', '../x', 'req_' + 'z'.repeat(26), '\u0000']));
+      let path = route.path.replace(/:(requestId|templateId|documentId)/, () => target).replace(':file', plain ? 'original' : g.pick(['original', 'presented', 'sealed', 'proof', 'other']));
       if (name === 'listOfficeRequests' && g.chance(0.5)) path += g.pick(['?limit=100', '?limit=0', '?status=draft', '?status=x', '?cursor=a.b', '?cursor=' + 'a'.repeat(43) + '.' + 'b'.repeat(43), '?ownerId=bob', '?limit=1&limit=2']);
       const headers: Record<string, string> = { 'x-forwarded-for': [1, 2, 3, 4].map(() => 1 + g.int(250)).join('.'), authorization: 'Bearer ' + token, 'idempotency-key': 'k' + g.int(1e9) };
-      const valid = body(name), good = n < names.length || g.chance(0.5);
+      const valid = body(name), good = plain || g.chance(0.5);
       let sent: string | Uint8Array | undefined;
       if (name === 'uploadOfficeDocument') { sent = good ? s.f.bytes : Buffer.from(s.f.bytes).subarray(0, g.int(s.f.bytes.length)); headers['content-type'] = 'application/pdf'; }
       else if (valid !== undefined) {
@@ -69,7 +82,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       if (answer.status < 300) succeeded.add(name);
     }
     console.log('hostile office requests', JSON.stringify({ seed, sent: count, succeeded: [...succeeded].sort() }));
-    for (const name of ['openOffice', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'listOfficeEvidence', 'readOfficeFile'])
+    for (const name of ['listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'listOfficeEvidence', 'readOfficeFile'])
       expect(succeeded.has(name), name + ' never succeeded, so it was hardly tested').toBe(true);
     await s.stillWorks();
     expect(s.f.logs.filter(line => line.includes('unexpected_http_error'))).toEqual([]);
