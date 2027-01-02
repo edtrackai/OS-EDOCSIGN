@@ -13,7 +13,14 @@ There is a [working example](../examples/connect): one small server, one page an
 Run one copy of the service for each product ([Running it](../README.md#running-it)), on its own address.
 Use an address under the same domain as your software, for example `signing.example.com` for `app.example.com`.
 
-Say which address may show the screens. Without this setting no other website can.
+On a server that was [set up with the script](../README.md#put-it-on-a-server) two commands do this step, and the second one shows the key:
+
+```sh
+sudo /opt/osedocsign/osedocsign allow https://app.example.com
+sudo /opt/osedocsign/osedocsign product "My product"
+```
+
+Otherwise do it as follows. Say which address may show the screens. Without this setting no other website can.
 
 ```sh
 OFFICE_FRAME_ORIGINS=https://app.example.com

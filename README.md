@@ -163,6 +163,37 @@ hops, and prevent direct access around those proxies. Back up the database and a
 Run schema migrations with a separate admin connection. Never give the running application that
 connection. See `/openapi.json` for the API description.
 
+## Put it on a server
+
+For a Linux server that has Docker with Compose 2.30 or newer, and nothing else. You need an address such as
+`signing.example.com` whose DNS record points at the server, and a mail account that the service may send from.
+Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space to begin with.
+
+```sh
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.9.0.tar.gz
+mkdir osedocsign-0.9.0
+tar -xzf osedocsign.tar.gz -C osedocsign-0.9.0 --strip-components=1
+sudo bash osedocsign-0.9.0/server/osedocsign.sh install
+```
+
+The script asks for the address and the mail account, signs in to the mail server to check them, makes all keys and passwords,
+starts the service with its own database and HTTPS certificate, and shows the key for your software. If it stops, correct
+what it says and run it again: it goes on with the same keys. After that there is one command for everything:
+
+```sh
+sudo /opt/osedocsign/osedocsign status
+sudo /opt/osedocsign/osedocsign allow https://app.example.com   # your software may show the screens
+sudo /opt/osedocsign/osedocsign export                          # a backup with a password, for another computer
+sudo /opt/osedocsign/osedocsign upgrade 0.9.1
+```
+
+It makes a backup every day, on the same server. **Copy an `export` to another computer regularly:** it holds the documents and
+the keys, and `restore` turns it back into a running service on an empty server.
+
+Is there a web server on that computer already? Answer `behind`, and the script prints the lines for nginx or Caddy.
+[A server made with the script](docs/operators.md#a-server-made-with-the-script) explains everything else: installing
+without questions, restoring, going back after an upgrade, several installations and removing one.
+
 ## Direct Node setup
 
 Install Node 22, pnpm 10.14.0, PostgreSQL 16 and its `psql`, `pg_dump` and `pg_restore` clients, plus `curl` and `openssl`. Start PostgreSQL before proceeding. Use a fresh checkout if the Compose trial has already created `.env`. If pnpm is missing, enable Corepack with `corepack enable` or install pnpm 10.14.0 using npm.
@@ -577,15 +608,18 @@ of importance for your own use case:
    is using the office screens and whether they are a sender or a manager. It has no sign-in,
    user directory or account recovery of its own. Operators provision and revoke scoped API
    keys with the CLI.
-5. Production operations. There is no bundled high-availability deployment,
-   backup/restore automation, monitoring dashboard, or independent availability
-   guarantee. Operators must configure TLS, database backups, monitoring,
-   mail delivery, disk capacity and recovery procedures.
+5. Production operations. There is no bundled high-availability deployment, monitoring
+   dashboard, or independent availability guarantee. The [server script](#put-it-on-a-server) runs one copy
+   on one computer, with HTTPS and a daily backup on that same computer. Operators must copy backups to another
+   computer, and arrange monitoring, disk capacity and recovery. Without the script they
+   must also configure TLS and database backups.
 6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 
 ### Production deployment example
+
+The [server script](#put-it-on-a-server) does all of this for one server. This example is for a database of your own.
 
 Use `compose.production.example.yaml` with an independently provisioned PostgreSQL 16
 database and a real SMTP account. Set `BASE_URL` to a public HTTPS origin and direct

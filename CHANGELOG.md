@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0
+
+- Put it on a server with one script. `server/osedocsign.sh install` needs only Docker on a Linux server. It asks a few questions, checks the mail account, makes the keys, and starts the service with its database and an HTTPS certificate, or behind a web server that is there already.
+- One command for what comes after: products and their keys, the websites that may show the screens, status, backups, restore, upgrades and the operator commands.
+- A backup every day that is read again after it was written. `export` makes one with a password for another computer, and `check-backup` restores one into a throwaway database and checks every document in it.
+- `restore` brings a server back on an empty computer. It sends no emails and webhooks until you say that the old server is off.
+- `upgrade` makes a backup, goes on with the old version when the database could not be changed, and prints the way back when the new one does not start.
+- New option `serve --outgoing-work=hold`: the service answers, and sends and finishes nothing.
+- Installations without the script stay as they are. No migration is needed for this.
+
 ## 0.9.0
 
 - The page for signing is made for phones first. The document comes first, and a bar at the bottom always says what is next and takes people there. It never signs and never ticks anything, and a second press right after it is ignored.

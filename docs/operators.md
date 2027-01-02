@@ -1,10 +1,175 @@
 # Operator procedures
 
+Did you install with `server/osedocsign.sh`? Then read [A server made with the script](#a-server-made-with-the-script). The
+commands in the other sections are for a setup without it.
+
 Run these commands in the repository directory after the direct Node setup in
 [README.md](../README.md). Use test data first. The private `.env` contains the
 restricted database connection and service keys. The file `.env.admin` contains only the
 migration/administrative database connection. Keep both outside version control
 and restrict access. Replace the sample IDs and reasons with your own values.
+
+## A server made with the script
+
+Everything is in one folder, `/opt/osedocsign` unless you chose another one with `--folder`. The command is
+`/opt/osedocsign/osedocsign`, written `osedocsign` below. Run it with `sudo`. Without a command it lists all of them.
+
+| In the folder | What it is |
+|---|---|
+| `settings/service.env` | The address, the mail account and the keys of the service. One `KEY=value` on a line; everything after the first `=` is the value, without quotes. |
+| `settings/admin.env` | The administrator of the database. The running service does not get it. |
+| `backups/` | The daily backups of the last 14 days, and the ones you made. |
+| `exports/` | Backups for another computer, until you move them. |
+| `versions/` | The program of this version and of the ones before. |
+
+Whoever can use Docker on this computer, or read this folder, has all documents and keys.
+
+### Install without questions
+
+Put the answers into a file, one `KEY=value` on a line and without quotes, and keep it private (`chmod 600`):
+
+```
+ADDRESS=https://signing.example.com
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=signing@example.com
+SMTP_PASSWORD=the password, exactly as it is
+SMTP_FROM=signing@example.com
+OFFICE_FRAME_ORIGINS=https://app.example.com
+PRODUCT=My product
+TEST_EMAIL=you@example.com
+```
+
+```sh
+sudo bash osedocsign-0.9.0/server/osedocsign.sh install --answers answers.env
+```
+
+`OFFICE_FRAME_ORIGINS`, `PRODUCT` and `TEST_EMAIL` can be left out. `WAY=behind` and `LOCAL_PORT=3000` put the service behind a web server
+that this computer has already. It is then reachable only from the computer itself, and the script prints the lines for nginx and Caddy.
+Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence. Delete the file with the
+answers afterwards.
+
+### Products, addresses and settings
+
+```sh
+osedocsign product "My product"                  # a new product and its key, shown once
+osedocsign products                              # all products and keys, without the secrets
+osedocsign new-key "My product"                  # one more key that reaches the same customers
+osedocsign new-key "My product" --replace        # the same, and its earlier keys end
+osedocsign revoke KEY_ID
+osedocsign allow https://app.example.com         # this website may show the signing screens
+osedocsign apply                                 # after you changed settings/service.env
+```
+
+`apply` checks the settings first. If they are wrong, the service goes on with the ones from before. The address of the service cannot
+change, because it is in every link that was sent. Do not change the keys here, except as described in
+[Proof verification and key changes](#proof-verification-and-key-changes).
+
+### Backups
+
+A backup holds the whole database, the settings and the keys. It is made in one moment while the service runs, and read again before it gets
+its name. One is made every day after 02:00 UTC, and `osedocsign status` shows the last good one and the last problem. They are on the same disk as
+the service, so they do not help when the computer is lost.
+
+```sh
+osedocsign export                                # asks for a password of at least 12 characters
+osedocsign export /media/disk/signing.backup --password-file password.txt
+osedocsign check-backup FILE
+```
+
+Copy the exported file to another computer and keep its password somewhere else. **Nobody can open it without the password.** `--plain` leaves the
+password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
+its proof, and writes to nobody. It also works on another computer that has Docker and the downloaded program.
+
+Making an export needs free space for about twice the size of the database.
+
+### Restore on an empty server
+
+Download the same version or a newer one, as for an installation, point the DNS record at the new server, and run:
+
+```sh
+sudo bash osedocsign-0.9.0/server/osedocsign.sh restore FILE
+```
+
+The address, the keys and all documents are as they were when the backup was made. Links that people received before still work.
+Add `--way behind --port 3000` or `--way https` if the new server is set up differently from the old one.
+
+**Nothing is sent at first.** No emails, no webhooks, no finished documents. If the old server still runs, people would
+otherwise get everything twice, and there would be two different states of the same documents. Make sure that the old server is off for good and run:
+
+```sh
+osedocsign send-waiting
+```
+
+It lists the emails and webhooks that wait and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
+
+A backup also brings back what was removed after it was made: revoked keys, deleted webhooks and erased documents. Look at your
+notes and remove them again.
+
+### Go back to a backup on the same server
+
+`osedocsign restore FILE` restores beside the database that is in use, checks the result, and then shows what would be missing and which revoked keys,
+deleted webhooks and erased documents would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
+`send-waiting`.
+
+The database from before is not deleted. `osedocsign use-old` lists the ones that were put aside, `use-old NAME` uses one again, and `delete-old NAME` deletes it. If
+documents were erased for a person who asked for it, they are also in the database that was put aside: delete that one too.
+
+### Upgrade and going back
+
+```sh
+osedocsign upgrade 0.9.1
+```
+
+Read the [changelog](../CHANGELOG.md) first. The script downloads the version and builds it while the service still runs. Then it stops the service, makes a backup,
+brings the database to the new version and starts it. This takes a minute or so, longer with a large database. If something fails before the database changed, the old version goes
+on by itself. If it fails later, the script prints the exact command that goes back with the backup it just made. If the upgrade is cut off, run the same command again.
+
+An older version cannot be installed over a newer one. To go back later, use the same way: the script in `versions/OLD-VERSION/server/osedocsign.sh` restores
+the backup named `before-upgrade-from-OLD-VERSION-...`. What was signed after the upgrade is then missing.
+
+The programs and images of earlier versions stay. When you are sure that you do not need one any more:
+`docker image rm osedocsign:0.9.0` and delete its folder in `versions/`.
+
+To install a version that you downloaded yourself, add `--from FOLDER`.
+
+### Failed jobs and deletion
+
+```sh
+osedocsign operator retry-failed
+osedocsign operator end-failed ACCOUNT_ID REQUEST_ID "Reason"
+osedocsign operator delete-request ACCOUNT_ID REQUEST_ID "Reason"
+osedocsign operator delete-document ACCOUNT_ID DOCUMENT_ID "Reason"
+osedocsign operator reissue-links
+```
+
+They are explained below. The script stops and starts the service for the ones that need it. A deleted document stays in the backups that were made before, for up to
+14 days in the daily ones and for good in the ones that you made.
+
+### Several installations, and additions of your own
+
+Give each one a name and a folder: `install --name second --folder /opt/second --way behind --port 3001`. Only one can use the ports 80 and 443.
+
+A file `compose.override.yaml` in the folder is added to the [Compose](https://docs.docker.com/compose/) files of the script, for example for a mail server with a certificate of your
+own authority. Put such settings on the services `app` and `tools`. The script does not check this file.
+
+### When something does not work
+
+`osedocsign status` comes first, then `osedocsign logs`, or `logs caddy` for the certificate. The certificate needs a DNS record that
+leads to this server and the ports 80 and 443 open from outside. `osedocsign stop` and `start` turn the service off and on. After a restart of
+the computer it starts by itself.
+
+### Remove an installation
+
+This deletes all documents and keys for good. Make an export first if you may need them.
+
+```sh
+osedocsign stop
+docker ps --all --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker rm
+docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker volume rm
+docker network ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker network rm
+sudo rm -r /opt/osedocsign
+```
 
 ## Start, stop and commands
 
