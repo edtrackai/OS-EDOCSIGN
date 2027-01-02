@@ -10,12 +10,14 @@ export async function officeBrowser() {
   const [port, strangerPort] = [await freePort(), await freePort()];
   const f = await integration({ OFFICE_FRAME_ORIGINS: `http://localhost:${port}` });
   const service = await f.start();
-  const account = await service.keys.createAccount('Example Ltd');
-  const { plaintext: apiKey } = await service.keys.createKey({ accountId: account.id, label: 'Office', expiresAt: null,
-    scopes: ['sessions:create', 'sessions:create_manager', 'requests:read', 'requests:write'] });
-  const client = createClient({ baseUrl: f.config.baseUrl, apiKey });
+  // One key for the whole product, as the guide says. The person's company gets its account when it is first needed.
+  const product = await service.keys.createAccount('Example product');
+  const { plaintext: apiKey } = await service.keys.createKey({ accountId: product.id, label: 'Office', expiresAt: null,
+    scopes: ['accounts:manage', 'sessions:create', 'sessions:create_manager', 'requests:read', 'requests:write'] });
+  const customer = { id: 'customer-1', name: 'Example Ltd' };
+  const client = createClient({ baseUrl: f.config.baseUrl, apiKey, account: customer.id });
   const state = { user: { person: { id: 'ann', name: 'Ann Sender', email: 'ann@example.com' } } as SignedInUser | null, opened: 0, problems: [] as string[] };
-  const options = { signingUrl: f.config.baseUrl, apiKey, signedInUser: () => state.user };
+  const options = { signingUrl: f.config.baseUrl, apiKey, signedInUser: () => state.user && { customer, ...state.user } };
   const servers = [exampleSoftware(options).listen(port, '127.0.0.1'), exampleSoftware(options).listen(strangerPort, '127.0.0.1')];
   // OFFICE_BROWSER=firefox or webkit needs Playwright's own copy of that browser.
   const other = { firefox, webkit }[process.env.OFFICE_BROWSER ?? ''];

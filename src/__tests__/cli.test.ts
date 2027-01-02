@@ -12,6 +12,8 @@ it('creates accounts and keys and revokes only the requested key', async () => {
     createKey: vi.fn(async () => ({ apiKeyId, plaintext })),
     revokeKey: vi.fn(async () => true),
     authenticate: vi.fn(async () => null),
+    saveCustomer: vi.fn(),
+    actFor: vi.fn(),
   };
   const write = vi.fn();
   await runKeyCommand(['create-account', 'Test account'], keys, write);

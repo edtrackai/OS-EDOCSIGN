@@ -60,7 +60,7 @@ export async function integration(overrides: NodeJS.ProcessEnv = {}) {
   const stop = async (service: Awaited<ReturnType<typeof startService>>) => { await service.close(); services.delete(service); };
   const account = async (service: Awaited<ReturnType<typeof startService>>) => {
     const account = await service.keys.createAccount('Test account');
-    const key = await service.keys.createKey({ accountId: account.id, label: 'Test key', scopes: ApiScopeSchema.options, expiresAt: null });
+    const key = await service.keys.createKey({ accountId: account.id, label: 'Test key', scopes: ApiScopeSchema.options.filter(scope => scope !== 'accounts:manage'), expiresAt: null });
     return { accountId: account.id, apiKey: key.plaintext, client: createClient({ baseUrl: config.baseUrl, apiKey: key.plaintext }) };
   };
   const pdf = await PDFDocument.create();

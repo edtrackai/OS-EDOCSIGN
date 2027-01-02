@@ -1,6 +1,6 @@
-import type { CreateSignatureRequestInput, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput } from '../../src/contract/index.js';
+import type { CreateSignatureRequestInput, CustomerAccount, Document, SignatureRequest, SigningView, SigningOutcome, WebhookEvent, WebhookEventType, WebhookEndpoint, EvidenceEvent, Page, RequestFile, SubmitSignatureInput, PlacementSession, PlacementInput, RotateWebhookSecretInput } from '../../src/contract/index.js';
 export function sha256(bytes: Uint8Array): string;
-export function createClient(options: { baseUrl: string; apiKey: string }): {
+export function createClient(options: { baseUrl: string; apiKey: string; account?: string }): {
   uploadPdf(bytes: Uint8Array, filename: string, key?: string): Promise<Document>;
   getDocument(id: string): Promise<Document>;
   createRequest(input: Partial<CreateSignatureRequestInput> & Pick<CreateSignatureRequestInput, 'documentId' | 'title' | 'senderName' | 'signers' | 'senderConfirmation'>, key?: string): Promise<SignatureRequest>;
@@ -13,7 +13,8 @@ export function createClient(options: { baseUrl: string; apiKey: string }): {
   resendRequest(id: string): Promise<SignatureRequest>;
   voidRequest(id: string, reason: string): Promise<SignatureRequest>;
   evidence(id: string): Promise<EvidenceEvent[]>;
-  createOfficeLink(person: { id: string; name: string; email: string }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
+  saveAccount(reference: string, name: string): Promise<CustomerAccount>;
+  createOfficeLink(person: { id: string; name: string; email?: string }, options?: { role?: 'sender' | 'manager'; metadata?: Record<string, string> }): Promise<{ url: string; expiresAt: string }>;
   endOfficeSessions(personId: string): Promise<unknown>;
   addWebhook(url: string, events: WebhookEventType[]): Promise<WebhookEndpoint & { secret: string }>;
   listWebhooks(): Promise<WebhookEndpoint[]>;

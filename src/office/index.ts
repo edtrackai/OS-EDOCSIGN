@@ -38,7 +38,8 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl }: {
         // A person has one role. Somebody who is no longer a manager must not go on as one in an older page.
         await tx.endOfficeSessionsOf(person.id, createdAt, role);
         await tx.insertOfficeSession({
-          id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId, person, role, metadata,
+          id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId,
+          ...(caller.keyAccountId === undefined ? {} : { keyAccountId: caller.keyAccountId }), person, role, metadata,
           codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
         });
       });

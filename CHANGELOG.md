@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **Run `migrate` when you upgrade.** The database changes from version 4 to 5. Existing documents, requests, evidence, keys and open office sessions are kept. Make a backup first, as described in the operator procedures.
+- One key for a whole product. A key with the new scope `accounts:manage` makes an account for each customer with `PUT /v1/accounts/{accountReference}`, and works in the one that the header `X-Signing-Account` names. Each customer's documents stay apart as before. Calls without the header are refused.
+- Keys that belong to one account work exactly as before. An account that was made with `create-account` cannot be moved under a product's key; keep using its own key.
+- The email address of an office user can be left out. The certificate then shows their id next to their name.
+- The certificate names the sending account as it was called when the document was sent.
+- The guide, the samples in PHP and Python and the example software use one key for all customers.
+
 ## 0.2.1
 
 - A client that queued several requests on one connection and then left could keep its places for uploads, downloads and answers until the service was restarted. They are now given back when the connection ends. This matters most when the service is reachable without a proxy in front of it. Nothing else changes, and no migration is needed.

@@ -12,6 +12,7 @@ import type {
   IdKind,
   ListRequestsQuery,
   CreateOfficeSessionInput,
+  CustomerAccount,
   OfficeDraftInput,
   OfficePerson,
   OfficePlacementView,
@@ -95,6 +96,8 @@ export interface Caller {
   accountId: string;
   apiKeyId: string;
   scopes: readonly ApiScope[];
+  /** The account the key itself belongs to, when a product's key acts in a customer's account. */
+  keyAccountId?: string;
   /**
    * The office user, when one is acting. A `sender` may only use records they made:
    * everything else looks the same as a record that does not exist.
@@ -171,6 +174,8 @@ export interface StoredRequest {
   accountId: string;
   /** The office user who made it. Absent when other software did. */
   owner?: OfficePerson;
+  /** The account's name when it was sent, for the certificate. Absent for a draft and for requests from before version 0.3. */
+  accountName?: string;
   request: SignatureRequest;
   signerSecrets: StoredSignerSecret[];
   placementRevision: number;
@@ -191,6 +196,8 @@ export interface StoredOfficeSession {
   accountId: string;
   /** The key that vouched for the person. Revoking it ends the session. */
   apiKeyId: string;
+  /** Where that key is kept, when it is not in this account: a product's key acting for a customer. */
+  keyAccountId?: string;
   person: OfficePerson;
   role: OfficeRole;
   metadata: Record<string, string>;
@@ -288,6 +295,11 @@ export interface IdempotencyRecord {
  */
 export interface AccountTx {
   getAccount(): Promise<StoredAccount>;
+  renameAccount(name: string): Promise<void>;
+  /** The id of the customer's account this account's software calls `reference`. */
+  findCustomer(reference: string): Promise<string | null>;
+  /** Makes `account` for the reference, unless another call was first. Returns the id of the one that counts. */
+  addCustomer(reference: string, account: StoredAccount): Promise<string>;
   insertApiKey(key: StoredApiKey): Promise<void>;
   revokeApiKey(apiKeyId: string, revokedAt: string): Promise<boolean>;
 
@@ -518,6 +530,10 @@ export interface ApiKeyService {
   revokeKey(accountId: string, apiKeyId: string): Promise<boolean>;
   /** Null for a key that is malformed, unknown, expired or revoked. */
   authenticate(plaintext: string): Promise<Caller | null>;
+  /** Makes the customer's account or renames it. The caller's key must hold `accounts:manage`. */
+  saveCustomer(caller: Caller, reference: string, name: string): Promise<CustomerAccount>;
+  /** The same key, but acting in a customer's account and nowhere else. Null for a reference this product has not made. */
+  actFor(caller: Caller, reference: string): Promise<Caller | null>;
 }
 
 /** An office caller and the session they are using. */

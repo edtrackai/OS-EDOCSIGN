@@ -16,6 +16,7 @@ const tenantTables={
   blobs:{values:"($1,$2,decode('01','hex'))"},
   email_allowances:{values:"($1,current_date,$2,1)",update:true},
   office_sessions:{values:"($1,$2,'{}')",update:true},
+  customers:{values:"($1,$2,'{}')"},
 } satisfies Record<string,{columns?:string;values:string;update?:boolean;remove?:boolean}>;
 // Keys and requests also permit updates.
 const updates=new Set(['keys','requests','endpoints','idempotency','email_allowances','office_sessions']);
@@ -41,6 +42,11 @@ test.skipIf(!databaseUrl)('every catalogue table has a real tenant or operator p
       }
       expect((await f.sql.query('SELECT * FROM esign.'+table)).rowCount,table).toBe(0);
     }
+    // An account's name can change, never whose account it is.
+    expect((await f.sql.query("SELECT has_column_privilege(current_user,'esign.accounts','data','UPDATE') AS name,has_column_privilege(current_user,'esign.accounts','account_id','UPDATE') AS account,has_column_privilege(current_user,'esign.accounts','id','UPDATE') AS id")).rows[0])
+      .toEqual({name:true,account:false,id:false});
+    for(const [a,b] of [accounts,[accounts[1],accounts[0]]] as const)
+      expect((await asAccount(f.sql,a,()=>f.sql.query('UPDATE esign.accounts SET data=data WHERE account_id=$1',[b]))).rowCount).toBe(0);
     for(const table of ['deletions','rate_limits']){
       await asAccount(f.sql,accounts[0],async()=>{
         await expect(f.sql.query('SELECT * FROM esign.'+table)).rejects.toMatchObject({code:'42501'});

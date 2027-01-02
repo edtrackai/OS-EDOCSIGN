@@ -14,6 +14,7 @@ const schemas = {
   resendRequest: c.SignatureRequestSchema,
   voidRequest: c.SignatureRequestSchema,
   listEvidence: z.array(c.EvidenceEventSchema),
+  saveAccount: c.CustomerAccountSchema,
   createOfficeSession: c.OfficeSessionLinkSchema,
   endOfficeSessions: c.EndedOfficeSessionsSchema,
   createWebhookEndpoint: c.WebhookEndpointSchema.extend({ secret: z.string() }),
@@ -31,6 +32,7 @@ const inputs = {
   createRequest: c.CreateSignatureRequestSchema,
   replacePlacement: c.ReplacePlacementSchema,
   voidRequest: c.VoidRequestSchema,
+  saveAccount: c.SaveAccountSchema,
   createOfficeSession: c.CreateOfficeSessionSchema,
   endOfficeSessions: c.EndOfficeSessionsSchema,
   createWebhookEndpoint: c.CreateWebhookEndpointSchema,
@@ -78,10 +80,11 @@ export function openapi() {
     const parameters: unknown[] = [];
     const path = route.path.replace(/:(\w+)/g, (_match, param: string) => {
       const kind = c.PATH_ID_KINDS[param as keyof typeof c.PATH_ID_KINDS];
-      parameters.push({ in: 'path', name: param, required: true, schema: schema(kind ? c.idSchema(kind) : name==='readSignedFile'?c.SignedFileSchema:c.RequestFileSchema) });
+      parameters.push({ in: 'path', name: param, required: true, schema: schema(kind ? c.idSchema(kind) : param==='accountReference'?c.AccountReferenceSchema:name==='readSignedFile'?c.SignedFileSchema:c.RequestFileSchema) });
       return '{' + param + '}';
     });
     if ('idempotent' in route) parameters.push({ in: 'header', name: 'Idempotency-Key', required: true, description: 'Account-scoped retry key; reuse the same key and body when retrying. A different body or an in-progress request can return 409.', schema: { type: 'string', minLength:1, maxLength: 200, pattern:'^[!-~]+$' } });
+    if ('scope' in route && name !== 'saveAccount') parameters.push({ in: 'header', name: c.ACCOUNT_HEADER, required: false, description: 'Needed with a key that has the accounts:manage scope, and refused with any other: your own reference of the customer whose account this call works in. An answer with account_unknown means that the account has to be made first with PUT /v1/accounts/{accountReference}.', schema: schema(c.AccountReferenceSchema) });
     if (name === 'uploadDocument') parameters.push({ in: 'query', name: 'filename', description:'Original display filename, cleaned to at most 200 characters.', schema: { type: 'string', maxLength:1024, default:'document.pdf' } });
     if (name === 'listRequests') {
       for (const [key, value] of Object.entries(c.ListRequestsQuerySchema.shape)) {
@@ -102,7 +105,8 @@ export function openapi() {
       [route.status]: { description: 'Success', ...(route.status === 204 ? {} : { content }) },
     };
     const errors:c.ErrorCode[]=['invalid_request','rate_limited','internal_error','unavailable',
-      ...('scope' in route?['unauthorized','insufficient_scope','not_found'] as const:['link_invalid'] as const),
+      ...('scope' in route?['unauthorized','insufficient_scope'] as const:['link_invalid'] as const),
+      ...('scope' in route&&name!=='saveAccount'?['not_found','account_required','account_unknown'] as const:[]),
       ...(input?['invalid_json'] as const:[]),
       ...('idempotent' in route?['idempotency_key_required','idempotency_conflict','idempotency_in_progress'] as const:[]),
       ...(additionalErrors[name as keyof typeof additionalErrors]??[]),
@@ -124,6 +128,7 @@ export function openapi() {
           downloadLimits.api.perAccount + ' per account, ' + downloadLimits.link.perPool + ' concurrent link transfers per process, ' +
           downloadLimits.link.perAccount + ' per account and ' + downloadLimits.link.perLink + ' per link. Transfers may close after ' +
           defaultDownloadTimeouts.idleMs / 1000 + ' seconds without progress or after 60 minutes.' + (name==='readSigningDocument'?' The service records release of the complete verified document for download immediately before yielding the last piece. This does not establish receipt or reading.':'') } : {}),
+      ...(name==='saveAccount'?{description:'Makes the account of one of your customers, or gives an existing one a new name. accountReference is your own permanent id for that customer, and it only means something together with your product: another product can use the same one for somebody else. Repeating the call is safe. Everything in one account is kept apart from every other account.'}:{}),
       ...(name==='createOfficeSession'?{description:'Opens the office screens, where one of your own signed-in users can upload a PDF, place the boxes, send it and follow it. Call this from your server each time the screens are opened, and load the returned url in a frame straight away: its code works once and for '+c.LIMITS.officeCodeSeconds+' seconds. person.id must be your permanent id for that user. Role manager shows every document in the account and needs a key that also has the sessions:create_manager scope. Opening a session in another role ends the earlier ones of that person. The session ends after '+c.LIMITS.officeIdleMinutes+' minutes without use, after '+c.LIMITS.officeMaxHours+' hours, or when the key is revoked.'}:{}),
       ...(name==='endOfficeSessions'?{description:'Ends every open office session and unused link of one person, for example when they leave or sign out of your software.'}:{}),
       ...(name==='signingOutcome'?{description:'The newest signing link retrieves only its recorded outcome, including after signing or request termination. completionFailed is true only when the request is completing with problem completion_failed, or when the operator ended it after failed completion. It is false for every other outcome, including a successful retry and ordinary cancellation. Replaced links and deleted requests are invalid.'}:{}),
@@ -158,7 +163,7 @@ export function openapi() {
       responses:{'2XX':{description:'Any final 2xx status within the remaining delivery budget counts as success'},default:{description:'Delivery unsuccessful; may be retried'}},
     }}},
     components: { securitySchemes: {
-      apiKey: { type: 'http', scheme: 'bearer', bearerFormat:'esk_ API key',description:'Create keys with the operator CLI; the plaintext is shown once. Required scopes are listed on each operation.' },
+      apiKey: { type: 'http', scheme: 'bearer', bearerFormat:'esk_ API key',description:'Create keys with the operator CLI; the plaintext is shown once. Required scopes are listed on each operation. A key with accounts:manage serves a whole product: each call names the customer in the X-Signing-Account header.' },
       linkToken: { type: 'http', scheme: 'bearer', description:'Read the t value from the invitation or placement URL fragment and send it as a Bearer token. Keep the complete link private.' },
     } },
   };

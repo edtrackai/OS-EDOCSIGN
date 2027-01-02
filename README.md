@@ -97,8 +97,8 @@ The local HTTP key list is for this disposable trial; use a trusted HTTPS key li
 While the local trial is running, start the small example software that has the signing screens in its sidebar:
 
 ```sh
-account_id=$(docker compose exec -T app node dist/index.js create-account "Example Ltd")
-key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" sessions:create)
+account_id=$(docker compose exec -T app node dist/index.js create-account "Example product")
+key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" accounts:manage,sessions:create)
 SIGNING_API_KEY=$(printf '%s' "$key_result" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0,"utf8")).plaintext)')
 unset key_result
 export SIGNING_API_KEY
@@ -272,6 +272,12 @@ webhook format. API requests use `Authorization: Bearer <API key>`. Link request
 use the invitation or placement token in the same header, taken from the URL's
 `#t=` fragment. Keep API keys, link URLs and webhook secrets private.
 
+A key normally belongs to one account and works only there. Software with many customers can use one key for
+all of them: a key with the scope `accounts:manage` makes an account for each customer with
+`PUT /v1/accounts/{accountReference}`, under the software's own id for that customer. Every other call with such
+a key has to name the customer in the header `X-Signing-Account`, and is refused without it. Accounts of different
+customers stay apart, and another product cannot reach them even if it uses the same ids.
+
 The following are the machine endpoints. Braces mark path parameters.
 
 | Method and path | Key scope or caller |
@@ -288,6 +294,7 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/signature-requests/{requestId}/void` | requests:write |
 | `GET /v1/signature-requests/{requestId}/evidence` | requests:read |
 | `GET /v1/signature-requests/{requestId}/files/{file}` | requests:read |
+| `PUT /v1/accounts/{accountReference}` | accounts:manage |
 | `POST /v1/office-sessions` | sessions:create |
 | `POST /v1/office-sessions/end` | sessions:create |
 | `POST /v1/webhook-endpoints` | webhooks:manage |
@@ -395,7 +402,7 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 - SMTP and webhook delivery may be repeated after a retry. Webhook consumers must verify signatures
   and deduplicate by event ID. Deliveries may arrive out of order. Keep the computer’s clock synchronised, because backwards clock adjustments preserve evidence order and may affect recorded signing dates. If the webhook encryption key is lost, replace it and rotate each endpoint’s secret with `revokePrevious: true`. Distribute the new secret securely. An already initiated webhook HTTP request cannot be recalled.
 - Webhook targets must be public HTTPS addresses, with at most 20 endpoints per account.
-- Per minute, API authentication allows 600 calls per address, 120 per key and 30 failed key checks per address. Link routes allow 120 calls per address and 60 per address and request pair. IPv6 addresses are grouped by /64.
+- Per minute, API authentication allows 600 calls per address, 120 per key and 30 failed key checks per address. A product's key (`accounts:manage`) may make 600 calls in total and 120 for each customer. Link routes allow 120 calls per address and 60 per address and request pair. IPv6 addresses are grouped by /64.
 - In the office screens each session may make 240 calls per minute, and refused attempts are limited to 1200 per address. Each person may upload one file at a time, download three, and have eight answers on the way. At most two of an account's three upload places and six of the service's eight go to the office screens, so software with an API key always finds a place; the screens wait their turn. An upload there has five minutes, and ends after 20 seconds without data. The storage and email allowances are shared by everybody in the account.
 - Invitations and resends count against daily email allowances (default 1000 per account, 20 per recipient), reset on the UTC date. Wait at least 60 seconds before resending.
 - Uploads allow 8 in progress per service and 3 per account. Busy uploads and downloads return HTTP 503 with `Retry-After`.

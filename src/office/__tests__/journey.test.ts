@@ -1,27 +1,9 @@
 import { expect, test } from 'vitest';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { until } from '../../__tests__/integration-fixture.js';
 import { SENDER_CONFIRMATION, type EvidenceEvent, type OfficeRequest } from '../../contract/index.js';
 import { signFromLink, sha256 } from '../../../examples/outside-client/client.mjs';
-import { officeFixture, people, confirmation, refused, type OfficeUser } from './fixture.js';
-
-async function words(bytes: Uint8Array) {
-  const pdf = await getDocument({ data: new Uint8Array(bytes) }).promise;
-  const pages: string[] = [];
-  for (let n = 1; n <= pdf.numPages; n++)
-    pages.push((await (await pdf.getPage(n)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' '));
-  return pages.join(' ').replace(/\s+/g, ' ');
-}
-const finished = (user: OfficeUser, id: string) => until(async () => {
-  const r = await user.ok('getOfficeRequest', { requestId: id }) as OfficeRequest;
-  return r.status === 'completed' ? r : undefined;
-});
-async function file(user: OfficeUser, requestId: string, name: string) {
-  const response = await user.call('readOfficeFile', { requestId, file: name });
-  expect(response.status).toBe(200);
-  return new Uint8Array(await response.arrayBuffer());
-}
+import { officeFixture, people, confirmation, refused, words, finished, file } from './fixture.js';
 
 test.skipIf(!databaseUrl)('a person uploads, places, sends and receives signed files that name them', async () => {
   const t = await officeFixture();

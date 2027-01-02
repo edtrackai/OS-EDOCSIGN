@@ -37,6 +37,13 @@ it works, and revoke the old ID.
 node --env-file=.env dist/index.js revoke-key "$account_id" "$key_id"
 ```
 
+A key with the scope `accounts:manage` serves a whole product: it makes an account for each of the product's
+customers and works in all of them, so protect it like a master key. Make one account per product for it, and
+never give two products the same one. The customers belong to that account and not to the key, so a new key made in the same
+account reaches the same customers. **If such a key leaks,** revoke it at once. That ends every open office session
+it opened, for all customers. Then make a new key in the same account. Commands that need a customer's own account
+ID, such as `delete-request`, take the `id` that `PUT /v1/accounts/{accountReference}` returns. It is also on each certificate.
+
 The optional final argument to create-key is an expiry date in YYYY-MM-DD format.
 A revoked or expired key is refused immediately.
 
@@ -197,8 +204,8 @@ instance left running does not know the new rules and must not use the upgraded 
 Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
-Version 0.1.0 uses database version 3 and version 0.2.0 uses version 4. The
-migration keeps all documents, requests, signatures and evidence, and runs as one
+Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, and version
+0.3.0 uses version 5. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier

@@ -250,8 +250,8 @@ jobs:
       - run: bash scripts/compose-demo.sh
       - name: Follow the README, then open the screens in Chrome
         run: |
-          account_id=$(docker compose exec -T app node dist/index.js create-account "Example Ltd")
-          key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" sessions:create)
+          account_id=$(docker compose exec -T app node dist/index.js create-account "Example product")
+          key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" accounts:manage,sessions:create)
           SIGNING_API_KEY=$(jq -er .plaintext <<< "$key_result")
           export SIGNING_API_KEY
           node examples/connect/server.mjs &

@@ -1,10 +1,15 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { ApiKeyService, Clock, IdGenerator, Store } from '../contract/index.js';
+import { EsignError } from '../contract/index.js';
+import type { ApiKeyService, Caller, Clock, IdGenerator, Store } from '../contract/index.js';
 
 export function createApiKeyService({ store, clock, ids }: {
   store: Store; clock: Clock; ids: IdGenerator;
 }): ApiKeyService {
   const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  const product = (caller: Caller) => {
+    if (caller.person || caller.keyAccountId || !caller.scopes.includes('accounts:manage')) throw new EsignError('insufficient_scope');
+    return caller.accountId;
+  };
   return {
     async createAccount(name) {
       const account = { id: ids.next('account'), name, createdAt: clock.now().toISOString() };
@@ -32,6 +37,21 @@ export function createApiKeyService({ store, clock, ids }: {
           record.revokedAt !== null ||
           (record.expiresAt !== null && !(Date.parse(record.expiresAt) > clock.now().getTime()))) return null;
       return { accountId: record.accountId, apiKeyId: record.id, scopes: record.scopes };
+    },
+    async saveCustomer(caller, reference, name) {
+      const id = await store.forAccount(product(caller), async tx => await tx.findCustomer(reference) ??
+        tx.addCustomer(reference, { id: ids.next('account'), name, createdAt: clock.now().toISOString() }));
+      return store.forAccount(id, async tx => {
+        const account = await tx.getAccount();
+        if (account.name !== name) await tx.renameAccount(name);
+        return { id, reference, name, createdAt: account.createdAt };
+      });
+    },
+    async actFor(caller, reference) {
+      const keyAccountId = product(caller);
+      const accountId = await store.forAccount(keyAccountId, tx => tx.findCustomer(reference));
+      return accountId === null ? null :
+        { accountId, keyAccountId, apiKeyId: caller.apiKeyId, scopes: caller.scopes.filter(scope => scope !== 'accounts:manage') };
     },
   };
 }

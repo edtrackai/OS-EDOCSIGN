@@ -1,0 +1,178 @@
+{
+ "note": "A database written by the published version 0.2.1 (schema 4). The keys were made for this test only.",
+ "keys": {
+  "LINK_KEY": "HyYtNDtCSVBXXmVsc3qBiI+WnaSrsrnAx87V3OPq8fg=",
+  "WEBHOOK_ENCRYPTION_KEY": "PkVMU1phaG92fYSLkpmgp661vMPK0djf5u30+wIJEBc=",
+  "PROOF_SIGNING_KEY": "XWRrcnmAh46VnKOqsbi/xs3U2+Lp8Pf+BQwTGiEoLzY="
+ },
+ "accountId": "acc_f96b998d539ffd8d13e606c47f",
+ "apiKey": "esk_mrOecJ0etrK8by4FlBe6PWAbo1DCUjOVC2rY7Wy-u6Y",
+ "completed": {
+  "id": "req_83ac554618f5da9bb31df101eb",
+  "title": "Finished before the upgrade",
+  "hashes": {
+   "proof": "269f882b9dea24cfef331fe914a460db803ab938487876aa8a69d31995a9962c",
+   "sealed": "10695d5aafac16a3714d30c513bfa6bf3df36fa785ccb2dfea8d984d2f5621e6",
+   "original": "21951d2f442c5d370b0aad62319d7d5cccd386d2e7efeee2f5f8959d58373c3c",
+   "presented": "f7b6c30d9868e737c0e7d4f55498a993ed1907869302b316be62edcfb0b5e003",
+   "certificate": "a41ee142fa68b3a248efd9ef05dda160a348f96a43a38e3121ea68c262c99ee7"
+  },
+  "sentAt": "2027-01-02T05:01:56.807Z",
+  "status": "completed",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_3b193f0ce85e1e4835127850c4",
+    "key": "s0",
+    "name": "Ada",
+    "email": "ada@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T05:01:57.543Z",
+    "viewedAt": "2027-01-02T05:01:57.519Z",
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T05:01:56.791Z",
+  "expiresAt": "2027-01-16T05:01:56.807Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_b7caa45d8a0e15d3119e744e01",
+  "senderName": "Old sender",
+  "completedAt": "2027-01-02T05:01:59.084Z"
+ },
+ "open": {
+  "id": "req_d60d4739d695b142d996d7356e",
+  "title": "Open during the upgrade",
+  "hashes": {
+   "proof": null,
+   "sealed": null,
+   "original": "21951d2f442c5d370b0aad62319d7d5cccd386d2e7efeee2f5f8959d58373c3c",
+   "presented": "f7b6c30d9868e737c0e7d4f55498a993ed1907869302b316be62edcfb0b5e003",
+   "certificate": null
+  },
+  "sentAt": "2027-01-02T05:01:59.492Z",
+  "status": "in_progress",
+  "message": null,
+  "problem": null,
+  "signers": [
+   {
+    "id": "sgn_e2a827ab1f062765fc3885482d",
+    "key": "s0",
+    "name": "Ben",
+    "email": "ben@example.com",
+    "order": 1,
+    "status": "signed",
+    "signedAt": "2027-01-02T05:02:00.536Z",
+    "viewedAt": "2027-01-02T05:02:00.513Z",
+    "declinedAt": null
+   },
+   {
+    "id": "sgn_3b8b0f3fec4db80ecf4d7e8af6",
+    "key": "s1",
+    "name": "Cora",
+    "email": "cora@example.com",
+    "order": 2,
+    "status": "invited",
+    "signedAt": null,
+    "viewedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "metadata": {},
+  "warnings": [],
+  "createdAt": "2027-01-02T05:01:59.479Z",
+  "expiresAt": "2027-01-16T05:01:59.492Z",
+  "placement": {
+   "mode": "signature_page"
+  },
+  "documentId": "doc_b7caa45d8a0e15d3119e744e01",
+  "senderName": "Old sender",
+  "completedAt": null
+ },
+ "draft": {
+  "id": "req_00c90ba92d62668fa43e1079dd",
+  "documentId": "doc_b7caa45d8a0e15d3119e744e01",
+  "title": "Draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "s0",
+    "name": "Dan",
+    "email": "dan@example.com",
+    "order": 1,
+    "id": "sgn_4e4be71d04a1e5c844a9173869",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T05:02:01.542Z",
+  "createdAt": "2027-01-02T05:02:01.542Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "21951d2f442c5d370b0aad62319d7d5cccd386d2e7efeee2f5f8959d58373c3c",
+   "presented": "f7b6c30d9868e737c0e7d4f55498a993ed1907869302b316be62edcfb0b5e003",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  }
+ },
+ "officeToken": "ost_8aBb2Fk77Z9FYtSloR2cwL4rlz2qheZ4I6mptqRy3pM",
+ "officeCode": "fUH56LeMnIFlxgEsqwK4VU3nSzCuCWvV-EbP5bT4mjo",
+ "officeDraft": {
+  "id": "req_3ffaf37e128241e3f0a2de1f15",
+  "documentId": "doc_a2518199816ed297655bf21f33",
+  "title": "Office draft before the upgrade",
+  "message": null,
+  "senderName": "Old sender",
+  "status": "draft",
+  "signers": [
+   {
+    "key": "one",
+    "name": "Fay",
+    "email": "fay@example.com",
+    "order": 1,
+    "id": "sgn_f8c08ae53c0d394ecd7952f55d",
+    "status": "waiting",
+    "viewedAt": null,
+    "signedAt": null,
+    "declinedAt": null
+   }
+  ],
+  "placement": {
+   "mode": "signature_page"
+  },
+  "metadata": {},
+  "expiresAt": "2027-01-16T05:02:01.919Z",
+  "createdAt": "2027-01-02T05:02:01.919Z",
+  "sentAt": null,
+  "completedAt": null,
+  "problem": null,
+  "warnings": [],
+  "hashes": {
+   "original": "21951d2f442c5d370b0aad62319d7d5cccd386d2e7efeee2f5f8959d58373c3c",
+   "presented": "f7b6c30d9868e737c0e7d4f55498a993ed1907869302b316be62edcfb0b5e003",
+   "sealed": null,
+   "certificate": null,
+   "proof": null
+  },
+  "mine": true,
+  "placementRevision": 0,
+  "ownerName": "Eve Office"
+ }
+}

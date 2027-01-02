@@ -32,6 +32,9 @@ export const API_ROUTES = {
   /** `file` is `original`, `presented`, `sealed`, `certificate` or `proof`. */
   readFile: { method: 'GET', path: '/v1/signature-requests/:requestId/files/:file', scope: 'requests:read', status: 200 },
 
+  /** Makes the account of one customer, or gives it a new name. Only for a key that serves a whole product. */
+  saveAccount: { method: 'PUT', path: '/v1/accounts/:accountReference', scope: 'accounts:manage', status: 200 },
+
   /** Opens the office screens for one of the caller's users. Call it from a server, never from a browser. */
   createOfficeSession: { method: 'POST', path: '/v1/office-sessions', scope: 'sessions:create', status: 201 },
   endOfficeSessions: { method: 'POST', path: '/v1/office-sessions/end', scope: 'sessions:create', status: 200 },
@@ -126,6 +129,9 @@ export function officeUrl(baseUrl: string, code: string): string {
   url.hash = new URLSearchParams({ c: code }).toString();
   return url.toString();
 }
+
+/** Names the customer's account on every call with an `accounts:manage` key, except the one that makes it. */
+export const ACCOUNT_HEADER = 'X-Signing-Account';
 
 /** Which kind of id each path parameter holds. */
 export const PATH_ID_KINDS = {

@@ -92,7 +92,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   const worker = async (j: {requestId:string;kind:string}, work:()=>Promise<void>) => {
     try { await work(); } catch (error) { logFailure(j.requestId,j.kind,error); throw error; }
   };
-  const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,email:c.person.email};
+  const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,...(c.person.email===undefined?{}:{email:c.person.email})};
   const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...o});
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
   const officeRequest = (c: Caller,r: StoredRequest): OfficeRequest => ({...r.request,mine:r.owner!==undefined&&r.owner.id===c.person?.id,placementRevision:r.placementRevision??0,ownerName:r.owner?.name??null});
@@ -165,6 +165,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     await reserveEmails(tx,r.request.signers);
     const duration = Date.parse(r.request.expiresAt!) - Date.parse(r.request.createdAt);
     r.request.status='in_progress';
+    // The certificate names the sending account as it was called now, also when it gets another name before everybody has signed.
+    r.accountName=(await tx.getAccount()).name;
     const sentWallAt=now();
     r.request.sentAt=await evidence(tx,r,'sent',{...actor(c,o),occurredAt:sentWallAt,...(options.confirmedBy===undefined?{}:{statement:senderConfirmation(options.confirmedBy)})});
     r.request.expiresAt=new Date(Date.parse(sentWallAt)+duration).toISOString();
@@ -684,7 +686,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       signal?.throwIfAborted();
       const files=await pdf.seal({requestId:r.request.id,title:r.request.title,senderName:r.request.senderName,
         confirmedBy:required(senderStatement(events)).agreedBy,presented:bytes,presentedSha256:r.request.hashes.presented,originalSha256:r.request.hashes.original,
-        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:account.name}});
+        placement:r.request.placement,signers,evidence:events,allSignedAt,account:{id:account.id,name:r.accountName??account.name}});
       signal?.throwIfAborted();
       if(hash(files.sealed)!==files.sealedSha256||hash(files.certificate)!==files.certificateSha256)throw new EsignError('internal_error');
       const sealedKey=r.request.id+'.'+hash(files.sealed)+'.sealed', certificateKey=r.request.id+'.'+hash(files.certificate)+'.certificate';

@@ -86,8 +86,26 @@ export const ApiScopeSchema = z.enum([
   'sessions:create',
   /** Also open them as a manager, who sees every document in the account. Needs `sessions:create` too. */
   'sessions:create_manager',
+  /**
+   * For software with many customers: one key that makes an account for each customer and works in all of
+   * them. Every other call with such a key has to name the customer's account in `X-Signing-Account`.
+   */
+  'accounts:manage',
 ]);
 export type ApiScope = z.infer<typeof ApiScopeSchema>;
+
+// --- accounts of one product ------------------------------------------------
+
+/** The connecting software's own permanent id for a customer. It names an account only together with that software's key. */
+export const AccountReferenceSchema = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$/,
+  'Use 1 to 128 letters, numbers and . _ : - and start with a letter, a number or _');
+export const SaveAccountSchema = z.object({ name: lineSchema(200).min(1) }).strict();
+export type SaveAccountInput = z.infer<typeof SaveAccountSchema>;
+export const CustomerAccountSchema = z.object({
+  /** The id that certificates show and that operator commands need. */
+  id: idSchema('account'), reference: AccountReferenceSchema, name: z.string(), createdAt: IsoInstantSchema,
+});
+export type CustomerAccount = z.infer<typeof CustomerAccountSchema>;
 
 // --- documents -------------------------------------------------------------
 
@@ -347,7 +365,7 @@ export type CreateSignatureRequestInput = z.infer<typeof CreateSignatureRequestS
  */
 const PersonIdSchema = z.string().regex(/^(?!\s)(?![\s\S]*\s$)/, 'No spaces at the start or end').pipe(lineSchema(200).min(1));
 export const OfficePersonSchema = z
-  .object({ id: PersonIdSchema, name: lineSchema(200).min(1), email: z.email().max(254) })
+  .object({ id: PersonIdSchema, name: lineSchema(200).min(1), email: z.email().max(254).optional() })
   .strict();
 export type OfficePerson = z.infer<typeof OfficePersonSchema>;
 

@@ -9,13 +9,17 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-/** One client per API key. Throws an error carrying `status` and `code` when a call is refused. */
-export function createClient({ baseUrl, apiKey }) {
+/**
+ * One client per API key. With one key for a whole product, `account` is your own id of the customer.
+ * Throws an error carrying `status` and `code` when a call is refused.
+ */
+export function createClient({ baseUrl, apiKey, account }) {
   async function call(method, path, { json, body, headers = {}, raw = false } = {}) {
     const response = await fetch(new URL(path, baseUrl), {
       method,
       headers: {
         authorization: `Bearer ${apiKey}`,
+        ...(account === undefined ? {} : { 'x-signing-account': account }),
         ...(json === undefined ? {} : { 'content-type': 'application/json' }),
         ...headers,
       },
@@ -55,6 +59,7 @@ export function createClient({ baseUrl, apiKey }) {
     voidRequest: (id, reason) => call('POST', `/v1/signature-requests/${id}/void`, { json: { reason } }),
     evidence: (id) => call('GET', `/v1/signature-requests/${id}/evidence`),
     download: (id, file) => call('GET', `/v1/signature-requests/${id}/files/${file}`, { raw: true }),
+    saveAccount: (reference, name) => call('PUT', `/v1/accounts/${encodeURIComponent(reference)}`, { json: { name } }),
     createOfficeLink: (person, options = {}) => call('POST', '/v1/office-sessions', { json: { person, ...options } }),
     endOfficeSessions: (personId) => call('POST', '/v1/office-sessions/end', { json: { personId } }),
     addWebhook: (url, events) => call('POST', '/v1/webhook-endpoints', { json: { url, events } }),

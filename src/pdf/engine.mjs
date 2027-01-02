@@ -904,7 +904,7 @@ async function seal(pdf, geometries) {
     write(`${description} — ${event.occurredAt} (UTC)`);
     write(`Event ID: ${event.id}`);
     if (event.signerId) write(`Signer named in request: ${certificateName(signers.get(event.signerId)?.name ?? event.signerId)} (${event.signerId})`);
-    if (event.person) write(`Person named by the connected software: ${certificateName(event.person.name)} (${event.person.email})`);
+    if (event.person) write(`Person named by the connected software: ${certificateName(event.person.name)} (${event.person.email ?? certificateName(event.person.id)})`);
     if (event.apiKeyId) write(`API key used: ${event.apiKeyId}`);
     if (!event.signerId && !event.apiKeyId && !event.statement) write('Actor identifier: Unavailable');
     write(`Presented document SHA-256: ${event.documentSha256}`);

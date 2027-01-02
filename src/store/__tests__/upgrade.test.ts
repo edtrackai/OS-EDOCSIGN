@@ -9,16 +9,20 @@ import { freePort, until } from '../../__tests__/integration-fixture.js';
 import { startService } from '../../index.js';
 import { readConfig } from '../../config/index.js';
 import { createLogger } from '../../config/logger.js';
-import { pageUrl, type EmailMessage, type SignatureRequest } from '../../contract/index.js';
+import { pageUrl, SENDER_CONFIRMATION, type EmailMessage, type SignatureRequest } from '../../contract/index.js';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 
 // Written by the published service itself, not by hand: one finished request, one half signed and one draft.
-const saved = JSON.parse(readFileSync(new URL('./upgrade/version-3.json', import.meta.url), 'utf8')) as {
+// The one from version 4 also has an office user in the middle of their work.
+interface Saved {
   keys: Record<string, string>; accountId: string; apiKey: string; completed: SignatureRequest; open: SignatureRequest; draft: SignatureRequest;
-};
-const dump = gunzipSync(readFileSync(new URL('./upgrade/version-3.sql.gz', import.meta.url))).toString('utf8');
+  officeToken?: string; officeCode?: string; officeDraft?: SignatureRequest;
+}
+const read = (name: string) => readFileSync(new URL('./upgrade/' + name, import.meta.url));
 
-test.skipIf(!databaseUrl)('a database with real documents is upgraded in place, and everything in it still works', async () => {
+test.skipIf(!databaseUrl).each([3, 4])('a version %i database with real documents is upgraded in place, and everything in it still works', async from => {
+  const saved = JSON.parse(read(`version-${from}.json`).toString('utf8')) as Saved;
+  const dump = gunzipSync(read(`version-${from}.sql.gz`)).toString('utf8');
   const suffix = randomBytes(8).toString('hex'), name = 'upgrade_' + suffix, role = 'service_' + suffix, password = randomBytes(24).toString('hex');
   const admin = new pg.Client({ connectionString: databaseUrl });
   await admin.connect();
@@ -34,7 +38,7 @@ test.skipIf(!databaseUrl)('a database with real documents is upgraded in place, 
     await loader.end();
     const migration = new pg.Client({ connectionString: url.toString() });
     await migration.connect();
-    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions'];
+    const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'deletions', ...(from === 3 ? [] : ['office_sessions'])];
     const contents = async () => {
       const result: Record<string, { sum: string; rows: number }> = {};
       for (const table of tables)
@@ -42,8 +46,8 @@ test.skipIf(!databaseUrl)('a database with real documents is upgraded in place, 
       return result;
     };
     const before = await contents();
-    expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(3);
-    expect(before.requests?.rows).toBe(3);
+    expect((await migration.query('SELECT version FROM esign.schema_version')).rows[0].version).toBe(from);
+    expect(before.requests?.rows).toBe(from);
     url.username = role; url.password = password;
     await expect(createPostgresStore(url.toString())).rejects.toThrow();
     const cursorKey = (await migration.query('SELECT cursor_key FROM esign.schema_version')).rows[0].cursor_key;
@@ -61,6 +65,9 @@ test.skipIf(!databaseUrl)('a database with real documents is upgraded in place, 
     const clockShift = new pg.Client({ connectionString: new URL('/' + name, databaseUrl).toString() });
     await clockShift.connect();
     await clockShift.query("UPDATE esign.requests SET data=jsonb_set(data,'{request,expiresAt}',to_jsonb($2::text)) WHERE id=$1", [saved.open.id, new Date(Date.now() + 86_400_000).toISOString()]);
+    const now = new Date().toISOString();
+    if (from === 4) await clockShift.query(`UPDATE esign.office_sessions SET data=data||jsonb_build_object('createdAt',$1::text,'codeExpiresAt',$2::text)||
+      CASE WHEN data->>'tokenHash' IS NULL THEN '{}' ELSE jsonb_build_object('startedAt',$1::text,'lastUsedAt',$1::text) END`, [now, new Date(Date.now() + 60_000).toISOString()]);
     await clockShift.end();
     service = await startService(config, { logger: createLogger(() => {}), mailer: { async send(message) { mail.push(message); } } });
     const client = createClient({ baseUrl: config.baseUrl, apiKey: saved.apiKey });
@@ -77,6 +84,24 @@ test.skipIf(!databaseUrl)('a database with real documents is upgraded in place, 
     expect(done.hashes.sealed).toMatch(/^[0-9a-f]{64}$/);
     await client.sendRequest(saved.draft.id);
     await until(() => mail.find(message => message.to.email === 'dan@example.com'));
+    if (from === 3) return;
+
+    // The office user goes on in the page that was open, and a link that was not opened yet still works once.
+    const office = async (method: string, path: string, token: string, body?: unknown) => {
+      const response = await fetch(config.baseUrl + path, { method, headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}) });
+      return { status: response.status, body: await response.json() as any };
+    };
+    const mine = await office('GET', '/office/requests/' + saved.officeDraft!.id, saved.officeToken!);
+    expect(mine).toMatchObject({ status: 200, body: { id: saved.officeDraft!.id, status: 'draft', mine: true } });
+    const sent = await office('POST', `/office/requests/${saved.officeDraft!.id}/send`, saved.officeToken!, { documentSha256: mine.body.hashes.presented,
+      placementRevision: mine.body.placementRevision, confirmation: { version: SENDER_CONFIRMATION.version, accepted: true } });
+    expect(sent).toMatchObject({ status: 200, body: { status: 'in_progress' } });
+    const invited = await until(() => mail.find(message => message.to.email === 'fay@example.com'));
+    await signFromLink(/http:\/\/localhost:\d+\/sign\/\S+/.exec(invited.text)![0]);
+    await until(async () => (await client.getRequest(saved.officeDraft!.id)).status === 'completed' || undefined);
+    expect((await office('POST', '/office/session', '', { code: saved.officeCode })).status).toBe(201);
+    expect((await office('POST', '/office/session', '', { code: saved.officeCode })).status).toBe(401);
   } finally {
     await service?.close();
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);

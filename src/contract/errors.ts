@@ -9,6 +9,8 @@ export const ERROR_DEFINITIONS = {
   invalid_request: { status: 400, message: 'The request did not pass validation.' },
   idempotency_key_required: { status: 400, message: 'An Idempotency-Key header is required.' },
 
+  account_required: { status: 400, message: 'This API key serves many accounts. Name one in the X-Signing-Account header.' },
+
   // 401 / 403: who is calling, and what the key may do
   unauthorized: { status: 401, message: 'A valid API key is required.' },
   /** The one answer for every office link or session that cannot be used. */
@@ -17,6 +19,8 @@ export const ERROR_DEFINITIONS = {
 
   // 404: also returned for another account's records, so ids cannot be probed
   not_found: { status: 404, message: 'The requested record was not found.' },
+  /** Also for a reference that belongs to another product. */
+  account_unknown: { status: 404, message: 'There is no account with this reference yet. Make it with PUT /v1/accounts/{accountReference}.' },
   /** The one answer for every bad signing or placement link: wrong, used, replaced or expired. */
   link_invalid: { status: 404, message: 'This link is not valid or has expired.' },
 

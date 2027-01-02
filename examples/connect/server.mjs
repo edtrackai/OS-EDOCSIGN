@@ -7,19 +7,31 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
-/** Asks the signing service for a one-time link. Run this on your server only: the API key must never reach a browser. */
-export async function officeLink({ signingUrl, apiKey, person, role = 'sender', metadata = {} }) {
-  const response = await fetch(new URL('/v1/office-sessions', signingUrl), {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ person, role, metadata }),
+/**
+ * Asks the signing service for a one-time link. Run this on your server only: the API key must never reach a browser.
+ * `customer` is the company this person works in, with your own permanent id for it. Leave it out when your key
+ * belongs to one single account.
+ */
+export async function officeLink({ signingUrl, apiKey, customer, person, role = 'sender', metadata = {} }) {
+  const call = (method, path, body, headers = {}) => fetch(new URL(path, signingUrl), {
+    method,
+    headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
+  const ask = () => call('POST', '/v1/office-sessions', { person, role, metadata }, customer && { 'X-Signing-Account': customer.id });
+  let response = await ask();
+  if (customer && response.status === 404) {
+    // The first time somebody of this customer opens the screens: make the customer's account, then ask again.
+    const made = await call('PUT', '/v1/accounts/' + encodeURIComponent(customer.id), { name: customer.name });
+    if (!made.ok) throw new Error('The signing service answered ' + made.status + ' when making an account');
+    response = await ask();
+  }
   if (!response.ok) throw new Error('The signing service answered ' + response.status);
   return response.json(); // { url, expiresAt }
 }
 
-/** `signedInUser` stands for your own login. It returns the person using your software, or null. */
+/** `signedInUser` stands for your own login. It returns the person using your software and their company, or null. */
 export function exampleSoftware({ signingUrl, apiKey, signedInUser }) {
   const files = { '/': ['index.html', 'text/html'], '/page.css': ['page.css', 'text/css'], '/page.js': ['page.js', 'text/javascript'], '/osedocsign-frame.js': ['osedocsign-frame.js', 'text/javascript'] };
   return createServer(async (req, res) => {
@@ -51,8 +63,8 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { SIGNING_URL = 'http://localhost:3000', SIGNING_API_KEY, PORT = '4000' } = process.env;
-  if (!SIGNING_API_KEY) { console.error('Set SIGNING_API_KEY to a key with the sessions:create scope.'); process.exit(1); }
-  const signedInUser = () => ({ person: { id: 'user-1', name: 'Example User', email: 'user@example.com' } });
+  if (!SIGNING_API_KEY) { console.error('Set SIGNING_API_KEY to a key with the scopes accounts:manage,sessions:create.'); process.exit(1); }
+  const signedInUser = () => ({ customer: { id: 'customer-1', name: 'Example Ltd' }, person: { id: 'user-1', name: 'Example User', email: 'user@example.com' } });
   exampleSoftware({ signingUrl: SIGNING_URL, apiKey: SIGNING_API_KEY, signedInUser })
     .listen(Number(PORT), '127.0.0.1', () => console.log(`Open http://localhost:${PORT}`));
 }

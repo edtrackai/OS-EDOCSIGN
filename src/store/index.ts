@@ -7,10 +7,10 @@ import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
-const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions'];
+const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers'];
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Run as a separate administrative role with BYPASSRLS, against a dedicated database. */
@@ -40,6 +40,8 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       CREATE TABLE IF NOT EXISTS esign.blobs (account_id text, id text, bytes bytea NOT NULL, PRIMARY KEY(account_id,id));
       CREATE TABLE IF NOT EXISTS esign.email_allowances (account_id text, day date, recipient text, hits integer NOT NULL, PRIMARY KEY(account_id,day,recipient));
       CREATE TABLE IF NOT EXISTS esign.office_sessions (LIKE esign.accounts INCLUDING ALL);
+      -- account_id is the product's own account and id is what that product calls the customer, so one product cannot see another's.
+      CREATE TABLE IF NOT EXISTS esign.customers (LIKE esign.accounts INCLUDING ALL);
       CREATE TABLE IF NOT EXISTS esign.deletions (account_id text NOT NULL, kind text NOT NULL, id text NOT NULL, deleted_at timestamptz NOT NULL, reason text NOT NULL, PRIMARY KEY(account_id,kind,id));
       CREATE TABLE IF NOT EXISTS esign.rate_limits (id text PRIMARY KEY, started timestamptz NOT NULL, hits integer NOT NULL);
     `);
@@ -81,6 +83,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ALTER TABLE esign.deletions FORCE ROW LEVEL SECURITY;
       REVOKE ALL ON esign.deletions FROM PUBLIC, ${role};
       GRANT UPDATE ON esign.keys, esign.requests, esign.endpoints, esign.idempotency, esign.email_allowances, esign.office_sessions TO ${role};
+      GRANT UPDATE (data) ON esign.accounts TO ${role};
       GRANT DELETE ON esign.endpoints, esign.idempotency TO ${role};
       GRANT USAGE ON SEQUENCE esign.evidence_seq_seq TO ${role};
     `);
@@ -103,7 +106,7 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ['find_key', 'h text', 'jsonb', "SELECT data FROM esign.keys WHERE data->>'keyHash'=h LIMIT 1"],
       // Only what is needed to refuse a session whose key stopped working. The key's own hash stays out.
       ...(['code','token'] as const).map(kind=>['find_office_'+kind, 'h text', 'jsonb', `SELECT jsonb_build_object('session',s.data,'keyRevokedAt',k.data->'revokedAt','keyExpiresAt',k.data->'expiresAt')
-        FROM esign.office_sessions s JOIN esign.keys k ON k.account_id=s.account_id AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
+        FROM esign.office_sessions s JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
       // Seek past each account in the index, then lock only its first few claimable jobs.
@@ -313,6 +316,19 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       const record=await get('accounts',account);
       if(!record)throw new EsignError('not_found');
       return record;
+    },
+    async renameAccount(name){
+      await q("UPDATE esign.accounts SET data=jsonb_set(data,'{name}',to_jsonb($2::text)) WHERE id=$1",[account,name]);
+    },
+    async findCustomer(reference){
+      return (await q("SELECT data->>'customerId' AS id FROM esign.customers WHERE id=$1",[reference])).rows[0]?.id??null;
+    },
+    async addCustomer(reference,customer){
+      const added=await q('INSERT INTO esign.customers(account_id,id,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[account,reference,{customerId:customer.id}]);
+      // The other call has finished by now, because the insert waited for it.
+      if(!added.rowCount)return (await this.findCustomer(reference))!;
+      await q('SELECT esign.insert_account($1,$2)',[customer.id,customer]);
+      return customer.id;
     },
     async reserveEmails(recipients,now,accountLimit){
       if(!recipients.length)return;

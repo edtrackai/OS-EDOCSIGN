@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect } from 'vitest';
-import { integration } from '../../__tests__/integration-fixture.js';
-import { OFFICE_ROUTES, SENDER_CONFIRMATION, type ErrorCode, type OfficeRequest, type OfficeRouteName } from '../../contract/index.js';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { integration, until } from '../../__tests__/integration-fixture.js';
+import { OFFICE_ROUTES, SENDER_CONFIRMATION, type ErrorCode, type OfficePerson, type OfficeRequest, type OfficeRouteName } from '../../contract/index.js';
 
 export const confirmation = { version: SENDER_CONFIRMATION.version, accepted: true };
 export const people = {
@@ -23,7 +24,7 @@ export async function officeFixture() {
       body: body === undefined ? undefined : pdf ? Buffer.from(body) : JSON.stringify(body),
     });
   }
-  async function link(person = people.ann, extra: Record<string, unknown> = {}, apiKey = account.apiKey) {
+  async function link(person: OfficePerson = people.ann, extra: Record<string, unknown> = {}, apiKey = account.apiKey) {
     const response = await send('POST', '/v1/office-sessions', apiKey, { person, ...extra });
     expect(response.status).toBe(201);
     const { url } = await response.json() as { url: string };
@@ -31,10 +32,12 @@ export async function officeFixture() {
   }
   const start = (code: string) => fetch(base + OFFICE_ROUTES.startOffice.path, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
-  async function open(person = people.ann, extra: Record<string, unknown> = {}, apiKey = account.apiKey) {
+  async function open(person: OfficePerson = people.ann, extra: Record<string, unknown> = {}, apiKey = account.apiKey) {
     const response = await start((await link(person, extra, apiKey)).code);
     expect(response.status).toBe(201);
-    const { token } = await response.json() as { token: string };
+    return use((await response.json() as { token: string }).token);
+  }
+  function use(token: string) {
     const call = (name: OfficeRouteName, params: Record<string, string> = {}, body?: unknown, key?: string) => {
       const route = OFFICE_ROUTES[name];
       return send(route.method, route.path.replace(/:(\w+)/g, (_, part: string) => params[part]!) + (params.query ?? ''), token, body, key);
@@ -52,7 +55,7 @@ export async function officeFixture() {
     const seen = (r: OfficeRequest) => ({ documentSha256: r.hashes.presented, placementRevision: r.placementRevision, confirmation });
     return { token, call, ok, draft, seen };
   }
-  return { f, service, account, base, send, link, start, open, close: () => f.close() };
+  return { f, service, account, base, send, link, start, open, use, close: () => f.close() };
 }
 export type OfficeUser = Awaited<ReturnType<Awaited<ReturnType<typeof officeFixture>>['open']>>;
 
@@ -60,4 +63,22 @@ export async function refused(response: Response | Promise<Response>, status: nu
   const settled = await response;
   const body = await settled.json() as { error: { code: string } };
   expect([settled.status, body.error.code]).toEqual([status, code]);
+}
+
+/** The text of a PDF. */
+export async function words(bytes: Uint8Array) {
+  const pdf = await getDocument({ data: new Uint8Array(bytes) }).promise;
+  const pages: string[] = [];
+  for (let n = 1; n <= pdf.numPages; n++)
+    pages.push((await (await pdf.getPage(n)).getTextContent()).items.map(item => 'str' in item ? item.str : '').join(' '));
+  return pages.join(' ').replace(/\s+/g, ' ');
+}
+export const finished = (user: OfficeUser, id: string) => until(async () => {
+  const r = await user.ok('getOfficeRequest', { requestId: id }) as OfficeRequest;
+  return r.status === 'completed' ? r : undefined;
+});
+export async function file(user: OfficeUser, requestId: string, name: string) {
+  const response = await user.call('readOfficeFile', { requestId, file: name });
+  expect(response.status).toBe(200);
+  return new Uint8Array(await response.arrayBuffer());
 }

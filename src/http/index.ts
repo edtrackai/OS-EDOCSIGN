@@ -415,6 +415,26 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
     }
   }
 
+  /**
+   * The one place that decides in which account a call works. A product's key never works in an account of
+   * its own: without the header the call is refused, so a forgotten header cannot mix two customers.
+   */
+  async function accountOf(req: Request, key: c.Caller, name: c.ApiRouteName): Promise<c.Caller> {
+    const reference = req.get(c.ACCOUNT_HEADER);
+    if (name === 'saveAccount') {
+      if (reference !== undefined) throw new c.EsignError('invalid_request', { issues: [{ path: c.ACCOUNT_HEADER, message: 'The address of this call already names the account.' }] });
+      return key;
+    }
+    if (!key.scopes.includes('accounts:manage')) {
+      if (reference !== undefined) throw new c.EsignError('insufficient_scope');
+      return key;
+    }
+    if (reference === undefined) throw new c.EsignError('account_required');
+    const caller = await keys.actFor(key, parse(z.object({ [c.ACCOUNT_HEADER]: c.AccountReferenceSchema }), { [c.ACCOUNT_HEADER]: reference })[c.ACCOUNT_HEADER]!);
+    if (!caller) throw new c.EsignError('account_unknown');
+    return caller;
+  }
+
   /** `stillAllowed` runs when the whole file is here, which can be minutes after the caller was checked. */
   async function receiveUpload(req: Request, res: Response, caller: c.Caller, route: { method: string; path: string; status: number }, readKey: () => string,
     stillAllowed: () => Promise<void> = async () => {}) {
@@ -438,13 +458,17 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
       const token = bearer(req);
       // Bound authentication work even for a stream of different invalid keys.
       await limit('auth-ip:' + ip, 600);
-      if (/^esk_[A-Za-z0-9_-]{43}$/.test(token)) await limit('api-key:' + sha(token), 120);
-      const caller = await keys.authenticate(token);
-      if (!caller) {
+      const key = await keys.authenticate(token);
+      if (!key) {
         await limit('failed-ip:' + ip, 30);
         throw new c.EsignError('unauthorized');
       }
-      if (!caller.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
+      const product = key.scopes.includes('accounts:manage');
+      await limit('api-key:' + sha(token), product ? 600 : 120);
+      if (!key.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
+      const caller = await accountOf(req, key, name);
+      // One busy customer must not use up what the others need.
+      if (caller.keyAccountId) await limit('api-key:' + sha(token) + ':' + caller.accountId, 120);
       validatePath(req);
       const requestId = String(req.params.requestId);
       const file = name === 'readFile'
@@ -456,7 +480,7 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
         await receiveUpload(req, res, caller, route, () => idempotencyKey(req));
         return;
       }
-      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createRequest' || name === 'replacePlacement' || name === 'voidRequest' || name === 'saveAccount' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) await readBody(req, res);
         else if (hasBody(req)) throw new c.EsignError('invalid_request');
       } else rejectBody(req);
@@ -478,6 +502,10 @@ export function createHttpApp({ signing, keys, office, webhooks, store, clock, l
           case 'resendRequest': return signing.resendRequest(caller, requestId, network);
           case 'voidRequest': return signing.voidRequest(caller, requestId, parse(c.VoidRequestSchema, body).reason, network);
           case 'listEvidence': return signing.listEvidence(caller, requestId);
+          case 'saveAccount': {
+            const { accountReference } = parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference });
+            return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
+          }
           case 'createOfficeSession': return office.create(caller, parse(c.CreateOfficeSessionSchema, body));
           case 'endOfficeSessions': return { ended: await office.endForPerson(caller, parse(c.EndOfficeSessionsSchema, body).personId) };
           case 'createWebhookEndpoint': return webhooks.createEndpoint(caller, parse(c.CreateWebhookEndpointSchema, body));
