@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import type { Mailer } from './contract/index.js';
 import { createPdfEngine } from './pdf/index.js';
 import { createPostgresStore, createPostgresBlobStore, migrate, SCHEMA_VERSION } from './store/index.js';
+import { createLanguages, type Languages } from './languages/languages.js';
 import { createSigningService, realClock, realIds } from './lifecycle/index.js';
 import { createProofSigner } from './keys/proof.js';
 import { createApiKeyService } from './keys/index.js';
@@ -54,6 +55,8 @@ export async function startService(config: Config, options: {
   runWorker?: boolean;
   /** For a restored copy: nothing leaves the service, and nobody can sign in to it. */
   holdOutgoing?: boolean;
+  /** Without it, those that the settings name. */
+  languages?: Languages;
 } = {}) {
   const logger = options.logger ?? createLogger();
   let pdf: ReturnType<typeof createPdfEngine>;
@@ -74,7 +77,9 @@ export async function startService(config: Config, options: {
     const clock = realClock, ids = realIds;
     const proofSigner=createProofSigner(config.proofSigningKey,config.proofRetiredPublicKeys);
     const mailer = options.mailer ?? createMailer(config.smtp);
+    const languages = options.languages ?? createLanguages(config.signingLanguages, config.draftLanguages, logger);
     const signing = createSigningService({
+      languages,
       store, blobs, pdf, mailer,
       clock, ids, logger, proofSigner, pdfSigner: sealing?.signer, linkKey: config.linkKey, baseUrl: config.baseUrl, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay:config.accountEmailsPerDay,
     });

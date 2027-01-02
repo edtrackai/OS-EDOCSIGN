@@ -1,3 +1,4 @@
+import { languageCodes } from '../languages/languages.js';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { createProofSigner, type CompromisedProofKey } from '../keys/proof.js';
@@ -158,10 +159,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
   if(signIn!==undefined&&signIn!=='email')throw new Error('SIGN_IN must be email, or not set when other software opens the office screens');
   // Devices keep the keys for signing in under a host name, and refuse to do so for a bare IP address.
   if(signIn&&isIP(base.hostname.replace(/^\[|\]$/g,'')))throw new Error('SIGN_IN needs a host name in BASE_URL, not an IP address');
+  const signingLanguages=[...new Set((env.SIGNING_LANGUAGES??'').split(',').map(value=>value.trim()).filter(Boolean))],known=languageCodes();
+  for(const value of signingLanguages)if(!known.includes(value))
+    throw new Error('SIGNING_LANGUAGES must list languages that are there, separated by commas: '+(known.join(', ')||'none')+'. English is always there');
   const pdfSigning=readPdfSigning({certificate:env.PDF_SIGNING_CERTIFICATE,key:env.PDF_SIGNING_KEY,url:env.PDF_SIGNING_URL,
     token:env.PDF_SIGNING_TOKEN,timestampUrl:env.PDF_TIMESTAMP_URL},isLoopback);
   return {
-    signIn:signIn==='email',pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
+    // Words that nobody has confirmed are only for trying out on this computer.
+    signIn:signIn==='email',signingLanguages,draftLanguages:isLoopback(base.hostname),pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
     listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
     trustProxy, proxySecret, port: number('PORT', 3000),

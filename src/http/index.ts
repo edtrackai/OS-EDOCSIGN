@@ -620,7 +620,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
       }
       // Before the body is read, because reading and checking a table is the most work that one call can cause.
       if (name === 'createBatch') await limit('batch-tables:' + caller.accountId, BATCH_LIMITS.tablesPerHour, 3600);
-      if (name === 'createBatch' || name === 'continueBatch' || name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
+      if (name === 'createBatch' || name === 'continueBatch' || name === 'createRequest' || name === 'createRequestFromTemplate' || name === 'createTemplate' || name === 'saveTemplate' || name === 'replacePlacement' || name === 'changeReminders' || name === 'voidRequest' || name === 'saveAccount' || name === 'saveAccountLanguage' || name === 'saveLook' || name === 'createOfficeSession' || name === 'endOfficeSessions' || name === 'confirmOfficeSessions' || name === 'createWebhookEndpoint' || name === 'rotateWebhookSecret') {
         if (req.is('application/json')) {
           await readBody(req, res, name === 'createBatch' ? 'batch' : 'ordinary');
           await stillAllowed();
@@ -657,6 +657,8 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
             const { accountReference } = parse(z.object({ accountReference: c.AccountReferenceSchema }), { accountReference: req.params.accountReference });
             return keys.saveCustomer(caller, accountReference, parse(c.SaveAccountSchema, body).name);
           }
+          case 'getAccountLanguage': return signing.accountLanguage(caller);
+          case 'saveAccountLanguage': return signing.saveAccountLanguage(caller, parse(c.SaveAccountLanguageSchema, body));
           case 'getLook': return looks.get(caller);
           case 'saveLook': return looks.setColour(caller, parse(c.SaveLookSchema, body));
           case 'deleteLogo': return looks.removeLogo(caller);
@@ -1005,6 +1007,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
         switch (name) {
           case 'signingOutcome': return dressed(await signing.signingOutcome(requestId,token));
           case 'openSigning': return dressed(await signing.openSigning(requestId, token, network));
+          case 'chooseLanguage': return signing.chooseLanguage(requestId, token, parse(c.ChooseLanguageSchema, req.body));
           case 'previewAnswers': return signing.previewAnswers(requestId, token, parse(c.PreviewAnswersSchema, req.body));
           case 'submitSignature': return signing.submitSignature(requestId, token, parse(c.SubmitSignatureSchema, req.body), network);
           case 'decline': return signing.decline(requestId, token, parse(c.DeclineSchema, req.body), network);

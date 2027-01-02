@@ -37,6 +37,8 @@ const cases={
   stopBatch:{path:a=>batchPath(a.batch.id)+'/stop'},
   continueBatch:{path:a=>batchPath(a.batch.id)+'/continue',body:a=>({evenIfSentBefore:true,senderConfirmation:a.batchInput({id:a.template.id}).senderConfirmation})},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
+  getAccountLanguage:{path:()=>'/v1/account/language'},
+  saveAccountLanguage:{path:()=>'/v1/account/language',body:()=>({language:'en-GB'})},
   getLook:{path:()=>'/v1/account/look'},
   saveLook:{path:()=>'/v1/account/look',body:a=>({accentColor:a.accentColor})},
   saveLogo:{path:()=>'/v1/account/look/logo',body:a=>a.logo},
