@@ -145,7 +145,8 @@ end_others() { # [WORDS of a command that it must have seen]...
   for words in 'dist/index.js serve' 'postgres' 'caddy run' '/backup.sh daily' "$@"; do grep -q "^1000 seen .*$words" "$space/others" || wrong "no process with $words was seen"; done
   grep -q "^$service_number environ .*dist/index.js serve" "$space/others" || wrong 'the service does not run with its own number'
   if grep -v -e '^[0-9b]* seen ' -e "^$service_number " "$space/others.rest"; then wrong 'another user of this computer can read a container'; fi
-  if grep "^$service_number " "$space/others.rest" | grep -v ' seen ' | grep -v ' node '; then wrong 'something else runs with the number of the service'; fi
+  # A process that is just starting or ending has no words for a moment.
+  if grep "^$service_number " "$space/others.rest" | grep -v -e ' seen ' -e ' node ' -e ' [0-9a-f]\{12\} $'; then wrong 'something else runs with the number of the service'; fi
   if getent passwd "$service_number" || getent group "$service_number"; then wrong 'somebody has this number here'; fi
   # And the folder, for everybody who is not its owner.
   for number in "${other_numbers[@]}"; do
