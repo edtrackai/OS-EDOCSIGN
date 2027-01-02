@@ -63,6 +63,7 @@ not needed each time the screens open. The name is shown in the screens and prin
 | `person.id` | Your own number or name for this user, as text (`"42"`, not `42`). It must never change and never be given to somebody else. Documents belong to this id, not to the email address. |
 | `person.name`, `person.email` | Recorded with each document this person makes and sends. The email address can be left out or `null`. |
 | `role` | `sender` (the normal choice) sees only their own documents and can use the templates of the account. `manager` sees all documents in the account, and makes and changes the templates. |
+| `start` | Optional. Opens the screens with one document ready to check and send. See [A button on your own record](#a-button-on-your-own-record). |
 | `metadata` | Optional. Copied to each document made in this session and returned by the API, so you can match it to your own record. |
 
 Take the customer and the person from your own login, **never** from what the browser sends, and check that they may use the
@@ -73,29 +74,34 @@ software, so that another website cannot make your user's browser call it. The e
 In PHP:
 
 ```php
-function signing_call(string $method, string $path, array $body, array $headers = []): array {
+function signing_call(string $method, string $path, array|string $body, array $headers = []): array {
+    $pdf = is_string($body);
     $ch = curl_init('https://signing.example.com' . $path);
     curl_setopt_array($ch, [
         CURLOPT_CUSTOMREQUEST => $method,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 10,
-        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('SIGNING_API_KEY'), 'Content-Type: application/json', ...$headers],
-        CURLOPT_POSTFIELDS => json_encode($body),
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . getenv('SIGNING_API_KEY'), 'Content-Type: application/' . ($pdf ? 'pdf' : 'json'), ...$headers],
+        CURLOPT_POSTFIELDS => $pdf ? $body : json_encode($body),
     ]);
     $answer = curl_exec($ch);
     return [curl_getinfo($ch, CURLINFO_RESPONSE_CODE), json_decode((string) $answer)];
 }
 
-function signing_link($user, $customer): ?string {
-    $ask = fn () => signing_call('POST', '/v1/office-sessions',
-        ['person' => ['id' => (string) $user->id, 'name' => $user->name, 'email' => $user->email], 'role' => 'sender'],
-        ['X-Signing-Account: ' . $customer->id]);
+function signing_for($customer, string $path, array|string $body, array $headers = []): ?object {
+    $ask = fn () => signing_call('POST', $path, $body, ['X-Signing-Account: ' . $customer->id, ...$headers]);
     [$status, $answer] = $ask();
-    if ($status === 404) { // the first time for this customer
+    if (($answer->error->code ?? null) === 'account_unknown') { // the first time for this customer
         signing_call('PUT', '/v1/accounts/' . rawurlencode($customer->id), ['name' => $customer->name]);
         [$status, $answer] = $ask();
     }
-    return $status === 201 ? $answer->url : null;
+    return $status === 201 ? $answer : null;
+}
+
+function signing_link($user, $customer, array $more = []): ?string {
+    $answer = signing_for($customer, '/v1/office-sessions',
+        ['person' => ['id' => (string) $user->id, 'name' => $user->name, 'email' => $user->email], 'role' => 'sender', ...$more]);
+    return $answer?->url;
 }
 ```
 
@@ -105,23 +111,27 @@ In Python:
 import json, os, urllib.error, urllib.parse, urllib.request
 
 def signing_call(method, path, body, headers={}):
+    pdf = isinstance(body, bytes)
     request = urllib.request.Request(
-        "https://signing.example.com" + path, json.dumps(body).encode(), method=method,
-        headers={"Authorization": "Bearer " + os.environ["SIGNING_API_KEY"], "Content-Type": "application/json", **headers})
+        "https://signing.example.com" + path, body if pdf else json.dumps(body).encode(), method=method,
+        headers={"Authorization": "Bearer " + os.environ["SIGNING_API_KEY"], "Content-Type": "application/pdf" if pdf else "application/json", **headers})
     with urllib.request.urlopen(request, timeout=10) as answer:
         return json.load(answer)
 
-def signing_link(user, customer):
-    body = {"person": {"id": str(user.id), "name": user.name, "email": user.email}, "role": "sender"}
-    account = {"X-Signing-Account": str(customer.id)}
+def signing_for(customer, path, body, headers={}):
+    headers = {"X-Signing-Account": str(customer.id), **headers}
     try:
-        return signing_call("POST", "/v1/office-sessions", body, account)["url"]
+        return signing_call("POST", path, body, headers)
     except urllib.error.HTTPError as error:
-        if error.code != 404:
+        if error.code != 404 or json.load(error)["error"]["code"] != "account_unknown":
             raise
     # The first time for this customer.
     signing_call("PUT", "/v1/accounts/" + urllib.parse.quote(str(customer.id), safe=""), {"name": customer.name})
-    return signing_call("POST", "/v1/office-sessions", body, account)["url"]
+    return signing_call("POST", path, body, headers)
+
+def signing_link(user, customer, **more):
+    person = {"id": str(user.id), "name": user.name, "email": user.email}
+    return signing_for(customer, "/v1/office-sessions", {"person": person, "role": "sender", **more})["url"]
 ```
 
 Send the link to your page as JSON with `Cache-Control: no-store`.
@@ -145,6 +155,7 @@ If you write this part yourself:
 
 - A link works **once** and for one minute. Get a new one each time the screens open. Do not store it, and do not put it in the page when the page is made.
 - When a session ends, the frame sends your page the message `{ type: 'osedocsign:session-ended' }`. Check both `event.source` and `event.origin` before you act on it, then say so and offer a button that gets a new link.
+- When a document was sent, the frame sends `{ type: 'osedocsign:sent', requestId: 'req_…' }`. Check it in the same way, and see [below](#a-button-on-your-own-record) what it is good for.
 - If your page has a Content-Security-Policy, add the signing address **and `blob:`** to `frame-src`, for example
   `frame-src https://signing.example.com blob:`. Without `blob:` the screens open, but Firefox and Safari silently
   refuse to save the finished files. Chrome does not show the problem, so test a download in Firefox too.
@@ -172,6 +183,130 @@ Your server can also make the templates, for example when a customer starts usin
 `templates:read` and `templates:write`, which no existing key has: make a new key and revoke the old one. Give each template a
 `reference`, so that you can name it in the same way for every customer. See [Templates](../README.md#templates).
 
+## A button on your own record
+
+Your software already knows who the tenant is and what the rent is. With a button **Send for signing** on a record, the
+screens open with that document finished. The person looks at it, confirms and sends. They type nothing that your software
+already knows, and nothing is ever sent without them.
+
+Add `start` when your server asks for the link. It names one document, in one of two ways.
+
+**From a template.** Name the template by its `reference` and give what the record knows. This needs no more scopes than before.
+
+```json
+{ "person": { "id": "user-42", "name": "Ann Example" }, "metadata": { "record": "flat-4" },
+  "start": { "template": { "reference": "lease" },
+             "people": [{ "role": "tenant", "name": "Ben Example", "email": "ben@example.com" }],
+             "values": { "address": "4 Main Street", "first_day": "2027-02-01", "rent": "950.00" } } }
+```
+
+**A PDF that your software made.** Upload it first with `POST /v1/documents`, and name it. The key also needs the scope
+`documents:write`.
+
+```json
+{ "person": { "id": "user-42", "name": "Ann Example" }, "metadata": { "record": "order-17" },
+  "start": { "documentId": "doc_…", "title": "Order 17",
+             "signers": [{ "key": "buyer", "name": "Ben Example", "email": "ben@example.com", "order": 1 }],
+             "placement": { "mode": "fields", "fields": [{ "signer": "buyer", "type": "signature", "page": 1, "x": 60, "y": 600, "width": 220, "height": 50 }] } } }
+```
+
+| Field of `start` | Meaning |
+|---|---|
+| `template` | `id` or `reference`. The newest version, unless you name a `version`. |
+| `people` | One for each `role`, with `name` and `email`. Leave out what you do not know. |
+| `values` | The texts for the blanks, by their key. A date is `2027-01-31`, an amount is `1250.50`. |
+| `documentId` | A PDF that your server uploaded, or one that this same person uploaded in the screens. |
+| `signers` | Everybody who signs, complete, or nobody at all: then the person says who signs. |
+| `placement` | Where they sign. Without it, a page for the signatures is added at the end. |
+| `title`, `message`, `expiresInDays`, `senderName` | Optional, but a PDF needs its `title`. `senderName` is the name of the account when you leave it out. |
+
+**What happens when something is wrong.** A mistake in your software is refused at once, and `issues` in the answer has the path, for
+example `start.values.rent`: a template or PDF that does not exist, a role or blank the template does not have, or a date or
+amount in another format. What is missing or does not fit in `people` and `values` is not refused. The form opens with what you gave, and marks
+the first place that needs attention.
+
+**Pressing the button again** finds the document that was made before, for the same person, the same `start` and the same
+`metadata`. A draft opens again, also after it was corrected. When it was sent, the screens show where it stands and offer to make another one. This
+works for 30 days. If anything in `start` or `metadata` is different, or the template has a new version, it is another document.
+So put the id of your record in `metadata`, and nothing that changes each time, such as the time of day.
+
+**Your own PDF:** keep the `documentId` with your record and use it again. Most programs write the time into each PDF they make, so a
+PDF that is made again is a new document, and pressing the button again would make a second draft.
+
+In Node, the [example](../examples/connect/server.mjs) has both buttons. In PHP, with the functions from above:
+
+```php
+function lease_link($user, $customer, $flat): ?string {
+    return signing_link($user, $customer, [
+        'metadata' => ['record' => (string) $flat->id],
+        'start' => [
+            'template' => ['reference' => 'lease'],
+            'people' => [['role' => 'tenant', 'name' => $flat->tenant_name, 'email' => $flat->tenant_email]],
+            'values' => ['address' => $flat->address, 'first_day' => $flat->first_day, 'rent' => $flat->rent],
+        ],
+    ]);
+}
+
+function order_link($user, $customer, $order): ?string {
+    if (!$order->signing_document_id) {
+        $pdf = order_pdf($order); // your own PDF, as a string
+        $document = signing_for($customer, '/v1/documents?filename=order.pdf', $pdf, ['Idempotency-Key: ' . hash('sha256', $pdf)]);
+        if (!$document) return null;
+        $order->signing_document_id = $document->id;
+        $order->save(); // keep it with your record
+    }
+    return signing_link($user, $customer, [
+        'metadata' => ['record' => (string) $order->id],
+        'start' => [
+            'documentId' => $order->signing_document_id,
+            'title' => 'Order ' . $order->id,
+            'signers' => [['key' => 'buyer', 'name' => $order->buyer_name, 'email' => $order->buyer_email, 'order' => 1]],
+        ],
+    ]);
+}
+```
+
+In Python:
+
+```python
+import hashlib
+
+def lease_link(user, customer, flat):
+    return signing_link(user, customer, metadata={"record": str(flat.id)}, start={
+        "template": {"reference": "lease"},
+        "people": [{"role": "tenant", "name": flat.tenant_name, "email": flat.tenant_email}],
+        "values": {"address": flat.address, "first_day": flat.first_day, "rent": flat.rent},
+    })
+
+def order_link(user, customer, order):
+    if not order.signing_document_id:
+        pdf = order_pdf(order)  # your own PDF, as bytes
+        order.signing_document_id = signing_for(
+            customer, "/v1/documents?filename=order.pdf", pdf, {"Idempotency-Key": hashlib.sha256(pdf).hexdigest()})["id"]
+        order.save()  # keep it with your record
+    return signing_link(user, customer, metadata={"record": str(order.id)}, start={
+        "documentId": order.signing_document_id,
+        "title": f"Order {order.id}",
+        "signers": [{"key": "buyer", "name": order.buyer_name, "email": order.buyer_email, "order": 1}],
+    })
+```
+
+Check on your server that this person may use this record, and give each button its own address there. In the page, the button
+calls `showSigning` with that address. The fourth argument is called when a document was sent:
+
+```js
+showSigning(container, () => fetch('/records/17/signing-link', { method: 'POST' }).then(response => response.json()), {}, requestId => {
+  note.textContent = 'Sent.';
+});
+```
+
+That call is only a hint for the person in front of the screen. A browser can be closed too early, and whoever uses it can change what it
+says. Your server learns what really happened from the [webhook](#4-get-the-results) or the API, where the request has
+your `metadata`. Once your record knows that the document was sent or signed, show that instead of the button.
+
+What you put into `start` waits in the signing service until the draft is made or the session ends, and is then erased.
+It is never in the link and never in a log. The PDF and the draft itself stay, as with every other document.
+
 ## Sessions
 
 - A session ends after 30 minutes without use and after 8 hours in any case.
@@ -190,5 +325,6 @@ Your server can also make the templates, for example when a customer starts usin
 - [ ] Both your software and the signing service use https.
 - [ ] `OFFICE_FRAME_ORIGINS` lists only your own addresses.
 - [ ] A finished file can be downloaded from inside your page in Chrome, Firefox and Safari.
+- [ ] A "Send for signing" button checks that this person may use this record, and pressing it twice shows one document.
 - [ ] Sessions are ended when somebody signs out or loses access.
 - [ ] You have read [what is not included](../README.md#not-included-and-not-tested) and tried the whole journey with disposable documents.

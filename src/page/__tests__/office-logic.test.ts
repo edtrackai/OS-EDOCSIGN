@@ -53,6 +53,7 @@ test('people are matched to the roles by row, and a refusal is shown at the righ
   const shown = (path: string) => officeMessage(templateProblem({ code: 'invalid_request', issues: [{ path, message: 'Wrong' }] }, { roles, placement }));
   expect([shown('people.1.email'), shown('extraPeople.0.name'), shown('title')]).toEqual(['Person 2, email: Wrong', 'Person 3, name: Wrong', 'Title: Wrong']);
   expect(shown('fields.0')).toContain('Person 2, name: This name is too long for its box.');
+  expect(officeMessage(templateProblem({ code: 'invalid_request', issues: [{ path: 'fields.0', message: 'Wrong' }] }, { roles, placement }, 'make its box larger in the next step'))).toContain('or make its box larger in the next step.');
   expect(templateProblem({ code: 'connection' }, { roles, placement })).toEqual({ code: 'connection' });
 });
 test('a person keeps their key when moved, and a new person never gets the key of somebody removed', () => {

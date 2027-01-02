@@ -100,14 +100,14 @@ While the local trial is running, start the small example software that has the 
 
 ```sh
 account_id=$(docker compose exec -T app node dist/index.js create-account "Example product")
-key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" accounts:manage,sessions:create)
+key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" accounts:manage,sessions:create,documents:write,templates:write)
 SIGNING_API_KEY=$(printf '%s' "$key_result" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0,"utf8")).plaintext)')
 unset key_result
 export SIGNING_API_KEY
 node examples/connect/server.mjs
 ```
 
-Open http://localhost:4000 and choose **Documents to sign**. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
+Open http://localhost:4000 and choose **Documents to sign**, or **Flat 4** for a record with "Send for signing" buttons. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
 
 ### Update a local trial
 
@@ -318,7 +318,7 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/templates/{templateId}/archive` | templates:write |
 | `POST /v1/templates/{templateId}/restore` | templates:write |
 | `PUT /v1/accounts/{accountReference}` | accounts:manage |
-| `POST /v1/office-sessions` | sessions:create |
+| `POST /v1/office-sessions` | sessions:create, and documents:write to open a PDF of your own |
 | `POST /v1/office-sessions/end` | sessions:create |
 | `POST /v1/webhook-endpoints` | webhooks:manage |
 | `GET /v1/webhook-endpoints` | webhooks:manage |
@@ -393,6 +393,13 @@ the version of a template `blanks`, and everybody who uses it gives the `values`
 - Letters that the font does not have are printed as their code, as in names. `warnings` in the answer says which. Software that sends at once sees this only afterwards: use `send: false` to look first.
 - A box may cover dots and underscores, but a version is refused when a box covers words. The service cannot read words in a picture, such as a scan, and it lets a line pass that has both dots and words in it. Look at the first document yourself.
 - The request and its evidence keep the texts, and the certificate prints them. The template never does. In the office screens a correction fills the form in again, in the version that the draft was made from.
+
+### A button on a record of your software
+
+`POST /v1/office-sessions` takes an optional `start`, which names one document: a template with what your record knows, or a
+PDF that your software uploaded before. The office screens then open with that document ready to check and send, or with the
+form filled in when something is missing. Nothing is sent before a person confirms it.
+[Connect your software](docs/connect.md#a-button-on-your-own-record) explains it with samples.
 
 The newest signing link can retrieve its recorded outcome even after signing or request termination at `/link/sign/{requestId}/outcome`. Replaced links and deleted requests cannot use it. A placement save includes the view’s `revision`; reload and review the latest boxes after `placement_changed`. Signature submission includes `printedDate` from the signing view. On `date_changed`, obtain the signing view again and review the new printed date before signing. The hosted page refreshes the date and asks the signer to check it and press **Sign document** again.
 

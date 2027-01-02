@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0
+
+- A "Send for signing" button on the records of your own software. `POST /v1/office-sessions` takes an optional `start`: a template with people and texts, or a PDF that your software made. The office screens open with that document ready to check and send. When something is missing, they open the form with what is known and mark the first problem.
+- Pressing the button again shows the document that was made before, wherever it stands, and offers to make another one.
+- The screens tell the page around them when a document was sent, with the message `osedocsign:sent` and the id of the request. The browser file in `examples/connect` passes it on.
+- The example software has a record with two such buttons, and the guide has samples for PHP and Python.
+- `values` and `metadata` with more keys than there can be are refused before they are read.
+- No migration is needed when you come from 0.4.0 or 0.5.0, and sessions without `start` work as before.
+
 ## 0.5.0
 
 - Blanks in templates. Managers say what changes from one document to the next, for example an address, a date or a rent, and where it is printed. Whoever uses the template fills it in and sees the finished PDF before sending it.

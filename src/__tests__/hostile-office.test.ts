@@ -15,11 +15,15 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
   const names = Object.keys(OFFICE_ROUTES) as OfficeRouteName[];
   const succeeded = new Set<string>();
   try {
-    async function open(side: typeof s.own, id: string, role?: 'manager', start?: object) {
+    async function session(side: typeof s.own, id: string, role?: 'manager', start?: object) {
       const { url } = await side.client.createOfficeLink({ id, name: 'Office ' + id, email: id + '@example.com' }, { ...(role ? { role } : {}), ...(start ? { start } : {}) } as never);
       const code = new URLSearchParams(new URL(url).hash.slice(1)).get('c')!;
       const { token } = await (await fetch(base + '/office/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) })).json() as { token: string };
       s.keepPrivate(code); s.keepPrivate(token);
+      return token;
+    }
+    async function open(side: typeof s.own, id: string, role?: 'manager') {
+      const token = await session(side, id, role);
       const send = async (path: string, body: string | Uint8Array<ArrayBuffer>, type: string) => {
         const response = await fetch(base + path, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': type, 'idempotency-key': randomUUID() }, body });
         expect(response.status).toBe(201);
@@ -43,7 +47,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     const formed = await boss.make('Own template', true);
     let template = await boss.make('Own template'), filled = await own.fill(formed.id);
     // What a session was opened with is there once, so this one is opened again and again.
-    const ready = () => open(s.own, 'ann', undefined, { template: { id: formed.id }, people: [{ role: 'one', name: g.pick(['Signer', '', 'x'.repeat(900)]), email: 'signer@example.com' }], values: { ...values, note: 'Note ' + g.int(1000) }, title: 'Own title' });
+    const ready = () => session(s.own, 'ann', undefined, { template: { id: formed.id }, people: [{ role: 'one', name: g.pick(['Signer', '', 'x'.repeat(900)]), email: 'signer@example.com' }], values: { ...values, note: 'Note ' + g.int(1000) }, title: 'Own title' });
     let starter = await ready();
     const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {
@@ -70,7 +74,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       // Each route gets one call that is right before the others, so that none is only ever refused.
       const route = OFFICE_ROUTES[name], plain = n < names.length;
       // Ending the session would end the test, so that route is only called with somebody else's wrong token.
-      const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : plain || g.chance(0.95) ? name === 'openOfficeStart' || name === 'createOfficeDraftFromTemplate' ? starter.token : managing.has(name) && (plain || g.chance(0.9)) ? boss.token : own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
+      const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : plain || g.chance(0.95) ? name === 'openOfficeStart' || name === 'createOfficeDraftFromTemplate' ? starter : managing.has(name) && (plain || g.chance(0.9)) ? boss.token : own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
       const foreign = !plain && g.chance(0.3), about = route.path.includes(':templateId') ? [theirs.id, template.id] : route.path.includes(':documentId') ? [theirs.documentId, template.documentId] : [g.pick(hidden).id, mine.id];
       const target = foreign ? about[0]! : plain || g.chance(0.9) ? about[1]! : encodeURIComponent(g.pick(['%', '../x', 'req_' + 'z'.repeat(26), '\u0000']));
       let path = route.path.replace(/:(requestId|templateId|documentId)/, () => target).replace(':file', plain ? 'original' : g.pick(['original', 'presented', 'sealed', 'proof', 'other']));

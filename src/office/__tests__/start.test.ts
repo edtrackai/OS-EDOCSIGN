@@ -215,9 +215,7 @@ test.skipIf(!databaseUrl)('a mistake of the software is refused at once, and the
       [{ documentId: document.id, title: 'x', placement: { mode: 'signature_page' } }, [400, 'invalid_request', ['start.placement']]],
       [{ documentId: document.id, title: 'x', signers: [signer], placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 2, x: 20, y: 20, width: 120, height: 40 }] } }, [422, 'field_out_of_bounds', ['start.placement.fields.0']]],
     ] as const) {
-      const found = await wrong(start);
-      // The code of a box outside the page is that of every other call.
-      if (answer[1] === 'field_out_of_bounds') expect(found.slice(1)).toEqual(answer.slice(1)); else expect(found, JSON.stringify(start).slice(0, 200)).toEqual(answer);
+      expect(await wrong(start), JSON.stringify(start).slice(0, 200)).toEqual(answer);
     }
     expect((await admin.query('SELECT count(*)::int AS n FROM esign.office_sessions')).rows[0].n).toBe(0);
     await admin.query('DELETE FROM esign.rate_limits');

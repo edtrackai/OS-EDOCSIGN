@@ -155,6 +155,9 @@ deletion erases the original and presented files as well as its record.
 When the request was made by filling in a template, its PDF holds the texts that were filled in. Nobody uploaded that PDF, so
 `delete-request` also deletes it, unless another request uses it. A draft that was corrected stays as a cancelled request with
 its own PDF and texts. To erase what was filled in, delete those requests too.
+Your users' software can open the office screens with names and texts from its own record. They wait in the session until the draft
+is made or the session ends, and are gone with the session after about a day. Both commands also erase everything that is waiting
+in the account at that moment; whoever has such a link open gets the list of documents, and can press the button again.
 `delete-document` refuses while a request uses the PDF, and for good once any version of a template uses it, also when that
 template was put away: versions of a template are permanent.
 Copies already delivered to third parties or held in backups remain subject
@@ -213,10 +216,11 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, and versions 0.4.0 and 0.5.0 use version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, and versions 0.4.0 to 0.6.0 use version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
 Version 0.4.0 starts with the database of 0.5.0, but it knows nothing of blanks and would send the form without the texts.
 Do not go back to it once a template has blanks.
+Version 0.5.0 starts with it too. It refuses the calls behind a "Send for signing" button (`start`), and everything that was made with them stays.
