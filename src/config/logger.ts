@@ -1,4 +1,4 @@
-import { ERROR_DEFINITIONS, ID_PREFIX, API_ROUTES, LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, SYSTEM_ROUTES, EsignError, type Logger } from '../contract/index.js';
+import { ERROR_DEFINITIONS, ID_PREFIX, API_ROUTES, LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, SIGN_IN_ROUTES, SYSTEM_ROUTES, EsignError, type Logger } from '../contract/index.js';
 
 const id = new RegExp(`^(?:${Object.values(ID_PREFIX).join('|')})_[a-z0-9]{26}$`);
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -6,6 +6,7 @@ const routes = new Set<string>([
   ...Object.values(API_ROUTES).map(route => route.path),
   ...Object.values(LINK_ROUTES).map(route => route.path),
   ...Object.values(OFFICE_ROUTES).map(route => route.path),
+  ...Object.values(SIGN_IN_ROUTES).map(route => route.path),
   ...Object.values(PAGE_ROUTES), ...Object.values(SYSTEM_ROUTES),
 ]);
 const codes = new Set(Object.keys(ERROR_DEFINITIONS));

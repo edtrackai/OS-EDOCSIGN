@@ -786,6 +786,7 @@ export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 /** A person who signs in to the service itself. The address is kept in lower case. */
 export const MemberInputSchema = z.object({ name: nameSchema, email: z.string().trim().toLowerCase().pipe(z.email().max(254)), role: OfficeRoleSchema }).strict();
 export type MemberInput = z.infer<typeof MemberInputSchema>;
+export const AskSignInCodeSchema = MemberInputSchema.pick({ email: true });
 
 /** Text from the user's own record. It may be wrong or missing, so it is only checked strictly when the draft is made. */
 const looseText = (max: number) => z.string().max(max).regex(/^[^\0\p{Cs}]*$/u, 'Use plain text');

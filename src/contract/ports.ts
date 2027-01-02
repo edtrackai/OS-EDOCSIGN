@@ -554,7 +554,9 @@ export interface MemberTx {
   listMemberChanges(): Promise<MemberChange[]>;
 
   insertSignInCode(code: StoredSignInCode): Promise<void>;
-  updateSignInCode(code: StoredSignInCode): Promise<void>;
+  getSignInCode(codeId: string): Promise<StoredSignInCode | null>;
+  /** What the mail server said. It changes nothing else, because the code may have been used in the meantime. */
+  recordSignInDelivery(codeId: string, delivery: StoredSignInCode['delivery']): Promise<void>;
   /** Those that were not used or ended, oldest first. */
   listSignInCodes(memberId: string): Promise<StoredSignInCode[]>;
   endSignInCodes(memberId: string, now: string): Promise<number>;
@@ -886,6 +888,13 @@ export interface MemberService {
   changeRole(accountId: string, memberId: string, role: OfficeRole, by: MemberActor): Promise<{ setupCode: string | null }>;
   /** Takes the devices of a manager away and gives a new setup code. */
   newDevice(accountId: string, memberId: string, by: MemberActor): Promise<{ setupCode: string }>;
+}
+
+export interface SignInService {
+  /** Sends a code to everybody with this address, or nothing. The result is the end of that work and not for the person who asks: the answer never depends on it. */
+  ask(email: string): Promise<void>;
+  /** Uses up a code. Throws `sign_in_refused`, the one answer for everything that does not fit. `set_up` is a manager who has to set up a device first. */
+  enter(email: string, code: string): Promise<Whereabouts & { token: string; stage: StoredSignIn['stage'] }>;
 }
 
 export interface OfficeSessionService {

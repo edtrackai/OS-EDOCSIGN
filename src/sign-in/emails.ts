@@ -1,0 +1,18 @@
+import type { EmailMessage, StoredMember } from '../contract/index.js';
+
+const escape = (text: string) => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+const block = (html: string) => `<p style="overflow-wrap:anywhere;word-break:break-word">${html}</p>`;
+interface About { messageId: string; member: Pick<StoredMember, 'name' | 'email'>; company: string; baseUrl: string }
+
+/** The code is neither in the subject nor at the beginning, because phones show both while they are locked. The address is where the service runs, never what a request said. */
+export function codeEmail({ messageId, member, company, baseUrl, code }: About & { code: string }): EmailMessage {
+  const before = `Somebody asked to sign in to ${company} at ${baseUrl} with your email address.\nIf it was you, type this code on the page where you asked:`;
+  const after = `It works once, within 60 minutes. If it was not you, do nothing.\nNever tell this code to anybody, also not to support, and type it only at ${baseUrl}.`;
+  return { messageId, to: { name: member.name, email: member.email }, subject: 'Sign in to ' + company, text: `${before}\n\n${code}\n\n${after}\n`,
+    html: block(escape(before).replaceAll('\n', '<br>')) + `<p style="font-size:24px;font-weight:bold;letter-spacing:2px">${escape(code)}</p>` + block(escape(after).replaceAll('\n', '<br>')) };
+}
+/** For a manager who signs in with a device. */
+export function noticeEmail({ messageId, member, company, baseUrl }: About): EmailMessage {
+  const text = `Somebody asked to sign in to ${company} at ${baseUrl}.\nManagers sign in there with the button "Sign in with this device". If it was not you, do nothing.`;
+  return { messageId, to: { name: member.name, email: member.email }, subject: 'Sign in to ' + company, text: text + '\n', html: block(escape(text).replaceAll('\n', '<br>')) };
+}

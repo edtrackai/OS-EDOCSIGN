@@ -8,6 +8,7 @@ import { createApiKeyService } from './keys/index.js';
 import { createTemplateService } from './templates/index.js';
 import { createOfficeSessionService } from './office/index.js';
 import { createMemberService } from './sign-in/members.js';
+import { createSignInService } from './sign-in/index.js';
 import { createLookService } from './look/index.js';
 import { createWebhookService, retryDelaySeconds } from './webhooks/index.js';
 import { createHttpApp } from './http/index.js';
@@ -69,8 +70,9 @@ export async function startService(config: Config, options: {
       onError: error => logger.error('blob_idle_connection_failed', { error }) });
     const clock = realClock, ids = realIds;
     const proofSigner=createProofSigner(config.proofSigningKey,config.proofRetiredPublicKeys);
+    const mailer = options.mailer ?? createMailer(config.smtp);
     const signing = createSigningService({
-      store, blobs, pdf, mailer: options.mailer ?? createMailer(config.smtp),
+      store, blobs, pdf, mailer,
       clock, ids, logger, proofSigner, pdfSigner: sealing?.signer, linkKey: config.linkKey, baseUrl: config.baseUrl, accountStorageBytes: config.accountStorageBytes, accountEmailsPerDay:config.accountEmailsPerDay,
     });
     const keys = createApiKeyService({ store, clock, ids });
@@ -79,11 +81,12 @@ export async function startService(config: Config, options: {
     const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart, looks, signIn: config.signIn });
     const members = createMemberService({ store, clock, ids, linkKey: config.linkKey });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
-    const app = createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
+    const signIn = config.signIn ? { baseUrl: config.baseUrl, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
+    const app = createHttpApp({ signIn, signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
       { start: () => { if (options.runWorker !== false) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);
-    return { ...service, keys, store, office, members };
+    return { ...service, keys, store, office, members, signIn: signIn?.service };
   } catch (error) {
     await close();
     throw error;

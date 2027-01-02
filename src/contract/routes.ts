@@ -98,6 +98,15 @@ export const LINK_ROUTES = {
 export type LinkRouteName = keyof typeof LINK_ROUTES;
 
 /**
+ * Only with SIGN_IN=email; otherwise these addresses do not exist. Called by our own pages, and refused for pages of anybody else.
+ */
+export const SIGN_IN_ROUTES = {
+  /** The same answer for every address. */
+  askSignInCode: { method: 'POST', path: '/sign-in/code', status: 202 },
+} as const;
+export type SignInRouteName = keyof typeof SIGN_IN_ROUTES;
+
+/**
  * Called by our own office screens with `Authorization: Bearer <office session token>`.
  * They are part of the page, not of the public API, and can change with it.
  */

@@ -68,7 +68,8 @@ export function memberTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryR
     listMemberChanges: () => list<MemberChange>('SELECT data FROM esign.member_changes ORDER BY seq'),
 
     insertSignInCode: code => insert('sign_in_codes', code),
-    updateSignInCode: code => update('sign_in_codes', code),
+    async getSignInCode(id) { return (await list<StoredSignInCode>('SELECT data FROM esign.sign_in_codes WHERE id=$1', [id]))[0] ?? null; },
+    async recordSignInDelivery(id, delivery) { await q("UPDATE esign.sign_in_codes SET data=jsonb_set(data,'{delivery}',to_jsonb($2::text)) WHERE id=$1", [id, delivery]); },
     listSignInCodes: memberId => list<StoredSignInCode>("SELECT data FROM esign.sign_in_codes WHERE data->>'memberId'=$1 AND data->>'endedAt' IS NULL ORDER BY data->>'createdAt'", [memberId]),
     endSignInCodes: (memberId, now) => end('sign_in_codes', memberId, now, 'endedAt'),
 

@@ -21,6 +21,8 @@ interface Dependencies {
   logger: c.Logger;
   pages: Router;
   proofSigner: c.ProofSigner;
+  /** Only when people sign in to the service itself. */
+  signIn?: { service: c.SignInService; baseUrl: string };
   downloadTimeouts?: DownloadTimeouts;
   linkBodyLimits?: LinkBodyLimits;
   officeBodyLimits?: OfficeLimits;
@@ -366,7 +368,13 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
-export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
+/** Our own page, and no other: neither another website nor a neighbour under the same domain. A browser says where a request comes from, and other programs have to say it too. */
+function requireOwnPage(req: Request, own: string) {
+  const site = req.get('sec-fetch-site');
+  if (!req.is('application/json') || (site === undefined ? req.get('origin') !== own : site !== 'same-origin')) throw new c.EsignError('invalid_request');
+}
+
+export function createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, pages, proofSigner, signIn, trustProxy = false, proxySecret, downloadTimeouts = defaultDownloadTimeouts, linkBodyLimits = LINK_BODY_LIMITS,
   officeBodyLimits = OFFICE_BODY_LIMITS, officeAnswerLimits = OFFICE_ANSWER_LIMITS, officeUploadLimits = OFFICE_UPLOAD_LIMITS }: Dependencies): express.Express {
   const app = express();
   const linkBody = boundedBodyReader(linkBodyLimits), officeBody = boundedBodyReader(officeBodyLimits), answerOffice = boundedAnswers(officeAnswerLimits);
@@ -658,6 +666,23 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
         const answer = await createIdempotent(caller, idempotencyKey(req), fingerprintOf(req, route, body), route.status, create);
         send(res, answer.status, answer.body);
       } else send(res, route.status, await work());
+    }));
+  }
+
+  // For people who sign in here. Without the setting nothing is registered, so these addresses are unknown ones.
+  if (signIn) {
+    const route = c.SIGN_IN_ROUTES.askSignInCode;
+    app.post(route.path, tracked(async (req, res) => {
+      parse(empty, req.query);
+      requireOwnPage(req, signIn.baseUrl);
+      const ip = rateAddress(origin(req).ip);
+      // Counted the same way for every address, so it says nothing about one.
+      await limit('sign-in-ask:' + ip, 60);
+      await readLinkBody(req, res, ip, 'code');
+      const { email } = parse(c.AskSignInCodeSchema, req.body);
+      send(res, route.status, {});
+      // Answered first. What happens now takes longer for an address that somebody has, and nobody can measure it.
+      void trackTask(signIn.service.ask(email), { kind: 'sign_in_email' });
     }));
   }
 

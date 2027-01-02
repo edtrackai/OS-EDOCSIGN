@@ -15,6 +15,8 @@ export const ERROR_DEFINITIONS = {
   unauthorized: { status: 401, message: 'A valid API key is required.' },
   /** The one answer for every office link or session that cannot be used. */
   office_session_ended: { status: 401, message: 'This page was open for too long or its link was already used. Open it again from your software.' },
+  /** The one answer for a code for signing in that is wrong, used or too old, and for an address that nobody has. */
+  sign_in_refused: { status: 401, message: 'This code does not work for this address. Check both, or ask for a new code.' },
   insufficient_scope: { status: 403, message: 'This API key does not have the required scope.' },
 
   // 404: also returned for another account's records, so ids cannot be probed
