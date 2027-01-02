@@ -204,7 +204,7 @@ const notPrinted = more => `${more} of them are not printed here. The evidence o
 /** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
 const agentLetters = 400;
 
-const descriptions = { document_delivered: 'document released for download', link_opened: 'signing link used', signed: 'signature recorded', invited: 'invitation accepted by mail server', invite_failed: 'invitation send attempt failed', sent: 'request started', resent: 'replacement links issued', declined: 'decline recorded', completed: 'completion recorded' };
+const descriptions = { document_delivered: 'document released for download', link_opened: 'signing link used', signed: 'signature recorded', invited: 'invitation accepted by mail server', invite_failed: 'invitation send attempt failed', reminded: 'reminder accepted by mail server', sent: 'request started', resent: 'replacement links issued', declined: 'decline recorded', completed: 'completion recorded' };
 const describe = type => descriptions[type] ?? type.replaceAll('_', ' ');
 const capital = text => text[0].toUpperCase() + text.slice(1);
 
