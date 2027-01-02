@@ -4,7 +4,7 @@
 
 Somebody who had never seen the project built it into a small program with nothing but the guide. This version repairs what cost them time or trust.
 
-- **The emails read like letters.** The invitation greets the person, says who asks, for what and until when, and that nothing is signed until they confirm it at the end. It says once and calmly that the sender chose the name and that the service has not checked it. The other emails are written in the same way, and the long codes of the files stand on the certificate and not in the email any more.
+- **The emails read like letters.** The invitation greets the person, says who asks, for what and until when, and that nothing is signed until they confirm it at the end. It says once and calmly that the sender chose the name and that the service has not checked it. The other emails are written in the same way, and the long codes of the files are on the certificate and in the proof file, not in the email any more.
 - Placing a box takes one press on the page. The controls are beside the document, or in a bar below it on a phone, and a new box appears where you can see it.
 - The list of documents shows who signs, so documents with the same title can be told apart.
 - After the last signature the page finds out by itself when the signed files are ready. The page for the files explains them in plain words.
