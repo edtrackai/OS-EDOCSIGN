@@ -23,7 +23,7 @@ Use: osedocsign COMMAND
   send-waiting            after a restore: let the waiting emails and webhooks go
   use-old [NAME]          go back to a database that a restore put aside
   delete-old [NAME]       delete a database that a restore put aside
-  upgrade VERSION         for example: upgrade 0.10.1
+  upgrade VERSION         for example: upgrade 1.2.3
   operator COMMAND        retry-failed, end-failed, reissue-links, delete-request or delete-document
   start, stop, logs
 
@@ -1070,7 +1070,7 @@ fetch_version() { # Into versions/$1
 command_upgrade() {
   local wanted=${args[0]:-} unfinished=''
   wanted=${wanted#v}
-  [[ $wanted =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Say which version, for example: osedocsign upgrade 0.10.1'
+  [[ $wanted =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Say which version, for example: osedocsign upgrade 1.2.3'
   open_installation
   if [ -f "$folder/restoring" ]; then guard; fi
   if [ -f "$folder/upgrading" ]; then
@@ -1095,7 +1095,7 @@ command_continue_upgrade() {
   fi
   build_image
   plain_tool check-settings <"$settings/accepted.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
-  printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
+  printf '%s %s %s %s\n' "$before" "$version" "$backup" "$schema" >"$folder/upgrading"
   # Repairs of these programs come with an upgrade too. Without them it goes on with what is here.
   for name in postgres:16-trixie caddy:2; do docker pull --quiet "$name" >/dev/null 2>&1 || warn "$name could not be downloaded again. The one on this server stays."; done
   say "Stopping version $before."

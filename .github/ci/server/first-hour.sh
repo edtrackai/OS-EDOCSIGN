@@ -5,7 +5,6 @@
 . "$(dirname "$0")/lib.sh"
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
 next=99.0.0
-numbers='[0-9]+\.[0-9]+\.[0-9]+'
 machine() { # NAME: an empty server
   docker run -d --privileged --name "$1" --hostname "$1" --add-host signing.example.com:127.0.0.1 -v /var/lib/docker -v "$space/mail:$space/mail:ro" ubuntu:24.04 sleep infinity >/dev/null
   docker exec "$1" bash -ec "
@@ -145,9 +144,9 @@ grep -q 'The backup is good' "$space/said"
 docker exec -u person -w /home/person "$on" cat signing.backup >"$space/signing.backup"
 
 step "$guide: upgrade, and going back"
-run "$(block "$guide" 'Upgrade and going back' 'osedocsign upgrade' | sed -E "s/$numbers/$next/")" </dev/null
+run "$(block "$guide" 'Upgrade and going back' 'osedocsign upgrade' | sed "s/VERSION/$next/")" </dev/null
 client same first
-block "$guide" 'Upgrade and going back' 'sh restore' | sed -E "s/$numbers/$version/g" >"$space/block"
+block "$guide" 'Upgrade and going back' 'sh restore' | sed "s/VERSION/$version/g" >"$space/block"
 run "$(sed -n 1p "$space/block")" </dev/null
 time=$(grep -o "before-upgrade-from-$version-[0-9a-z]*" "$space/said" | sed 's/.*-//')
 run "$(sed -n 2p "$space/block" | sed "s/TIME/$time/")" <<TEXT
@@ -197,7 +196,7 @@ docker exec "$on" mkdir /opt/second
 sed 's/host-gateway/172.17.0.1/' "$space/for-second/compose.override.yaml" | docker exec -i "$on" sh -c 'cat >/opt/second/compose.override.yaml'
 answers_for "$space/second-answers" 'PRODUCT=Second product'
 docker exec -i "$on" sh -c 'cat >/home/person/answers' <"$space/second-answers"
-run "sudo bash osedocsign-$version/server/osedocsign.sh $(grep -o 'install --name second [^`]*' "$repository/$guide") --answers answers" </dev/null
+run "sudo bash osedocsign-download/server/osedocsign.sh $(grep -o 'install --name second [^`]*' "$repository/$guide") --answers answers" </dev/null
 remove /opt/second second
 run 'sudo osedocsign status' </dev/null
 grep -q "Version $version" "$space/said" || wrong 'the first installation was removed too'

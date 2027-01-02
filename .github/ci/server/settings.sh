@@ -56,15 +56,24 @@ grep -x OFFICE_FRAME_ORIGINS=https://app.example.com "$space/in-daily" || wrong 
 
 step 'Settings with which the service does not start'
 cp "$file" "$space/good"
-# Nothing listens there, and the service asks its signer once at every start.
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj '/CN=Example' -keyout "$space/signer.key" -out "$space/signer.crt" 2>/dev/null
-set_to PDF_SIGNING_CERTIFICATE "$(base64 -w0 "$space/signer.crt")"
-set_to PDF_SIGNING_KEY "$(base64 -w0 "$space/signer.key")"
-set_to PDF_TIMESTAMP_URL http://127.0.0.1:9/
-if server apply >"$space/said" 2>&1; then echo 'This version starts without its signer'; else grep 'goes on with the ones from before' "$space/said"; fi
+set_to ACCOUNT_EMAILS_PER_DAY 78
+real=$(command -v docker)
+cat >"$space/tools/docker" <<SH
+#!/bin/bash
+if [ -e "$space/once" ] && [[ "\$*" == *'up --detach'* ]]; then rm "$space/once"; echo 'It failed on purpose' >&2; exit 1; fi
+exec "$real" "\$@"
+SH
+chmod 755 "$space/tools/docker"
+: >"$space/once"
+refuses 'goes on with the ones from before' server apply
+rm "$space/tools/docker"
+[ ! -e "$space/once" ] || wrong 'the start did not fail'
+docker exec "$(docker ps --quiet --filter label=com.docker.compose.service=app)" printenv ACCOUNT_EMAILS_PER_DAY | grep -x 77
+server status 2>&1 | grep 'HAS CHANGES THAT ARE NOT IN USE'
+good_backups
+cmp "$space/in-daily" "$space/good" || wrong 'the settings that did not work are in the backup'
 client same first
 cp "$space/good" "$file"
-server apply
 
 step 'New keys'
 set_to PROOF_SIGNING_KEY "$(openssl rand -base64 32)"
