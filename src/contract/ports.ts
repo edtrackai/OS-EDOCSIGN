@@ -104,7 +104,10 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html: string;
+  /** The logo of the sender, which `html` shows as `cid:` with `LOGO_CID`. It travels inside the email, because mail programs block pictures from elsewhere. */
+  logo?: Uint8Array;
 }
+export const LOGO_CID = 'logo@sender';
 
 export interface Mailer {
   /** Resolves when the message is accepted. Rejects when it should be retried. */

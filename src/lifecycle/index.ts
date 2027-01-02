@@ -1,9 +1,10 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
+import { lookColours } from '../look/colours.js';
 import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
-  EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
+  EsignError, ID_PREFIX, LIMITS, LOGO_CID, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
   VoidRequestSchema, ChangeRemindersSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
@@ -378,12 +379,36 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       return {r,s:required(r.request.signers.find(s=>s.id===sec.signerId),'link_invalid'),expiresAt:sec.filesTokenExpiresAt!};
     });
   };
-  const mail = (s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel='Open the document to sign',signal?:AbortSignal) => mailer.send({
-    messageId,to:{name:s.name,email:s.email},subject,
-    text:url?text+'\n'+url:text,
-    html:'<p>'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+
-      (url?'<p><a href="'+escapeHtml(url)+'">'+escapeHtml(linkLabel)+'</a></p><p>'+escapeHtml(url)+'</p>':''),
-  },signal);
+  /** The logo and the colours of the sending account. An email never waits for them or fails because of them. */
+  const lookOf=async(r:StoredRequest)=>{
+    try{return await store.forAccount(r.accountId,async tx=>{
+      const look=await tx.getLook(),png=look?.logo&&await tx.readLogo();
+      return {colours:look?.accentColor?lookColours(look.accentColor):null,logo:png?{png,...look!.logo!}:null};
+    });}catch(error){logger.warn('look_unavailable',{requestId:r.request.id,error});return {colours:null,logo:null};}
+  };
+  const mail = async(r:StoredRequest,s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel='Open the document to sign',signal?:AbortSignal) => {
+    const {colours,logo}=await lookOf(r);
+    // Mail programs need tables and sizes in the tags. The name stands next to the logo, also where pictures are blocked.
+    const scale=logo&&Math.min(1,168/logo.width,44/logo.height);
+    const top=logo&&scale?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td><img src="cid:'+LOGO_CID+'" alt="" width="'+Math.round(logo.width*scale)+'" height="'+Math.round(logo.height*scale)+'" style="display:block"></td>'+
+      '<td style="padding-left:12px">'+escapeHtml(r.request.senderName)+'</td></tr></table>':'';
+    const link=(address:string)=>colours?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="'+colours.button+'" style="background:'+colours.button+';border:1px solid '+colours.light+';border-radius:5px">'+
+      '<a href="'+address+'" style="display:inline-block;padding:10px 18px;color:'+colours.buttonText+';font-weight:bold;text-decoration:none">'+escapeHtml(linkLabel)+'</a></td></tr></table>':
+      '<p><a href="'+address+'">'+escapeHtml(linkLabel)+'</a></p>';
+    const message={
+      messageId,to:{name:s.name,email:s.email},subject,
+      text:url?text+'\n'+url:text,
+      html:'<p>'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+(url?link(escapeHtml(url))+'<p>'+escapeHtml(url)+'</p>':''),
+    };
+    if(!logo)return mailer.send(message,signal);
+    try{await mailer.send({...message,html:top+message.html,logo:logo.png},signal);}
+    catch(error){
+      // The mail server read this email and refused it for good, so nobody got it. Without the picture it may pass.
+      const {code,responseCode}=mailDiagnostic(error);
+      if(signal?.aborted||!responseCode||responseCode<500||(code!=='EMESSAGE'&&responseCode!==552))throw error;
+      await mailer.send(message,signal);
+    }
+  };
   const short = (text:string,max:number) => {
     const characters=Array.from(text);
     return characters.length>max ? characters.slice(0,max-1).join('')+'…' : text;
@@ -895,7 +920,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const url=pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration));
       let failure:MailDeliveryError|undefined;
       try {
-        await mail(s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
+        await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
           invitationSubject(r),invitationText(r),url,undefined,signal);
       } catch(error) { failure=mailDiagnostic(error); }
       await store.forAccount(j.accountId,async tx=>{
@@ -938,7 +963,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(!due)return;
       const {r,s}=due;
       try{
-        await mail(s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,'Reminder: '+invitationSubject(r),
+        await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,'Reminder: '+invitationSubject(r),
           invitationText(r).trimEnd()+`\nYou can sign it until ${spokenTime.format(new Date(r.request.expiresAt!))} UTC.\nYou do not want to sign? You can decline on the same page, then the reminders stop.`,
           pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal);
       }catch(error){
@@ -1008,7 +1033,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(linkAvailable&&!url)throw new EsignError('unavailable');
         const body=completed?text+' '+(linkAvailable?'Download your signed files using the link below by '+sec.filesTokenExpiresAt+'.':'The 90-day download link has expired. Please contact the sender for a copy.')+
           `\nSealed PDF SHA-256: ${r.request.hashes.sealed}\nCertificate SHA-256: ${r.request.hashes.certificate}`:text;
-        await mail(s,messageId,'Signature request update',body,url,'Download your signed files',signal);
+        await mail(r,s,messageId,'Signature request update',body,url,'Download your signed files',signal);
         await store.forAccount(j.accountId,async tx=>{
           const current=await tx.lockRequest(j.requestId);
           const signer=current?.request.signers.find(person=>person.id===j.signerId);

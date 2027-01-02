@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { EmailMessage, Mailer } from '../contract/index.js';
+import { LOGO_CID, type EmailMessage, type Mailer } from '../contract/index.js';
 import { isLoopback, type Config } from '../config/index.js';
 
 export function smtpOptions(config: Config['smtp']) {
@@ -25,6 +25,7 @@ export function mailOptions(from: string, message: EmailMessage) {
     subject: message.subject, text: message.text, html: message.html,
     messageId: `<${id}@${from.split('@')[1]}>`,
     disableFileAccess: true, disableUrlAccess: true,
+    ...(message.logo ? { attachments: [{ filename: 'logo.png', content: Buffer.from(message.logo), contentType: 'image/png', contentDisposition: 'inline' as const, cid: LOGO_CID }] } : {}),
   };
 }
 
