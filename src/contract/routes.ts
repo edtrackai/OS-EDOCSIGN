@@ -121,6 +121,16 @@ export const SIGN_IN_ROUTES = {
 } as const;
 export type SignInRouteName = keyof typeof SIGN_IN_ROUTES;
 
+/** Only with SIGN_IN=email, and only for managers who signed in here. With the token of the office screens, like those. */
+export const PEOPLE_ROUTES = {
+  listPeople: { method: 'GET', path: '/office/people', status: 200 },
+  addPerson: { method: 'POST', path: '/office/people', status: 201 },
+  removePerson: { method: 'POST', path: '/office/people/:memberId/remove', status: 204 },
+  changePersonRole: { method: 'POST', path: '/office/people/:memberId/role', status: 200 },
+  newPersonDevice: { method: 'POST', path: '/office/people/:memberId/new-device', status: 200 },
+} as const;
+export type PeopleRouteName = keyof typeof PEOPLE_ROUTES;
+
 /**
  * Called by our own office screens with `Authorization: Bearer <office session token>`.
  * They are part of the page, not of the public API, and can change with it.

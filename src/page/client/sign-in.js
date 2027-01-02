@@ -2,6 +2,7 @@ import { button, content, control, element, screen } from './dom.js';
 import { singleAction } from './logic.js';
 import { officeMessage } from './office-logic.js';
 import { openScreens } from './office.js';
+import { peopleScreen } from './sign-in-people.js';
 import { addDevice, call, useDevice } from './sign-in-device.js';
 
 // For people who sign in to the service itself. The cookie is out of reach for scripts. Only the typed address is kept,
@@ -97,7 +98,7 @@ async function open(first = false) {
     const session = await call('openSignIn');
     if (session.stage === 'set_up') { setUp(); return; }
     // Always the list of documents. There is no address to go back to, so nobody can choose one for somebody else.
-    await openScreens(session, askForCode, signOut);
+    await openScreens(session, askForCode, signOut, peopleScreen);
   } catch (error) {
     if (error?.code !== 'office_session_ended') askForCode(words(error));
     else if (!first) askForCode('You were signed out. Sign in again to go on.');

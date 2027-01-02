@@ -789,6 +789,7 @@ export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 /** A person who signs in to the service itself. The address is kept in lower case. */
 export const MemberInputSchema = z.object({ name: nameSchema, email: z.string().trim().toLowerCase().pipe(z.email().max(254)), role: OfficeRoleSchema }).strict();
 export type MemberInput = z.infer<typeof MemberInputSchema>;
+export const ChangeRoleSchema = MemberInputSchema.pick({ role: true });
 export const AskSignInCodeSchema = MemberInputSchema.pick({ email: true });
 const DeviceTextSchema = (max: number) => z.string().min(1).max(max).regex(/^[A-Za-z0-9_-]+$/);
 /** What a device answers. Everything is checked by the service, and this is only the form. */

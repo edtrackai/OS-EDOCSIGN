@@ -115,7 +115,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
         return null;
       }
       if (instant - used >= TOUCH_MS) await store.forAccount(session.accountId, tx => allowed.signIn ? tx.touchSignIn(allowed.signIn.id, now()) : tx.touchOfficeSession(session.id, now()));
-      return { accountId: session.accountId, apiKeyId: session.apiKeyId ?? null, ...(allowed.signIn ? { signedInWith: allowed.signIn.method } : {}), scopes: [], sessionId: session.id,
+      return { accountId: session.accountId, apiKeyId: session.apiKeyId ?? null, ...(allowed.signIn ? { signedInWith: allowed.signIn.method, signInId: allowed.signIn.id } : {}), scopes: [], sessionId: session.id,
         person: { ...session.person, role: session.role }, metadata: session.metadata, ...(session.startKey ? { startKey: session.startKey } : {}),
         expiresAt: ends(allowed) };
     },

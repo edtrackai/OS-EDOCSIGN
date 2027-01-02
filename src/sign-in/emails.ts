@@ -16,6 +16,12 @@ export function deviceEmail({ messageId, member, company, baseUrl, about }: Abou
   const text = `A device was set up to sign in as ${about}, manager of ${company}, at ${baseUrl}.\nIf this was not ${about}, remove this person now under People, or ask whoever runs the server.`;
   return { messageId, to: { name: member.name, email: member.email }, subject: 'A device was set up for ' + company, text: text + '\n', html: block(escape(text).replaceAll('\n', '<br>')) };
 }
+export function changeEmail({ messageId, member, company, baseUrl, about, what, by }: About & { about: Pick<StoredMember, 'name' | 'email'>; what: 'manager_added' | 'new_device'; by: string }): EmailMessage {
+  const who = `${about.name} (${about.email})`, added = what === 'manager_added';
+  const text = (added ? `${by} made ${who} a manager of ${company} at ${baseUrl}.\nManagers see all documents of ${company} and can add and remove people.`
+    : `${by} took away the devices of ${who}, manager of ${company} at ${baseUrl}, and has a code to set up a new one.`) + '\nIf this is not right, remove this person now under People, or ask whoever runs the server.';
+  return { messageId, to: { name: member.name, email: member.email }, subject: (added ? 'New manager for ' : 'New device for a manager of ') + company, text: text + '\n', html: block(escape(text).replaceAll('\n', '<br>')) };
+}
 /** For a manager who signs in with a device. */
 export function noticeEmail({ messageId, member, company, baseUrl }: About): EmailMessage {
   const text = `Somebody asked to sign in to ${company} at ${baseUrl}.\nManagers sign in there with the button "Sign in with this device". If it was not you, do nothing.`;

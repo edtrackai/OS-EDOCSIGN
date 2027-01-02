@@ -125,6 +125,7 @@ export interface Caller {
   apiKeyId: string | null;
   /** How that person signed in. */
   signedInWith?: SignInMethod;
+  signInId?: string;
   scopes: readonly ApiScope[];
   /** The account the key itself belongs to, when a product's key acts in a customer's account. */
   keyAccountId?: string;
@@ -882,7 +883,8 @@ export interface LookService {
 }
 
 /** Who changes people. `memberId` is null for a command on the server. */
-export interface MemberActor extends RequestOrigin { memberId: string | null }
+/** A command on the server has no `memberId`. A person names their sign-in, which has to be confirmed by a device lately. */
+export interface MemberActor extends RequestOrigin { memberId: string | null; signInId?: string }
 /** The people who can sign in to the service itself. A setup code is returned once and cannot be read again. */
 export interface MemberService {
   list(accountId: string): Promise<(Pick<StoredMember, 'id' | 'name' | 'email' | 'role' | 'addedAt'> & { devices: number })[]>;
@@ -916,6 +918,8 @@ export interface SignInService {
   enterWithDevice(browser: string, credential: UsedCredential): Promise<{ token: string }>;
   startConfirmation(signIn: Whereabouts): Promise<{ challenge: string; rpId: string; credentials: string[] }>;
   confirm(signIn: Whereabouts, credential: UsedCredential): Promise<void>;
+  /** An email to every manager, because this is how somebody would stay in an account for good. Ends when it is done and never fails. */
+  tellManagers(accountId: string, about: 'manager_added' | 'new_device', memberId: string, by: string): Promise<void>;
   /** Ends it, with every page that was opened from it. */
   leave(token: string): Promise<void>;
 }

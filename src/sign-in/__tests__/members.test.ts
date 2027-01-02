@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { LIMITS, type MemberActor, type SignInMethod } from '../../contract/index.js';
+import { LIMITS, type SignInMethod } from '../../contract/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { runPersonCommand, validateCommand } from '../../cli/index.js';
 import { officeFixture, refused } from '../../office/__tests__/fixture.js';
@@ -25,7 +25,7 @@ test.skipIf(!databaseUrl)('people are added once for each address, and every cha
   const f = await memberFixture();
   try {
     const a = await f.account();
-    const first = await f.members.add(a, { ...ada, email: ' Ada@Example.COM ' }, server), second = await f.members.add(a, ben, { memberId: first.memberId, ip: '192.0.2.1', userAgent: 'Browser' });
+    const first = await f.members.add(a, { ...ada, email: ' Ada@Example.COM ' }, server), second = await f.members.add(a, ben, await f.as(a, first.memberId));
     expect([readCode(first.setupCode!), second.setupCode]).toEqual([first.setupCode, null]);
     await expect(f.members.add(a, { ...ben, email: 'BEN@example.com' }, server)).rejects.toMatchObject({ code: 'member_exists' });
     await expect(f.members.add(a, { ...ben, email: 'nobody' }, server)).rejects.toThrow();
@@ -33,7 +33,7 @@ test.skipIf(!databaseUrl)('people are added once for each address, and every cha
     // The setup code itself is nowhere in the database, and its HMAC is not a plain hash of it.
     const row = JSON.stringify((await f.admin.query('SELECT data FROM esign.members')).rows) + JSON.stringify((await f.admin.query('SELECT data FROM esign.member_changes')).rows);
     for (const secret of [first.setupCode!, showCode(first.setupCode!)]) expect(row).not.toContain(secret);
-    await f.members.remove(a, second.memberId, { memberId: first.memberId, ip: null, userAgent: null });
+    await f.members.remove(a, second.memberId, await f.as(a, first.memberId));
     const again = await f.members.add(a, ben, server);
     expect(again.memberId).not.toBe(second.memberId);
     await f.members.changeRole(a, again.memberId, 'manager', server);
@@ -41,7 +41,7 @@ test.skipIf(!databaseUrl)('people are added once for each address, and every cha
     expect(await f.members.list(a)).toEqual([expect.objectContaining({ ...ada, devices: 0 }), expect.objectContaining({ ...ben, role: 'manager', devices: 0 })]);
     const changes = await f.db.store.forAccount(a, tx => tx.listMemberChanges());
     expect(changes.map(({ action, member, by, ip }) => [action, member.id, member.role, by?.email ?? null, ip])).toEqual([
-      ['added', first.memberId, 'manager', null, null], ['added', second.memberId, 'sender', 'ada@example.com', '192.0.2.1'], ['removed', second.memberId, 'sender', 'ada@example.com', null],
+      ['added', first.memberId, 'manager', null, null], ['added', second.memberId, 'sender', 'ada@example.com', '192.0.2.1'], ['removed', second.memberId, 'sender', 'ada@example.com', '192.0.2.1'],
       ['added', again.memberId, 'sender', null, null], ['role_changed', again.memberId, 'manager', null, null], ['new_device', again.memberId, 'manager', null, null]]);
     // Nobody reaches the people of another account.
     const b = await f.account();
@@ -60,7 +60,7 @@ test.skipIf(!databaseUrl)('the last manager with a device stays, also when two a
       const a = await f.account(), add = async (email: string) => (await f.members.add(a, { ...ada, email }, server)).memberId;
       const one = await add('one@example.com'), two = await add('two@example.com'), noDevice = await add('three@example.com');
       await giveDevice(f.db.store, a, one); await giveDevice(f.db.store, a, two);
-      const as = (memberId: string): MemberActor => ({ memberId, ip: null, userAgent: null });
+      const actors = { [one]: await f.as(a, one), [two]: await f.as(a, two) }, as = (memberId: string) => actors[memberId]!;
       // By a command on the server and by each other.
       const byEachOther = round % 2 === 1;
       const answers = await settle([f.members.remove(a, one, byEachOther ? as(two) : server), round % 3 ? f.members.remove(a, two, byEachOther ? as(one) : server) : f.members.changeRole(a, two, 'sender', byEachOther ? as(one) : server)]);

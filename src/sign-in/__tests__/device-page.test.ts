@@ -68,3 +68,57 @@ test.skipIf(!databaseUrl)('a manager sets up a phone with the setup code and sig
   await page.getByText('This device cannot sign in here. If it is new or was replaced, sign in with a code by email and a setup code.').waitFor();
   expect(b.problems).toEqual([]);
 }, 60_000);
+
+test.skipIf(!databaseUrl)('a manager looks after the people with the keyboard on a phone: adds, confirms, passes the code on, changes and removes', async () => {
+  const { setupCode } = await b.add('Pat Manager', 'pat@example.com', 'manager'), page = await b.open({ width: 360 }), device = await virtualDevice(page);
+  await page.getByLabel('Your email address').fill('pat@example.com');
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Code from the email').fill(await b.code('pat@example.com'));
+  await page.keyboard.press('Enter');
+  await page.getByLabel('Setup code').fill(setupCode!);
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'People' }).press('Enter');
+  const row = (name: string) => page.locator('.people > li').filter({ hasText: name });
+  await row('Pat Manager (you)').getByText('1 device').waitFor();
+  // Nobody can lock themselves out by mistake here.
+  expect(await row('Pat Manager (you)').getByRole('button').allTextContents()).toEqual(['Set up another device']);
+  await b.shot(page, 'people-360');
+  // What is missing is said next to the form, and nothing is lost.
+  await page.getByLabel('Name').fill('Ola Sender');
+  await page.keyboard.press('Enter');
+  await page.getByRole('alert').filter({ hasText: /email/i }).waitFor();
+  await page.getByLabel('Email address').fill('ola@example.com');
+  await page.keyboard.press('Enter');
+  await page.getByText('Ola Sender can sign in now at ' + b.f.config.baseUrl + ' with the address ola@example.com.').waitFor();
+
+  // Ten minutes later the device is asked for again. A wrong finger changes nothing.
+  const pat = (await b.service.members.list(b.accountId)).find(({ name }) => name === 'Pat Manager')!;
+  await b.old(pat.id);
+  await device.verified(false);
+  const first = row('Ola Sender').getByRole('button', { name: 'Make manager' });
+  await first.press('Enter');
+  await b.shot(page, 'people-question-360');
+  await row('Ola Sender').getByRole('button', { name: 'Yes, make manager' }).press('Enter');
+  await page.getByRole('button', { name: 'Confirm with this device' }).press('Enter');
+  await page.getByText('Nothing happened: it was cancelled').waitFor();
+  expect((await b.service.members.list(b.accountId)).find(({ name }) => name === 'Ola Sender')!.role).toBe('sender');
+  await device.verified(true);
+  await row('Ola Sender').getByRole('button', { name: 'Yes, make manager' }).press('Enter');
+  await b.shot(page, 'people-confirm-360');
+  await page.getByRole('button', { name: 'Confirm with this device' }).press('Enter');
+  await page.getByRole('heading', { name: 'Setup code for Ola Sender' }).waitFor();
+  expect(await page.locator('.setup-code').textContent()).toMatch(/^[0-9A-Z]{5}-[0-9A-Z]{5}$/);
+  await b.shot(page, 'people-code-360');
+  await page.getByRole('button', { name: 'I have passed it on' }).press('Enter');
+  await row('Ola Sender').getByText('no device yet').waitFor();
+
+  await row('Ola Sender').getByRole('button', { name: 'Remove' }).press('Enter');
+  await row('Ola Sender').getByText('Links that were already sent for signing go on working.').waitFor();
+  await row('Ola Sender').getByRole('button', { name: 'Yes, remove' }).press('Enter');
+  await page.getByText('Ola Sender was removed.').waitFor();
+  expect(await row('Ola Sender').count()).toBe(0);
+  // The device that is set up already is not taken twice.
+  await row('Pat Manager').getByRole('button', { name: 'Set up another device' }).press('Enter');
+  await page.getByText('This device is already set up for you.').waitFor();
+  expect(b.problems).toEqual([]);
+}, 60_000);

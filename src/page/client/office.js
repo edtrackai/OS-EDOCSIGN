@@ -14,7 +14,8 @@ let token = null, me = null, lastCall = 0;
 let signInAgain = null;
 
 async function call(name, { requestId = '', templateId = '', documentId = '', file = '', query = '', body, key, progress, signal } = {}) {
-  const route = routes[name], pdf = body instanceof Blob;
+  // The page for signing in has addresses of its own and brings them along.
+  const route = typeof name === 'string' ? routes[name] : name, pdf = body instanceof Blob;
   lastCall = Date.now();
   try {
     const response = await fetch(route.path.replace(':requestId', encodeURIComponent(requestId)).replace(':templateId', encodeURIComponent(templateId)).replace(':documentId', encodeURIComponent(documentId)).replace(':file', encodeURIComponent(file)) + query, {
@@ -699,11 +700,11 @@ async function open() {
   }
 }
 /** The same screens for somebody who signed in here. `again` shows the page for signing in, and `signOut` ends the sign-in. */
-export async function openScreens(session, again, signOut) {
+export async function openScreens(session, again, signOut, peopleScreen) {
   signInAgain = again;
-  await show(session, signOut);
+  await show(session, signOut, peopleScreen);
 }
-async function show(session, signOut) {
+async function show(session, signOut, peopleScreen) {
   token = session.token; me = session.view;
   who.classList.remove('with-logo'); menu.replaceChildren();
   who.textContent = me.accountName + ' · ' + me.person.name + (signOut ? ' (' + me.person.email + ')' : '') + (me.role === 'manager' ? ' (manager)' : '');
@@ -711,6 +712,7 @@ async function show(session, signOut) {
   button('Documents', menu, documents);
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
+  if (peopleScreen && me.role === 'manager') button('People', menu, peopleScreen({ call, enter, action, askFirst, load, me }));
   if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(); });
   bar.hidden = false;
   await (me.start ? openStart() : documents());

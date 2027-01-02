@@ -1,6 +1,7 @@
 import { EsignError, LIMITS, MemberInputSchema } from '../contract/index.js';
 import type { AccountTx, Clock, IdGenerator, MemberActor, MemberChange, MemberService, Store, StoredMember } from '../contract/index.js';
 import { createCodeHashes, newCode } from './codes.js';
+import { confirmedLately, signInWorks } from './standing.js';
 
 /** Who may sign in here, and the rules for changing that. Each change is one transaction and holds the lock for the people of the account. */
 export function createMemberService({ store, clock, ids, linkKey }: { store: Store; clock: Clock; ids: IdGenerator; linkKey: Uint8Array }): MemberService {
@@ -14,6 +15,9 @@ export function createMemberService({ store, clock, ids, linkKey }: { store: Sto
         // Looked up after the lock. Somebody else may have removed this manager while the request was waiting.
         const person = await tx.getMember(by.memberId);
         if (!person || person.removedAt !== null || person.role !== 'manager') throw new EsignError('insufficient_scope');
+        const signIn = await tx.getSignIn(by.signInId ?? ''), instant = clock.now().getTime();
+        if (!signInWorks(signIn, person, instant) || signIn.memberId !== person.id) throw new EsignError('office_session_ended');
+        if (!confirmedLately(signIn, instant)) throw new EsignError('confirmation_required');
       }
       const acting = by.memberId === null ? null : await tx.getMember(by.memberId);
       return work(tx, (action, { id, name, email, role }) => tx.recordMemberChange({

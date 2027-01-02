@@ -3,9 +3,9 @@ import { EsignError, LIMITS, MemberInputSchema } from '../contract/index.js';
 import type { AccountTx, Clock, EmailMessage, IdGenerator, Logger, Mailer, SignInMethod, SignInService, Store, StoredMember, StoredSignIn, StoredSignInCode, UsedCredential, Whereabouts } from '../contract/index.js';
 import { mailDiagnostic } from '../mail/index.js';
 import { createCodeHashes, newCode, readCode, sameHash, sha256, showCode } from './codes.js';
-import { codeEmail, deviceEmail, noticeEmail } from './emails.js';
+import { changeEmail, codeEmail, deviceEmail, noticeEmail } from './emails.js';
 import { createChallenges, readMade, readUsed } from './passkeys.js';
-import { setUpWorks, signInWorks } from './standing.js';
+import { confirmedLately, setUpWorks, signInWorks } from './standing.js';
 import { boundedQueue } from './queue.js';
 
 const MINUTE = 60_000;
@@ -77,7 +77,7 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
     const { signIn, member } = await person(tx, at), refused = (code: 'office_session_ended' | 'insufficient_scope' | 'setup_refused' | 'confirmation_required') => ({ refused: new EsignError(code) });
     if (signInWorks(signIn, member, time())) {
       if (member!.role !== 'manager') return refused('insufficient_scope');
-      if (signIn.confirmedAt === null || age(signIn.confirmedAt) >= LIMITS.confirmedMinutes * MINUTE) return refused('confirmation_required');
+      if (!confirmedLately(signIn, time())) return refused('confirmation_required');
       return { signIn, member: member! };
     }
     if (!setUpWorks(signIn, member, time())) return refused('office_session_ended');
@@ -145,6 +145,12 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
       }).catch(error => { throw (error as { code?: unknown }).code === '23505' ? new EsignError('device_refused') : error; });
       if ('refused' in result) throw result.refused;
       return { token: result.token, told: tell(at.accountId, result.messages) };
+    },
+    async tellManagers(accountId, what, memberId, by) {
+      await quietly(async () => tell(accountId, await store.forAccount(accountId, async tx => {
+        const about = await tx.getMember(memberId), company = (await tx.getAccount()).name;
+        return about ? (await tx.listMembers()).filter(({ role }) => role === 'manager').map(to => changeEmail({ messageId: 'managers.' + ids.next('event'), member: to, company, baseUrl, about, what, by })) : [];
+      })));
     },
     startWithDevice: browser => ({ challenge: challenges.make(enterPurpose(browser), time()), rpId }),
     async enterWithDevice(browser, credential) {

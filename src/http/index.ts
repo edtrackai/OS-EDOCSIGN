@@ -22,7 +22,7 @@ interface Dependencies {
   pages: Router;
   proofSigner: c.ProofSigner;
   /** Only when people sign in to the service itself. */
-  signIn?: { service: c.SignInService; baseUrl: string };
+  signIn?: { service: c.SignInService; members: c.MemberService; baseUrl: string };
   downloadTimeouts?: DownloadTimeouts;
   linkBodyLimits?: LinkBodyLimits;
   officeBodyLimits?: OfficeLimits;
@@ -761,6 +761,50 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
           if (token) await signIn.service.leave(token);
           setCookie(res, '', '; Max-Age=0');
           send(res, route.status, undefined);
+        }
+      }
+    }));
+  }
+
+  // Who may sign in here, for managers who did so themselves. A manager of connected software stays out: whoever got hold of
+  // its key for a day could otherwise add somebody who stays after the key is gone.
+  if (signIn) for (const [name, route] of Object.entries(c.PEOPLE_ROUTES) as [c.PeopleRouteName, typeof c.PEOPLE_ROUTES[c.PeopleRouteName]][]) {
+    app[route.method.toLowerCase() as 'get' | 'post'](route.path, tracked(async (req, res) => {
+      const network = origin(req), ip = rateAddress(network.ip), token = bearer(req), caller = await office.authenticate(token);
+      if (!caller) { await limit('office-failed:' + ip, 1200); throw new c.EsignError('office_session_ended'); }
+      await limit('office:' + sha(token), 240);
+      parse(empty, req.query);
+      const { person, signInId, accountId } = caller, { members } = signIn;
+      if (!person || person.role !== 'manager' || !signInId) throw new c.EsignError('insufficient_scope');
+      const memberId = String(req.params.memberId), by = { memberId: person.id, signInId, ...network };
+      const tell = (about: 'manager_added' | 'new_device', about_: string) => void trackTask(signIn.service.tellManagers(accountId, about, about_, person.name), { kind: 'sign_in_email' });
+      if (name === 'listPeople') { send(res, route.status, { data: await members.list(accountId) }); return; }
+      if (!req.is('application/json')) throw new c.EsignError('invalid_request');
+      await readLinkBody(req, res, ip, 'device');
+      switch (name) {
+        case 'addPerson': {
+          const input = parse(c.MemberInputSchema, req.body), added = await members.add(accountId, input, by);
+          send(res, route.status, added);
+          if (input.role === 'manager') tell('manager_added', added.memberId);
+          return;
+        }
+        case 'removePerson': {
+          parse(empty, req.body);
+          await members.remove(accountId, memberId, by);
+          send(res, route.status, undefined);
+          return;
+        }
+        case 'changePersonRole': {
+          const { role } = parse(c.ChangeRoleSchema, req.body), changed = await members.changeRole(accountId, memberId, role, by);
+          send(res, route.status, changed);
+          if (changed.setupCode) tell('manager_added', memberId);
+          return;
+        }
+        case 'newPersonDevice': {
+          parse(empty, req.body);
+          const made = await members.newDevice(accountId, memberId, by);
+          send(res, route.status, made);
+          tell('new_device', memberId);
         }
       }
     }));

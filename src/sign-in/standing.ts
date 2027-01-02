@@ -11,6 +11,8 @@ export const signInWorks = <T extends SignIn>(found: T | null, member: Standing,
   // A mailbox alone never opens the screens of a manager, whatever happened to the role in the meantime.
   (member!.role !== 'manager' || found.method === 'passkey') &&
   Date.parse(signInEnds(found)) > instant && Date.parse(found.lastUsedAt) + LIMITS.signInIdleMinutes * 60_000 > instant;
+/** For changes of people and devices. A cookie that was taken, or a computer that was left open, is not enough for them. */
+export const confirmedLately = (found: Pick<StoredSignIn, 'confirmedAt'>, instant: number) => found.confirmedAt !== null && Date.parse(found.confirmedAt) + LIMITS.confirmedMinutes * 60_000 > instant;
 /** A manager between the code from the email and the first device. */
 export const setUpWorks = <T extends SignIn>(found: T | null, member: Standing, instant: number): found is T =>
   found !== null && found.stage === 'set_up' && open(found, member) && member!.role === 'manager' && Date.parse(found.createdAt) + LIMITS.signInSetUpMinutes * 60_000 > instant;

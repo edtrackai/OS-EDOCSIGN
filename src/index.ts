@@ -81,7 +81,7 @@ export async function startService(config: Config, options: {
     const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart, looks, signIn: config.signIn });
     const members = createMemberService({ store, clock, ids, linkKey: config.linkKey });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
-    const signIn = config.signIn ? { baseUrl: config.baseUrl, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
+    const signIn = config.signIn ? { baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
     const app = createHttpApp({ signIn, signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
