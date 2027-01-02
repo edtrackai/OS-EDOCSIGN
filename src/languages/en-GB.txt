@@ -558,7 +558,7 @@ email.outcome_subject
 email.completed
   text: The service has recorded all required signatures and prepared the completed files for {title}.
 email.download_by
-  text: Download your signed files using the link below by {time}.
+  text: Download your signed files using the link below by {time} UTC.
 email.link_expired
   text: The 90-day download link has expired. Please contact the sender for a copy.
 email.sealed_hash

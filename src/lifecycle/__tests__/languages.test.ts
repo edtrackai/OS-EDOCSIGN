@@ -157,7 +157,8 @@ it.skipIf(!databaseUrl)('writes every email in the language that the signer chos
     await work();
     const [files, theirs] = [...await work(), ...f.messages];
     expect([files!.subject, theirs!.subject]).toEqual(['ż-pl Signature request update', 'Signature request update']);
-    expect(files!.text).toMatch(/^ż-pl The service has recorded all required signatures .* ż-pl Download your signed files using the link below by .*\nż-pl Sealed PDF SHA-256: [0-9a-f]{64}\nż-pl Certificate SHA-256: [0-9a-f]{64}\n/);
+    expect(files!.text).toMatch(/^ż-pl The service has recorded all required signatures .* ż-pl Download your signed files using the link below by \d+ kwietnia 2026 \d\d:\d\d UTC\.\nż-pl Sealed PDF SHA-256: [0-9a-f]{64}\nż-pl Certificate SHA-256: [0-9a-f]{64}\n/);
+    expect(theirs!.text).toMatch(/ using the link below by \d+ April 2026 at \d\d:\d\d UTC\.\n/);
     expect(files!.html).toContain('>ż-pl Download your signed files</a>');
     expect([link(files!.text).pathname.startsWith('/files/'), link(files!.text).search]).toEqual([true, '?language=pl']);
     expect((await f.service.openFiles(r.id, new URLSearchParams(link(files!.text).hash.slice(1)).get('t')!)).language).toBe('pl');

@@ -802,8 +802,8 @@ email.completed
   English: The service has recorded all required signatures and prepared the completed files for {title}.
   text: Serviciul a înregistrat toate semnăturile necesare și a pregătit fișierele finale pentru {title}.
 email.download_by
-  English: Download your signed files using the link below by {time}.
-  text: Descărcați fișierele semnate cu linkul de mai jos până la {time}.
+  English: Download your signed files using the link below by {time} UTC.
+  text: Descărcați fișierele semnate cu linkul de mai jos până la {time} UTC.
 email.link_expired
   English: The 90-day download link has expired. Please contact the sender for a copy.
   text: Linkul de descărcare, valabil 90 de zile, a expirat. Cereți expeditorului o copie.

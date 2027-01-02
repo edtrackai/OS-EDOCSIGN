@@ -9,6 +9,7 @@
 - When one template goes to many people, each row can name the language of its signers: in the API as `language` beside the name, and in a table as a column.
 - Where people write amounts with a comma, the page takes `1250,50`. The API still takes `1250.50` only.
 - A screen reader no longer reads the title, the message and the questions of the sender as if they were in the language of the page.
+- The email with the finished files says in words until when they can be downloaded, for example 2 April 2027 at 09:30 UTC.
 - The database does not change. Finish or cancel requests in other languages before you go back to an older version, because it would print the words without the English ones.
 
 ## 0.14.0

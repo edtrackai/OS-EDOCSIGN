@@ -1111,7 +1111,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         const linkAvailable=completed&&sec.filesTokenExpiresAt!>now();
         const url=linkAvailable&&matches(sec.filesTokenHash,filesToken(r,s))?pageUrl(baseUrl,'files',r.request.id,filesToken(r,s),languageOf(s)?.code):undefined;
         if(linkAvailable&&!url)throw new EsignError('unavailable');
-        const body=completed?text(say)+' '+(linkAvailable?say('email.download_by',{time:sec.filesTokenExpiresAt!}):say('email.link_expired'))+
+        const body=completed?text(say)+' '+(linkAvailable?say('email.download_by',{time:spokenTime(s,sec.filesTokenExpiresAt!)}):say('email.link_expired'))+
           '\n'+say('email.sealed_hash',{hash:r.request.hashes.sealed!})+'\n'+say('email.certificate_hash',{hash:r.request.hashes.certificate!}):text(say);
         await mail(r,s,messageId,say('email.outcome_subject'),body,url,say('email.download'),signal,tries);
         await store.forAccount(j.accountId,async tx=>{
