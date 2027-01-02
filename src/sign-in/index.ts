@@ -90,12 +90,12 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
     return { signIn, member: member! };
   };
   const addPurpose = ({ id }: Whereabouts) => 'add ' + id, confirmPurpose = ({ id }: Whereabouts) => 'confirm ' + id, enterPurpose = (browser: string) => 'enter ' + sha256(browser);
-  /** The person whose device gave this answer, or null. It is checked in full before the challenge counts as used. */
+  /** The device that gave this answer, or null. Whether it was taken away is asked by the caller, under the lock. It is checked in full before the challenge counts as used. */
   const answered = async (credential: UsedCredential, purpose: string) => {
     const found = await store.system.findPasskey(credential.id);
     if (!found) return null;
     const passkey = await store.forAccount(found.accountId, tx => tx.getPasskey(found.id));
-    if (!passkey || passkey.removedAt !== null || passkey.credentialId !== credential.id) return null;
+    if (!passkey || passkey.credentialId !== credential.id) return null;
     const answer = readUsed(credential, baseUrl, passkey.publicKey);
     if (!answer || !challenges.fits(answer.challenge, purpose, time()) ||
         (credential.userHandle !== null && Buffer.from(credential.userHandle, 'base64url').toString() !== passkey.memberId) || !await useUp(answer.challenge)) return null;
@@ -180,7 +180,7 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
         const { signIn, member } = await person(tx, at);
         if (!signInWorks(signIn, member, time())) throw new EsignError('office_session_ended');
         // The device has to be one of the person who is signed in, and not of a colleague who sits next to them.
-        if (signIn.memberId !== passkey.memberId || !(await tx.listPasskeys(signIn.memberId)).some(({ id }) => id === passkey.id)) throw new EsignError('device_refused');
+        if (!(await tx.listPasskeys(signIn.memberId)).some(({ id }) => id === passkey.id)) throw new EsignError('device_refused');
         await tx.confirmSignIn(at.id, now());
       });
     },

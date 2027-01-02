@@ -48,7 +48,7 @@ Not affiliated with Docusign, Inc. Faults and ideas: [Issues](https://github.com
 Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
-- Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
+- Screens for operators, who use the command line. Registration by oneself, or sign-in with Microsoft or Google. [People can sign in here](#people-who-sign-in-here) with an email address that somebody added, or your software signs them in.
 - Bulk sending, and reminders by text message. Reminders go out by email.
 - Languages other than English.
 - The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
@@ -106,6 +106,27 @@ node dist/cli/index.js verify dist/manual-download/sealed.pdf dist/manual-downlo
 ```
 
 The local HTTP key list is for this disposable trial; use a trusted HTTPS key list in production.
+
+### People who sign in here
+
+Without other software, people can open the address of the service, sign in and use the office screens there. This is off until you set
+`SIGN_IN=email`. Without it these addresses do not exist.
+
+- **Senders** type their email address, get a code by email and type it. They see only the documents they made.
+- **Managers** see all documents of their company and add and remove people. A mailbox is not enough for that, so they sign in with a device: one touch
+  of the finger, a look, or the PIN that unlocks it. They set it up once, with a code from an email and a **setup code** that somebody gives them in person or by phone.
+
+Nobody can register. The first manager is added on the server:
+
+```sh
+node --env-file=.env dist/index.js create-account "Example Ltd"
+node --env-file=.env dist/index.js person add ACCOUNT_ID ada@example.com "Ada Example" manager
+```
+
+After that Ada adds the others under **People**. `person list`, `person remove` and `person new-device` are there for when she cannot.
+See [the guide for operators](docs/operators.md#people-who-sign-in-here) for a lost device, and for what to do after a restore.
+
+Other software can show the same screens at the same time. Its people are others, even with the same email address, and a manager from there cannot open People.
 
 ### Try the office screens
 
@@ -307,6 +328,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `SMTP_USER`, `SMTP_PASSWORD` | Both empty or both supplied |
 | `PROXY_SECRET` | Empty by default. 32 to 256 letters and numbers that your proxy sends in the header `Proxy-Authorization`, after the word `Bearer` and a space. Then the service uses `X-Forwarded-For` only from a request that has them, and otherwise the address of the connection |
 | `TRUST_PROXY` | Explicitly false or number of trusted proxy hops for HTTPS; false by default for localhost |
+| `SIGN_IN` | Empty, or `email`: people who were added can [sign in here](#people-who-sign-in-here). `BASE_URL` then needs a host name, not an IP address |
 | `OFFICE_FRAME_ORIGINS` | Empty; exact https addresses of the software that may show the office screens, separated by commas |
 | `LISTEN_HOST` | 127.0.0.1; containers may require 0.0.0.0 |
 | `PROOF_SIGNING_KEY` | Required independent random 32-byte Ed25519 seed in base64 |
@@ -531,8 +553,8 @@ The newest signing link can retrieve its recorded outcome even after signing or 
 
 HTTP HEAD requests to link routes are refused without recording evidence. Use the listed GET operations for link access.
 
-The hosted browser pages are `/sign/{requestId}`, `/place/{requestId}`, `/files/{requestId}` and `/office`. Their
-HTML, the `/office/` addresses the office screens call and static assets under `/assets/` are for the hosted UI, not machine endpoints.
+The hosted browser pages are `/sign/{requestId}`, `/place/{requestId}`, `/files/{requestId}` and `/office`, and with `SIGN_IN=email` also `/`. Their
+HTML, the `/office/` and `/sign-in/` addresses these pages call and static assets under `/assets/` are for the hosted UI, not machine endpoints.
 
 Upload PDF bytes with Content-Type application/pdf and an optional `filename`
 query parameter. Uploading, creating a signature request, and creating or changing a template all require an
@@ -602,7 +624,8 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 
 - Typed signatures support Latin, Greek and Cyrillic letters, with supported common punctuation and precomposed accents in the bundled font. Other scripts, unsupported characters and combining marks without precomposed glyphs require drawing a signature. Names written in scripts without an available font are printed as character codes.
 - On completion the service queues an email for each named signer with a private link to the signed files, certificate and proof and both final file hashes. Mail acceptance does not establish receipt. For requests that end without completion, notices go only to people whose invitation was sent or may have been sent, except the person who declined. Completed-file links expire 90 days after completion. The service checks their expiry before sending the notice and an expired link is replaced by instructions to ask the sender for a copy.
-- The office screens have no sign-in of their own, and there are no screens for operators. Operators use the command line.
+- There are no screens for operators. Operators use the command line.
+- Nobody has tried the sign-in with a device on a real iPhone, Android phone or Mac yet. The automatic checks use the virtual device of Chrome.
 - Simple electronic signatures and evidence records. The sender must confirm that each document
   can legally be signed this way. The service gives no legal advice or identity verification.
 - PDFs must be readable, no more than 20 MiB and at most 200 pages. Adobe usage rights alone are accepted and removed from the presented copy. Filled forms and notes become plain page content; attachments and form fields are not kept in the signed copy. PDF inspection checks stored field values against the available appearance text before making the presented copy. It refuses a filled field when it cannot establish that the text is completely visible, and a list when its highlighted entries cannot be matched with the stored selection. It cannot reliably detect text obscured by later drawing operations, text in the same colour as its background or hidden by a mask, or glyph shapes when a font's character map is misleading. Review the presented PDF before sending it to signers.

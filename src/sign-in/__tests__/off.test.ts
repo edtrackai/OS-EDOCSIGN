@@ -49,3 +49,18 @@ test('SIGN_IN is email or not set, and needs a host name', () => {
     expect(read({ BASE_URL: address })).toBe(false);
   }
 });
+
+test.skipIf(!databaseUrl)('a restored copy that holds its emails lets nobody sign in, and says so', async () => {
+  const f = await integration({ SIGN_IN: 'email' });
+  try {
+    const service = await f.start(true, undefined, true), { accountId } = await f.account(service);
+    await service.members.add(accountId, { name: 'Ada', email: 'ada@example.com', role: 'sender' }, { memberId: null, ip: null, userAgent: null });
+    expect((await fetch(f.config.baseUrl + '/')).status).toBe(200);
+    for (const { path } of Object.values(SIGN_IN_ROUTES)) {
+      const response = await fetch(f.config.baseUrl + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: f.config.baseUrl }, body: '{"email":"ada@example.com"}' });
+      expect([response.status, (await response.json() as { error: { code: string } }).error.code], path).toEqual([503, 'sign_in_closed']);
+    }
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(f.mail).toEqual([]);
+  } finally { await f.close(); }
+}, 30_000);

@@ -14,6 +14,9 @@ Use: osedocsign COMMAND
   products                list the products and their keys
   new-key NAME            another key for the same product (--replace ends its earlier keys, --scopes A,B changes what it may do)
   revoke KEY_ID           end a key
+  company NAME EMAIL PERSON   when people sign in here (SIGN_IN=email): a company with its first manager
+  person list             who can sign in here (--company NAME when there are several)
+  person add EMAIL NAME sender|manager, person remove EMAIL, person new-device EMAIL
   allow ADDRESS           let a website show the signing screens, for example https://app.example.com
   apply                   check settings/service.env after you changed it, and use it
   new-passwords           give the database new passwords, when somebody may have seen the ones from before
@@ -476,6 +479,7 @@ ask_mail() {
 }
 
 ask_all() {
+  local key
   ask ADDRESS 'Web address of the service, for example https://signing.example.com'
   if [ -z "$way" ]; then
     say 'How do people reach it?'
@@ -485,6 +489,16 @@ ask_all() {
   fi
   if [ "${answer[WAY]:-$way}" = behind ] && [ -z "$port" ]; then ask LOCAL_PORT 'Free port on this computer for your web server to use' 3000; fi
   ask_mail
+  say 'People can sign in here with their email address and use the screens of this service. Other software can show the screens too. Both is possible.'
+  ask PEOPLE 'Do people sign in here, yes or no (can be changed later)' no
+  case ${answer[PEOPLE]} in
+    [Yy] | [Yy]es | YES)
+      answer[SIGN_IN]=email
+      ask COMPANY 'Name of your company or organisation, as people will see it'
+      ask MANAGER_NAME 'Name of the first person, who can add the others'
+      ask MANAGER_EMAIL 'Email address of this person' ;;
+    *) for key in SIGN_IN COMPANY MANAGER_NAME MANAGER_EMAIL; do answer[$key]=''; done ;;
+  esac
   ask OFFICE_FRAME_ORIGINS 'Address of your software that will show the signing screens (can be added later)'
   ask PRODUCT 'Name of that software, to make its key (empty: later)'
 }
@@ -492,7 +506,7 @@ ask_all() {
 answers() { # One KEY=value on each line, for the service's own check. They go through a pipe and never onto a command line.
   local key
   if [ -n "$answers_file" ]; then grep -v -E '^(PRODUCT|TEST_EMAIL)=' -- "$answers_file" || true
-  else for key in "${!answer[@]}"; do case $key in PRODUCT | TEST_EMAIL) ;; *) printf '%s=%s\n' "$key" "${answer[$key]}" ;; esac; done; fi
+  else for key in "${!answer[@]}"; do case $key in PRODUCT | TEST_EMAIL | PEOPLE) ;; *) printf '%s=%s\n' "$key" "${answer[$key]}" ;; esac; done; fi
   printf '\nPROJECT=%s\n' "$project"
   if [ -n "$way" ]; then printf 'WAY=%s\n' "$way"; fi
   if [ -n "$port" ]; then printf 'LOCAL_PORT=%s\n' "$port"; fi
@@ -661,7 +675,7 @@ installed_settings() {
   prefixed server "$settings/server.env"
 }
 
-held_note() { if [ "$OSEDOCSIGN_OUTGOING" = hold ]; then warn 'EMAILS AND WEBHOOKS ARE HELD since the restore. When the old server is off, run: osedocsign send-waiting'; fi; }
+held_note() { if [ "$OSEDOCSIGN_OUTGOING" = hold ]; then warn 'EMAILS AND WEBHOOKS ARE HELD since the restore, and nobody can sign in here. When the old server is off, run: osedocsign send-waiting'; fi; }
 
 # --- commands ---------------------------------------------------------------------------------------------------------
 
@@ -693,6 +707,8 @@ command_install() {
     check_ports
     check_mail
     extra_answer PRODUCT >"$folder/.first-product"
+    # Three lines, or nothing.
+    if [ -n "$(extra_answer COMPANY)" ]; then for name in COMPANY MANAGER_EMAIL MANAGER_NAME; do printf '%s\n' "$(extra_answer "$name")"; done; fi >"$folder/.first-person"
     # All settings are complete before the first volume exists, and they appear in one step.
     mv -T "$folder/settings.new" "$settings"
     use_settings "$settings"
@@ -718,6 +734,7 @@ If you mistyped the address, nobody has a link to it yet: remove the installatio
     proxy_note
   fi
   first_product
+  first_person
   held_note
   say "
 The signing service is ready: $OSEDOCSIGN_ADDRESS
@@ -739,6 +756,18 @@ first_product() {
     touch "$state.making"
     tools product "$name"
   fi
+  rm -f "$state" "$state.making"
+}
+
+# The setup code is shown once too, and a new one takes its place in the same way.
+first_person() {
+  local company email name again=() state=$folder/.first-person
+  [ -s "$state" ] || return 0
+  { read -r company && read -r email && read -r name; } <"$state" || die "$state is not complete. Delete it and use: osedocsign company"
+  say
+  say "$name can add the other people of $company. On $OSEDOCSIGN_ADDRESS they get a code by email first, and then type this one:"
+  if [ -f "$state.making" ]; then again=(--again); else touch "$state.making"; fi
+  tools company "$company" "$email" "$name" "${again[@]}"
   rm -f "$state" "$state.making"
 }
 
@@ -985,6 +1014,7 @@ command_restore() {
     check_ports
     say building >"$folder/restoring"
     : >"$folder/.first-product"
+    : >"$folder/.first-person"
     mv -T "$folder/settings.new" "$settings"
     use_settings "$settings"
     set_current
@@ -1011,7 +1041,7 @@ command_restore() {
     say "What changes on $OSEDOCSIGN_ADDRESS when this backup takes the place of the database that is in use:"
     compose run --rm -T --no-deps tools compare-databases osedocsign <"$work/description" || die 'The backup could not be compared with what is in use. Nothing was changed.'
     say
-    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held until you run send-waiting.'
+    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held, and nobody can sign in here, until you run send-waiting.'
     confirm "$OSEDOCSIGN_ADDRESS"
   fi
   need_database_space compose exec -T db
@@ -1053,6 +1083,17 @@ answers_for_restore() {
   printf 'answer CERTIFICATES=%s\n' "${certificates:-public}"
 }
 
+say_people() {
+  local people
+  people=$(tools people)
+  [ -n "$people" ] || return 0
+  if [ -s "$folder/.restored" ]; then say "These people can sign in again from now on, as it was on $(cat "$folder/.restored"). Anybody you removed after that is back:"
+  else say 'These people can sign in again from now on. Anybody you removed after this database was in use is back:'; fi
+  say "$people"
+  say 'Is this list right? If not, type no, and remove people with: osedocsign person remove EMAIL'
+  say
+}
+
 command_send_waiting() {
   open_installation
   guard
@@ -1060,6 +1101,7 @@ command_send_waiting() {
   start_database
   tools waiting
   say
+  say_people
   if [ -s "$folder/.restored" ]; then say "This is what was waiting when the backup was made, $(cat "$folder/.restored"), and what came after the restore."; fi
   say 'If the old server went on running after that moment, it has sent some of it already, and those people get it twice.'
   say 'If the old server is still running, both servers write to people from now on, and documents that are signed on one are not on the other.'
@@ -1335,7 +1377,9 @@ simple_tool() { open_installation; guard; start_database; tools "$command" "${ar
 case $command in
   install) command_install ;;
   status) command_status ;;
-  product | products | new-key | revoke) simple_tool ;;
+  product | products | new-key | revoke | company) simple_tool ;;
+  # The program has a command of the same name for people who know the ids.
+  person) command=server-person; simple_tool ;;
   allow) command_allow ;;
   apply) command_apply ;;
   new-passwords) command_new_passwords ;;

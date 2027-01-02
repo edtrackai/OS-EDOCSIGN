@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { databaseConnection, readConfig, type Config } from '../../config/index.js';
 import { CommandError } from '../index.js';
+import { checkFirstPerson } from './people.js';
 
 /**
  * The settings of a server that `server/osedocsign.sh` looks after. Each file has one KEY=value on a line, and everything
@@ -17,12 +18,14 @@ export type ServerSettings = Record<SettingsFile, Values>;
 
 const DATABASE = 'osedocsign';
 /** What may be answered or restored. Everything else in service.env is made or fixed by this file. */
-const FREE = /^(?:SMTP_(?:HOST|PORT|FROM|USER|PASSWORD)|OFFICE_FRAME_ORIGINS|ACCOUNT_STORAGE_MB|ACCOUNT_EMAILS_PER_DAY|PDF_(?:SIGNING_(?:CERTIFICATE|KEY|URL|TOKEN)|TIMESTAMP_URL))$/;
+const FREE = /^(?:SMTP_(?:HOST|PORT|FROM|USER|PASSWORD)|SIGN_IN|OFFICE_FRAME_ORIGINS|ACCOUNT_STORAGE_MB|ACCOUNT_EMAILS_PER_DAY|PDF_(?:SIGNING_(?:CERTIFICATE|KEY|URL|TOKEN)|TIMESTAMP_URL))$/;
 /** Made by this file or by docs/operators.md. */
 const MADE = ['BASE_URL', 'LINK_KEY', 'WEBHOOK_ENCRYPTION_KEY', 'PROOF_SIGNING_KEY', 'PROOF_RETIRED_PUBLIC_KEYS', 'PROOF_COMPROMISED_PUBLIC_KEYS',
   'DATABASE_URL', 'DATABASE_ALLOW_INSECURE', 'LISTEN_HOST', 'PORT', 'TRUST_PROXY'];
 const SERVER = ['PROJECT', 'WAY', 'HOST', 'ADDRESS', 'PORT', 'CERTIFICATES', 'OUTGOING'].map(name => 'OSEDOCSIGN_' + name);
 const ANSWERS = ['ADDRESS', 'WAY', 'LOCAL_PORT', 'CERTIFICATES', 'PROJECT'];
+/** The first company and its manager. They are no settings and only checked here, before anything is installed. */
+const FIRST = ['COMPANY', 'MANAGER_EMAIL', 'MANAGER_NAME'];
 
 /** Errors name the setting and never show its value. */
 export function parseValues(text: string, name: string): Values {
@@ -125,7 +128,12 @@ function baseUrl(answer: string): string {
 
 /** Complete settings with new keys, from the answers of the person who installs. */
 export function newSettings(answers: Values): ServerSettings {
-  for (const key of answers.keys()) if (!FREE.test(key) && !ANSWERS.includes(key)) throw new CommandError(`${key} is not a setting that can be answered`);
+  for (const key of answers.keys()) if (!FREE.test(key) && !ANSWERS.includes(key) && !FIRST.includes(key)) throw new CommandError(`${key} is not a setting that can be answered`);
+  const [company, email, name] = FIRST.map(key => answers.get(key)?.trim() ?? '') as [string, string, string];
+  if (company || email || name) {
+    if (answers.get('SIGN_IN') !== 'email') throw new CommandError('COMPANY, MANAGER_EMAIL and MANAGER_NAME need SIGN_IN=email');
+    checkFirstPerson(company, email, name);
+  }
   const key = () => randomBytes(32).toString('base64');
   const service: Values = new Map([['BASE_URL', baseUrl(answers.get('ADDRESS') ?? '')], ['LINK_KEY', key()], ['WEBHOOK_ENCRYPTION_KEY', key()], ['PROOF_SIGNING_KEY', key()]]);
   for (const [name, value] of answers) if (FREE.test(name) && value !== '') service.set(name, value);

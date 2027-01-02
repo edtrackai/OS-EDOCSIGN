@@ -3,7 +3,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { databaseUrl } from '../../../store/__tests__/database.js';
 import { createPostgresStore, SCHEMA_VERSION } from '../../../store/index.js';
-import { compareDatabases, deleteDatabase, describeDatabase, describeSorting, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
+import { compareDatabases, deleteDatabase, endSignIns, describeDatabase, describeSorting, listDatabases, migrateDatabase, parseDescription, prepareDatabase, schemaVersion, serviceAddress, swapDatabase, withAdmin } from '../database.js';
 
 const live = 'server_' + randomBytes(6).toString('hex'), incoming = live + '_incoming', aside = live + '_before_20270102t101500z';
 const service = live + '_service', owner = live + '_owner';
@@ -166,6 +166,38 @@ it('never calls functions of a restored database, never works in it as superuser
   await migrateDatabase(incoming);
 });
 
+it('signs everybody out of a database that comes back, and leaves the one in use alone', async () => {
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+  const fill = (name: string) => withAdmin(async client => {
+    await client.query("INSERT INTO esign.accounts VALUES('acc_in','acc_in','{\"name\":\"In\"}') ON CONFLICT DO NOTHING");
+    for (const table of ['office_sessions', 'sign_ins', 'sign_in_codes']) await client.query(`INSERT INTO esign.${table} VALUES('acc_in','open','{"endedAt":null}'),('acc_in','over','{"endedAt":"2026-12-01T00:00:00.000Z"}')`);
+    await client.query(`INSERT INTO esign.members VALUES('acc_in','mem_new','{"setup":{"triesLeft":5}}'),('acc_in','mem_old','{"setup":null}')`);
+    await client.query(`INSERT INTO esign.passkeys VALUES('acc_in','psk_1','{"credentialId":"x","removedAt":null}')`);
+  }, name);
+  const open = (name: string) => withAdmin(async client => {
+    const counts = await client.query(`SELECT (SELECT count(*)::int FROM (SELECT data FROM esign.office_sessions UNION ALL SELECT data FROM esign.sign_ins UNION ALL SELECT data FROM esign.sign_in_codes) s WHERE data->>'endedAt' IS NULL) AS open,
+      (SELECT count(*)::int FROM esign.members WHERE data->'setup'<>'null') AS setup, (SELECT count(*)::int FROM esign.passkeys WHERE data->>'removedAt' IS NULL) AS devices`);
+    return counts.rows[0];
+  }, name);
+  await fill(incoming); await fill(live);
+  // The command that every restore and every way back to an old database goes through.
+  await migrateDatabase(incoming);
+  expect(await open(incoming)).toEqual({ open: 0, setup: 0, devices: 1 });
+  const ends = await withAdmin(async client => (await client.query("SELECT id,data->>'endedAt' AS at FROM esign.sign_ins ORDER BY id")).rows, incoming);
+  expect(Math.abs(Date.parse(ends[0].at) - Date.now())).toBeLessThan(60_000);
+  expect(ends[0].at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  expect(ends[1].at).toBe('2026-12-01T00:00:00.000Z');
+  // An ordinary upgrade signs nobody out.
+  await migrateDatabase();
+  expect(await open(live)).toEqual({ open: 3, setup: 1, devices: 1 });
+  await endSignIns();
+  expect(await open(live)).toEqual({ open: 0, setup: 0, devices: 1 });
+  await withAdmin(client => client.query("DELETE FROM esign.members; DELETE FROM esign.passkeys; DELETE FROM esign.sign_ins; DELETE FROM esign.sign_in_codes; DELETE FROM esign.office_sessions; DELETE FROM esign.accounts WHERE id='acc_in'"));
+  await prepareDatabase(incoming, true);
+  await migrateDatabase(incoming);
+});
+
 it('says what a restore brings back and what it loses', async () => {
   const row = (name: string, table: string, id: string, data: unknown) => withAdmin(client => client.query(`INSERT INTO esign.${table} VALUES('acc_old',$1,$2)`, [id, data]), name);
   await mark(incoming, 'old');
@@ -184,7 +216,23 @@ it('says what a restore brings back and what it loses', async () => {
   for (const name of [live, incoming]) await look(name, 'acc_same', '#174a80', 'logo');
   await look(live, 'acc_logo', '#174a80', 'new'); await look(incoming, 'acc_logo', '#174a80', 'old');
   await look(live, 'acc_look_later', '#174a80', 'new'); await look(incoming, 'acc_look_gone', '#174a80', 'old');
+  const person = (name: string, id: string, role: string, removed = false) => row(name, 'members', id, { email: id + '@example.com', name: id, role, removedAt: removed ? '2027-01-02T00:00:00.000Z' : null });
+  const device = (name: string, id: string, memberId: string, removed = false) => row(name, 'passkeys', id, { memberId, credentialId: id, removedAt: removed ? '2027-01-02T00:00:00.000Z' : null });
+  await person(live, 'left', 'sender', true); await person(incoming, 'left', 'sender');
+  await person(live, 'joined', 'sender');
+  await person(live, 'changed', 'sender'); await person(incoming, 'changed', 'manager');
+  await person(live, 'lost', 'manager'); await person(incoming, 'lost', 'manager'); await device(live, 'psk_lost', 'lost', true); await device(incoming, 'psk_lost', 'lost'); await device(live, 'psk_new', 'lost');
+  await person(live, 'usual', 'manager'); await person(incoming, 'usual', 'manager'); await device(live, 'psk_usual', 'usual'); await device(incoming, 'psk_usual', 'usual');
   const text = (await compared()).join('\n');
+  expect(text).toMatch(/were removed and can sign in again.*\n {2}left@example\.com {2}left, old\n\S/);
+  expect(text).toMatch(/can no longer sign in:\n {2}joined@example\.com/);
+  expect(text).toMatch(/the role again that they had:\n {2}changed@example\.com {2}changed, old: manager\n\S/);
+  expect(text).toMatch(/a device that was taken away.*\n {2}lost@example\.com {2}lost, old$/m);
+  expect(text).not.toContain('usual');
+  // One of an earlier version has nobody in it.
+  await withAdmin(client => client.query('ALTER TABLE esign.members RENAME TO members_away'));
+  expect((await describeDatabase(live)).people).toEqual([]);
+  await withAdmin(client => client.query('ALTER TABLE esign.members_away RENAME TO members'));
   const looks = text.slice(text.indexOf('The logo and the colour of these accounts will be as they were:'));
   for (const account of ['acc_logo', 'acc_look_later', 'acc_look_gone']) expect(looks).toContain(account);
   expect(looks).not.toContain('acc_same');

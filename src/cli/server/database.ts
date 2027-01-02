@@ -89,12 +89,21 @@ export async function schemaVersion(client: pg.Client): Promise<number | null> {
   return (await client.query('SELECT version FROM esign.schema_version')).rows[0]?.version ?? null;
 }
 
+/** What is still open in a database that comes back must not open anything again: whoever signed out since then did so for good. Devices stay. */
+const END_SIGN_INS = `UPDATE esign.office_sessions SET data=data||jsonb_build_object('endedAt',n.at) FROM (SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at) n WHERE data->>'endedAt' IS NULL;
+  UPDATE esign.sign_ins SET data=data||jsonb_build_object('endedAt',n.at) FROM (SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at) n WHERE data->>'endedAt' IS NULL;
+  UPDATE esign.sign_in_codes SET data=data||jsonb_build_object('endedAt',n.at) FROM (SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS at) n WHERE data->>'endedAt' IS NULL;
+  UPDATE esign.members SET data=data||'{"setup":null}' WHERE data->'setup'<>'null'`;
+
+/** For a database that was restored by hand. `migrateDatabase` does it for one that a restore put beside the live one. */
+export const endSignIns = () => withAdmin(async client => { await client.query(END_SIGN_INS); });
+
 export const migrateDatabase = (name?: string) => withAdmin(async client => {
   const version = await schemaVersion(client);
   if (version !== null && version > SCHEMA_VERSION) throw new CommandError('This database was made by a newer version of the service');
   await migrate(client, serviceDatabaseRole(process.env.DATABASE_URL));
   // A job that was being worked on when a backup was made would wait ten minutes for a worker that is not there any more.
-  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL');
+  if (name && name !== live()) await client.query('UPDATE esign.jobs SET lease=NULL WHERE lease IS NOT NULL; ' + END_SIGN_INS);
 }, name);
 
 export const listDatabases = () => withSuperuser(async client => (await client.query<{ name: string; bytes: string }>(
@@ -168,6 +177,7 @@ const DescriptionSchema = z.object({
   keys: z.array(z.object({ id: z.string(), label: text, account: text, revoked: z.boolean() })), endpoints: z.array(z.object({ id: z.string(), url: text })),
   requests: z.array(z.object({ id: z.string(), status: text })), documents: z.array(z.object({ id: z.string() })), deletions: z.array(z.object({ id: z.string(), kind: z.string() })),
   looks: z.array(z.object({ id: z.string(), account: text, look: z.string() })),
+  people: z.array(z.object({ id: z.string(), email: text, name: text, account: text, role: text, removed: z.boolean(), devices: z.array(z.string()) })),
 });
 export type Description = z.infer<typeof DescriptionSchema>;
 export function parseDescription(input: string): Description {
@@ -179,6 +189,8 @@ export const describeDatabase = (name?: string): Promise<Description> => withAdm
   const rows = async <T extends pg.QueryResultRow>(text: string) => (await client.query<T>(text)).rows;
   // A restore with a newer version looks at the database in use before it changes it. One from before 0.11.0 has no logos yet.
   const looks = Boolean((await client.query("SELECT to_regclass('esign.looks') AS present")).rows[0].present);
+  // And one from before 0.13.0 has no people.
+  const withPeople = Boolean((await client.query("SELECT to_regclass('esign.members') AS present")).rows[0].present);
   return {
     keys: await rows("SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id"),
     endpoints: await rows("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id"),
@@ -186,6 +198,9 @@ export const describeDatabase = (name?: string): Promise<Description> => withAdm
     requests: await rows("SELECT id,data->'request'->>'status' AS status FROM esign.requests"),
     documents: await rows('SELECT id FROM esign.documents'),
     looks: !looks ? [] : await rows("SELECT l.account_id AS id,a.data->>'name' AS account,concat_ws(' ',l.accent_color,md5(l.logo)) AS look FROM esign.looks l LEFT JOIN esign.accounts a ON a.account_id=l.account_id AND a.id=l.account_id ORDER BY 1"),
+    people: !withPeople ? [] : await rows(`SELECT m.id,m.data->>'email' AS email,m.data->>'name' AS name,a.data->>'name' AS account,m.data->>'role' AS role,m.data->>'removedAt' IS NOT NULL AS removed,
+      ARRAY(SELECT p.id FROM esign.passkeys p WHERE p.account_id=m.account_id AND p.data->>'memberId'=m.id AND p.data->>'removedAt' IS NULL ORDER BY p.id) AS devices
+      FROM esign.members m LEFT JOIN esign.accounts a ON a.account_id=m.account_id AND a.id=m.account_id ORDER BY m.id`),
   };
 }, name);
 
@@ -210,5 +225,14 @@ export function compareDatabases(before: Description, after: Description): strin
   const looks = new Map(after.looks.map(row => [row.id, row.look]));
   list('The logo and the colour of these accounts will be as they were:', [...before.looks, ...after.looks.filter(row => !before.looks.some(({ id }) => id === row.id))]
     .filter(row => (looks.get(row.id) ?? '') !== (before.looks.find(({ id }) => id === row.id)?.look ?? '')).map(row => `${row.id} ${row.account}`));
+  const now = new Map(before.people.map(person => [person.id, person])), then = new Map(after.people.map(person => [person.id, person]));
+  const who = ({ email, name, account }: Description['people'][number]) => `${email}  ${name}, ${account}`;
+  const back = after.people.filter(({ id, removed }) => !removed && now.get(id)?.removed);
+  list('These people were removed and can sign in again. Remove them again with: osedocsign person remove EMAIL', back.map(who));
+  list('These people were added after the backup and can no longer sign in:', before.people.filter(({ id, removed }) => !removed && (then.get(id)?.removed ?? true)).map(who));
+  const stayed = after.people.flatMap(person => { const live = now.get(person.id); return live && !live.removed && !person.removed ? [{ person, live }] : []; });
+  list('These people have the role again that they had:', stayed.filter(({ person, live }) => person.role !== live.role).map(({ person }) => `${who(person)}: ${person.role}`));
+  list('These people can sign in again with a device that was taken away, for example a lost one. Take it away again with: osedocsign person new-device EMAIL',
+    stayed.filter(({ person, live }) => person.devices.some(id => !live.devices.includes(id))).map(({ person }) => who(person)));
   return lines.length ? lines : ['The backup holds everything that the live database holds.'];
 }

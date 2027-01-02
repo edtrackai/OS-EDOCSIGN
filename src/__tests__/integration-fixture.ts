@@ -49,9 +49,9 @@ export async function integration(overrides: NodeJS.ProcessEnv = {}) {
   const deliveries: { headers: Record<string, string>; rawBody: string }[] = [];
   const logs: string[] = [];
   const services = new Set<Awaited<ReturnType<typeof startService>>>();
-  const start = async (runWorker = true, listenPort = port) => {
+  const start = async (runWorker = true, listenPort = port, holdOutgoing = false) => {
     const service = await startService({ ...config, port: listenPort }, {
-      runWorker, logger: createLogger(line => {
+      runWorker, holdOutgoing, logger: createLogger(line => {
         logs.push(line);
         if (process.env.CI_LOG_SERVICE_ERRORS === '1' && JSON.parse(line).level === 'error') console.error(line);
       }),

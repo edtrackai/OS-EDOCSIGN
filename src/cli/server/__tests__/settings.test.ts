@@ -43,6 +43,17 @@ it.each([
   try { attempt(); } catch (error) { expect((error as Error).message).not.toContain(password); }
 });
 
+it('takes the first company and its manager only together with SIGN_IN, and keeps them out of the settings', () => {
+  const first = { COMPANY: 'Example Ltd', MANAGER_EMAIL: 'ada@example.com', MANAGER_NAME: 'Ada' };
+  const made = newSettings(answers({ SIGN_IN: 'email', ...first }));
+  expect(made.service.get('SIGN_IN')).toBe('email');
+  expect(formatFiles(made)).not.toMatch(/Ada|ada@|Example Ltd/);
+  expect(newSettings(answers({ SIGN_IN: '', COMPANY: '', MANAGER_EMAIL: '', MANAGER_NAME: '' })).service.has('SIGN_IN')).toBe(false);
+  for (const [change, message] of [[{ ...first }, 'need SIGN_IN=email'], [{ SIGN_IN: 'yes' }, 'SIGN_IN must be email'], [{ SIGN_IN: 'email', ...first, COMPANY: '' }, 'COMPANY must'], [{ SIGN_IN: 'email', ...first, MANAGER_EMAIL: 'ada' }, 'MANAGER_EMAIL must'],
+    [{ SIGN_IN: 'email', ...first, MANAGER_NAME: ' ' }, 'MANAGER_NAME must'], [{ SIGN_IN: 'email', ADDRESS: 'https://203.0.113.7:8443', WAY: 'behind' }, 'SIGN_IN needs a host name']] as [Record<string, string>, string][])
+    expect(() => newSettings(answers(change)), message).toThrow(message);
+});
+
 it('accepts a port behind another web server', () => {
   const made = newSettings(answers({ ADDRESS: 'https://signing.example.com:8443', WAY: 'behind', LOCAL_PORT: '3001' }));
   expect(made.server.get('OSEDOCSIGN_PORT')).toBe('3001');

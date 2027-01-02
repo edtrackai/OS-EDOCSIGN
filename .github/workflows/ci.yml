@@ -570,7 +570,7 @@ jobs:
       fail-fast: false
       matrix:
         scenario: [install, questions, certificate, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, from 0.7.0, from 0.9.0, from 0.10.0, from 0.11.0, faults, first-hour,
-          own-address, settings, reminders, owner-role, newer-script,
+          own-address, settings, reminders, people, owner-role, newer-script,
           fails-once before, fails-once after, fails-once other,
           cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
           cut-off restore-empty before, cut-off restore-empty after, cut-off upgrade before, cut-off upgrade after]

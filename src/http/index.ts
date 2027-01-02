@@ -22,7 +22,7 @@ interface Dependencies {
   pages: Router;
   proofSigner: c.ProofSigner;
   /** Only when people sign in to the service itself. */
-  signIn?: { service: c.SignInService; members: c.MemberService; baseUrl: string };
+  signIn?: { service: c.SignInService; members: c.MemberService; baseUrl: string; closed: boolean };
   downloadTimeouts?: DownloadTimeouts;
   linkBodyLimits?: LinkBodyLimits;
   officeBodyLimits?: OfficeLimits;
@@ -689,6 +689,8 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
     for (const [name, route] of Object.entries(c.SIGN_IN_ROUTES) as [c.SignInRouteName, typeof c.SIGN_IN_ROUTES[c.SignInRouteName]][]) app.post(route.path, tracked(async (req, res) => {
       parse(empty, req.query);
       requireOwnPage(req, signIn.baseUrl);
+      // A code would be sent at once, past the queue that is held. And somebody who was removed can be back until the operator has looked.
+      if (signIn.closed) throw new c.EsignError('sign_in_closed');
       const ip = rateAddress(origin(req).ip);
       // Counted the same way for every address, so it says nothing about one.
       if (name === 'askSignInCode') await limit('sign-in-ask:' + ip, 60);

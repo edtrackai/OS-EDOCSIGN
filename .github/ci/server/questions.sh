@@ -19,6 +19,10 @@ Its port|2525
 User name|signing@example.com
 Password for it|a wrong one
 Address that the emails|
+Do people sign in here|yes
+Name of your company|Example Ltd
+Name of the first person|Ada Boss
+Email address of this person|ada@example.com
 that will show the signing screens|https://app.example.com
 Name of that software|My product
 Web address of the service|$address
@@ -28,6 +32,10 @@ Its port|
 User name|
 Password for it|
 Address that the emails|
+Do people sign in here|
+Name of your company|
+Name of the first person|
+Email address of this person|
 that will show the signing screens|
 Name of that software|
 Enter the mail settings again|a
@@ -42,6 +50,8 @@ grep -q 'ADDRESS must start with https' "$space/said"
 if grep -F "$mail_password" "$space/said"; then wrong 'the password was shown'; fi
 [ "$(mails operator@example.com)" = 1 ] || wrong 'the test email did not arrive'
 [[ $(<"$folder/settings/service.env") == *"SMTP_PASSWORD=$mail_password"* ]] || wrong 'the mail password was changed'
+grep -q 'Setup code: ' "$space/said" || wrong 'the first manager got no setup code'
+server person list | grep 'ada@example.com'
 product_key
 client sign first
 

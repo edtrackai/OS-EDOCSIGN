@@ -5,8 +5,9 @@ import { SCHEMA_VERSION } from '../../store/index.js';
 import { CommandError } from '../index.js';
 import { decryptBackup, encryptBackup, readPassword } from './backup-file.js';
 import { checkDatabase } from './check.js';
-import { checkName, compareDatabases, deleteDatabase, describeDatabase, describeSorting, listDatabases, parseDescription, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
+import { checkName, compareDatabases, deleteDatabase, endSignIns, describeDatabase, describeSorting, listDatabases, parseDescription, migrateDatabase, prepareDatabase, printable, schemaVersion, swapDatabase, waiting, withAdmin } from './database.js';
 import { checkMail } from './mail.js';
+import { describePeople, makeCompany, runServerPerson } from './people.js';
 import { describeProducts, endKey, makeKey, makeProduct } from './products.js';
 import { allowFrame, checkChange, checkService, formatFiles, newSettings, onlyKnown, parseValues, restoredSettings, type Values } from './settings.js';
 
@@ -120,6 +121,14 @@ const commands: Record<string, Command> = {
       ...(made.ended.length ? [`Revoked: ${made.ended.join(', ')}`] : [])]);
   },
   revoke: async args => { await endKey(one(args, 'the id of the key, which starts with key_')); console.log('Key revoked. Screens that it opened are closed too.'); },
+  company: async args => {
+    const { found, rest } = options(args, [], ['--again']);
+    if (rest.length !== 3) throw new CommandError('Use: company NAME EMAIL "NAME OF ITS MANAGER"');
+    await makeCompany(checkService(environment()), rest[0]!, rest[1]!, rest[2]!, found['--again'] !== undefined, line => console.log(line));
+  },
+  'server-person': async args => { const { found, rest } = options(args, ['--company']); await runServerPerson(checkService(environment()), rest, found['--company'], line => console.log(line)); },
+  people: async () => { show(await describePeople(checkService(environment()).signIn)); },
+  'end-sign-ins': async () => { await endSignIns(); console.log('Everybody is signed out, and codes that were given out no longer work.'); },
   'encrypt-backup': async () => { const { password, rest } = await readPassword(process.stdin); await writeAll(encryptBackup(password, rest)); },
   'decrypt-backup': async () => { const { password, rest } = await readPassword(process.stdin); await writeAll(decryptBackup(password, rest)); },
 };

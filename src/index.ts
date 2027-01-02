@@ -51,6 +51,8 @@ export async function startService(config: Config, options: {
   mailer?: Mailer;
   webhook?: Pick<Parameters<typeof createWebhookService>[0], 'resolver' | 'transport'>;
   runWorker?: boolean;
+  /** For a restored copy: nothing leaves the service, and nobody can sign in to it. */
+  holdOutgoing?: boolean;
 } = {}) {
   const logger = options.logger ?? createLogger();
   let pdf: ReturnType<typeof createPdfEngine>;
@@ -81,11 +83,11 @@ export async function startService(config: Config, options: {
     const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart, looks, signIn: config.signIn });
     const members = createMemberService({ store, clock, ids, linkKey: config.linkKey });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
-    const signIn = config.signIn ? { baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
+    const signIn = config.signIn ? { closed: options.holdOutgoing === true, baseUrl: config.baseUrl, members, service: createSignInService({ store, clock, ids, logger, mailer, linkKey: config.linkKey, baseUrl: config.baseUrl }) } : undefined;
     const app = createHttpApp({ signIn, signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins, signIn: config.signIn }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
-      { start: () => { if (options.runWorker !== false) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);
+      { start: () => { if (options.runWorker !== false && !options.holdOutgoing) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);
     return { ...service, keys, store, office, members, signIn: signIn?.service };
   } catch (error) {
     await close();
@@ -119,7 +121,7 @@ async function main(args: string[]) {
     // A restored copy must not write to people while the old server may still do so.
     const held = args.includes('--outgoing-work=hold');
     if (held) logger.warn('outgoing_work_held');
-    const service = await startService(config, { logger, runWorker: !held });
+    const service = await startService(config, { logger, holdOutgoing: held });
     const shutdown = () => {
       const force = setTimeout(() => process.exit(1), 35_000);
       force.unref();

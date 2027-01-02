@@ -51,7 +51,17 @@ sudo bash osedocsign-download/server/osedocsign.sh install --answers answers.env
 rm answers.env
 ```
 
-`OFFICE_FRAME_ORIGINS`, `PRODUCT` and `TEST_EMAIL` can be left out. `WAY=behind` and `LOCAL_PORT=3000` put the service behind a web server
+`OFFICE_FRAME_ORIGINS`, `PRODUCT` and `TEST_EMAIL` can be left out. If people sign in to the service itself, add these four. The
+installation then shows the setup code for the first manager, once:
+
+```
+SIGN_IN=email
+COMPANY=Example Ltd
+MANAGER_NAME=Ada Example
+MANAGER_EMAIL=ada@example.com
+```
+
+`WAY=behind` and `LOCAL_PORT=3000` put the service behind a web server
 that this computer has already. It is then reachable only from the computer itself, and the script prints the lines for nginx and Caddy.
 Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence.
 
@@ -123,6 +133,29 @@ there into `settings/service.env` instead of `.env`, one `KEY=value` on a line, 
 backup, and so is the key when it is in `PDF_SIGNING_KEY`. An adapter for an outside signer goes into `compose.override.yaml`, as described [below](#several-installations-and-additions-of-your-own).
 If the certificate has ended when you restore an old backup, put in a new one as described there.
 
+### People who sign in here
+
+People can open the address of the service, sign in there and use its screens, with or without other software. If you did not choose this at the installation,
+write `SIGN_IN=email` into `settings/service.env` and run `sudo osedocsign apply`. Then:
+
+```sh
+sudo osedocsign company "Example Ltd" ada@example.com "Ada Example"   # a company and its first manager
+sudo osedocsign person list                                          # who can sign in
+sudo osedocsign person add ben@example.com "Ben Example" sender      # or manager
+sudo osedocsign person remove ben@example.com                        # signed out at once; the documents stay
+sudo osedocsign person new-device ada@example.com                    # a new setup code; the devices from before no longer work
+```
+
+With more than one company add `--company "Example Ltd"`. Usually the managers add and remove people themselves, under **People**.
+
+- **A setup code** is for the first device of a manager. It is shown once, works once, for 24 hours, and not after five wrong tries. Give it in person or by phone,
+  never by email: it is what keeps somebody out who can read the mailbox. All managers get an email when a device was set up.
+- **A lost device:** another manager chooses "New device" under People, or you use `person new-device`. Encourage every manager to set up a second device, and every company to have a second manager.
+- **The last manager with a device cannot be removed**, so that nobody is locked out. `person new-device` works for them too.
+- **A name or an address cannot be changed.** Remove the person and add them again. They then start without the earlier documents, which the managers still see.
+- Whoever signs in stays signed in for 8 hours at most, and for 2 hours without using it. Changing `LINK_KEY` ends all codes that were given out.
+- `SIGN_IN=` and `apply` close it for everybody at once. Nobody is deleted.
+
 ### Backups
 
 A backup holds the whole database, the settings and the keys. It is made in one moment while the service runs, and read again before it gets
@@ -157,7 +190,7 @@ sudo bash osedocsign-download/server/osedocsign.sh restore signing.backup
 The address, the keys and all documents are as they were when the backup was made. Links that people received before still work.
 Add `--way behind --port 3000` or `--way https` if the new server is set up differently from the old one.
 
-**Nothing is sent at first.** No emails, no webhooks, no finished documents. If the old server still runs, people would
+**Nothing is sent at first, and nobody can sign in here.** No emails, no webhooks, no finished documents. If the old server still runs, people would
 otherwise get everything twice, and there would be two different states of the same documents. Make sure that the old server is off for good and run:
 
 ```sh
@@ -167,6 +200,8 @@ sudo osedocsign send-waiting
 Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
 
 `send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
+If people sign in here, it also lists who can. **Anybody you removed after the backup was made is back.** If somebody is in the list who should not be, type
+`no`, remove them with `person remove` and start again. Everybody is signed out by a restore, and setup codes that were not used yet no longer work.
 
 Restore only files that you or somebody you trust made: whoever wrote the file knows its keys and decides what is in it.
 
@@ -177,7 +212,7 @@ notes and remove them again.
 
 `sudo ls /opt/osedocsign/backups` shows the backups, and `sudo osedocsign restore /opt/osedocsign/backups/NAME` restores one of them, or an exported file. The script first tries the backup out
 in a database of its own that reaches nothing else, checks it, and then shows what would be missing and which revoked keys,
-deleted webhooks and erased documents would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
+deleted webhooks, erased documents, removed people and lost devices would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
 `send-waiting`.
 
 The database from before is not deleted. `sudo osedocsign use-old` lists the ones that were put aside, `use-old NAME` uses one again, and `delete-old NAME` deletes it. If
@@ -628,8 +663,12 @@ Set a different `PORT` and matching loopback `BASE_URL` in `.env.restore` for th
 
 ```sh
 node --env-file=.env.restore --env-file=.env.restore.admin dist/index.js migrate
+node --env-file=.env.restore --env-file=.env.restore.admin dist/cli/index.js end-sign-ins
 node --env-file=.env.restore dist/index.js serve
 ```
+
+`end-sign-ins` ends everything that was open when the backup was made: office screens, sign-ins and codes. People who were removed since then, and devices that were lost, are back; see
+them with `person list` and remove them again before you let anybody in.
 
 Verify a known completed request and its downloaded file hashes using the original account's key and the restored service URL. Stop the restored service when done. Preserve compromised public keys, the link key, webhook encryption key and proof seed along with any retired keys.
 

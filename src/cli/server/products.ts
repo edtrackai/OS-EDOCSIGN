@@ -11,11 +11,12 @@ import { printable, serviceAddress, withAdmin } from './database.js';
 export const PRODUCT_SCOPES: readonly ApiScope[] = ['accounts:manage', 'sessions:create', 'documents:write', 'requests:read', 'webhooks:manage'];
 
 interface Key { id: string; label: string; scopes: string[]; createdAt: string; revokedAt: string | null; expiresAt: string | null }
-interface Product { id: string; name: string; customers: number; keys: Key[] }
+interface Product { id: string; name: string; customers: number; people: number; keys: Key[] }
 
 /** Accounts that were made for the customers of a product are not products. */
 async function readProducts(client: pg.Client): Promise<Product[]> {
   const result = await client.query<Product>(`SELECT a.id,a.data->>'name' AS name,(SELECT count(*)::int FROM esign.customers c WHERE c.account_id=a.id) AS customers,
+      (SELECT count(*)::int FROM esign.members m WHERE m.account_id=a.id) AS people,
       coalesce((SELECT jsonb_agg(k.data-'keyHash' ORDER BY k.data->>'createdAt',k.id) FROM esign.keys k WHERE k.account_id=a.id),'[]') AS keys
     FROM esign.accounts a WHERE NOT EXISTS(SELECT 1 FROM esign.customers c WHERE c.data->>'customerId'=a.id) ORDER BY a.data->>'createdAt',a.id`);
   return result.rows;
@@ -75,7 +76,8 @@ export function endKey(id: string) {
 }
 
 export async function describeProducts(now = new Date()): Promise<string[]> {
-  const products = await withAdmin(readProducts);
+  // A company whose people sign in here is no product, unless it has a key too.
+  const products = (await withAdmin(readProducts)).filter(product => product.keys.length || !product.people);
   if (!products.length) return ['There are no products yet. Make one with: product NAME'];
   return products.flatMap(product => [`${printable(product.name)}  ${product.id}  ${product.customers} ${product.customers === 1 ? 'customer' : 'customers'}`,
     ...product.keys.map(key => `  ${key.id}  made ${key.createdAt.slice(0, 10)}  ${key.revokedAt ? 'REVOKED ' + key.revokedAt.slice(0, 10) :

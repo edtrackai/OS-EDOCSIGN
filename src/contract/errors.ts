@@ -17,6 +17,7 @@ export const ERROR_DEFINITIONS = {
   office_session_ended: { status: 401, message: 'This page was open for too long or its link was already used. Open it again from your software.' },
   /** The one answer for a code for signing in that is wrong, used or too old, and for an address that nobody has. */
   sign_in_refused: { status: 401, message: 'This code does not work for this address. Check both, or ask for a new code.' },
+  sign_in_closed: { status: 503, message: 'Nobody can sign in at the moment. The operator of this service has to open it again. Please try later.' },
   /** The same for a device that is unknown, was taken away, or gave an answer that does not fit. */
   device_refused: { status: 401, message: 'This device cannot sign in here. If it is new or was replaced, sign in with a code by email and a setup code.' },
   setup_refused: { status: 401, message: 'This setup code does not work. Check it, or ask for a new one: each works for 24 hours, once, and not after five wrong tries.' },
