@@ -133,7 +133,7 @@ async function details(requestId, message = '') {
     const bytes = await call('readOfficeFile', { requestId, file, progress: progress => { download.feedback.textContent = progress; } });
     await verifyFile(bytes, bytes.byteLength, request.hashes[file]);
     saveBytes(bytes, fileName(request.title, file), file === 'proof' ? 'application/json' : 'application/pdf');
-    download.feedback.textContent = 'The file is complete and is being saved.';
+    download.feedback.textContent = 'The file is complete and is being saved.' + (window.parent === window ? '' : ' If it does not appear in your downloads, tell the people who look after this software.');
   }), file === 'sealed');
 
   if (request.status === 'in_progress') {

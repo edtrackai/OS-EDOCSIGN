@@ -25,6 +25,7 @@ LINK_KEY=$link_key
 WEBHOOK_ENCRYPTION_KEY=$webhook_key
 PROOF_SIGNING_KEY=$proof_key
 SMTP_FROM=signing@example.com
+OFFICE_FRAME_ORIGINS=http://localhost:4000
 ENV
 
 docker compose up -d --wait db

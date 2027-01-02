@@ -208,6 +208,65 @@ jobs:
       - if: always()
         run: docker compose down
 
+  office-browser:
+    name: office screens in ${{ matrix.browser }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      OFFICE_BROWSER: ${{ matrix.browser }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright-core install --with-deps "$OFFICE_BROWSER"
+      - name: Start local PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -qc "ALTER USER postgres PASSWORD 'postgres'"
+      - run: pnpm exec vitest run src/office/__tests__/browser.test.ts
+
+  office-container:
+    name: office screens from the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: bash scripts/compose-demo.sh
+      - name: Follow the README, then open the screens in Chrome
+        run: |
+          account_id=$(docker compose exec -T app node dist/index.js create-account "Example Ltd")
+          key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" sessions:create)
+          SIGNING_API_KEY=$(jq -er .plaintext <<< "$key_result")
+          export SIGNING_API_KEY
+          node examples/connect/server.mjs &
+          timeout 20 bash -c 'until curl --fail --silent --output /dev/null http://localhost:4000/; do sleep 0.5; done'
+          CHROME_EXECUTABLE=$(command -v google-chrome) node --input-type=module <<'JS'
+          import { chromium } from 'playwright-core';
+          const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECUTABLE });
+          const page = await browser.newPage();
+          await page.goto('http://localhost:4000/');
+          await page.getByRole('button', { name: 'Documents to sign' }).click();
+          await page.frameLocator('iframe').getByText('Example Ltd · Example User').waitFor({ timeout: 15000 });
+          await page.frameLocator('iframe').getByText('No documents yet.').waitFor({ timeout: 15000 });
+          await browser.close();
+          JS
+      - if: always()
+        run: docker compose down
+
   generated:
     name: generated ${{ matrix.kind }} seed ${{ matrix.seed }}
     runs-on: ubuntu-latest
@@ -426,7 +485,7 @@ jobs:
   ci:
     name: CI result
     if: always()
-    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, generated, histories, crash, load, load-proxy, old-browser, production, backup, server-proxy, pdf-campaign]
+    needs: [plan, static, test, test-extra, compose, browser, browser-detail, webkit, office-browser, office-container, generated, histories, crash, load, load-proxy, old-browser, production, backup, server-proxy, pdf-campaign]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

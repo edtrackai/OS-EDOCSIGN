@@ -92,6 +92,21 @@ node dist/cli/index.js verify dist/manual-download/sealed.pdf dist/manual-downlo
 
 The local HTTP key list is for this disposable trial; use a trusted HTTPS key list in production.
 
+### Try the office screens
+
+While the local trial is running, start the small example software that has the signing screens in its sidebar:
+
+```sh
+account_id=$(docker compose exec -T app node dist/index.js create-account "Example Ltd")
+key_result=$(docker compose exec -T app node dist/index.js create-key "$account_id" "Office screens" sessions:create)
+SIGNING_API_KEY=$(printf '%s' "$key_result" | node -e 'console.log(JSON.parse(require("node:fs").readFileSync(0,"utf8")).plaintext)')
+unset key_result
+export SIGNING_API_KEY
+node examples/connect/server.mjs
+```
+
+Open http://localhost:4000 and choose **Documents to sign**. The emails arrive in the mail catcher at http://localhost:8025. To put the screens into your own software, follow [Connect your software](docs/connect.md).
+
 ### Place boxes before sending
 
 With the same account key, create an unsent test request and a private placement session. The example uses the disposable PDF from the demo and the current sender confirmation version.

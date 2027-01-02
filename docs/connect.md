@@ -100,7 +100,9 @@ If you write this part yourself:
 
 - A link works **once** and for one minute. Get a new one each time the screens open. Do not store it, and do not put it in the page when the page is made.
 - When a session ends, the frame sends your page the message `{ type: 'osedocsign:session-ended' }`. Check both `event.source` and `event.origin` before you act on it, then open a new link.
-- If your page has a Content-Security-Policy, add the signing address to `frame-src`.
+- If your page has a Content-Security-Policy, add the signing address **and `blob:`** to `frame-src`, for example
+  `frame-src https://signing.example.com blob:`. Without `blob:` the screens open, but Firefox and Safari silently
+  refuse to save the finished files. Chrome does not show the problem, so test a download in Firefox too.
 - Your own page should not be frameable by others: send `Content-Security-Policy: frame-ancestors 'none'`.
 
 You can also open the link in a new tab instead of a frame. `OFFICE_FRAME_ORIGINS` is not needed then.
@@ -128,5 +130,6 @@ To fill and send documents without anybody using the screens, call the [HTTP API
 - [ ] The person and role come from your login, and a signed-out visitor gets no link.
 - [ ] Both your software and the signing service use https.
 - [ ] `OFFICE_FRAME_ORIGINS` lists only your own addresses.
+- [ ] A finished file can be downloaded from inside your page in Chrome, Firefox and Safari.
 - [ ] Sessions are ended when somebody signs out or loses access.
 - [ ] You have read [what is not included](../README.md#not-included-and-not-tested) and tried the whole journey with disposable documents.

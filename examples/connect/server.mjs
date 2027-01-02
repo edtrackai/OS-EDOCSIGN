@@ -25,7 +25,8 @@ export function exampleSoftware({ signingUrl, apiKey, signedInUser }) {
     const answer = (status, body, type = 'application/json') => {
       res.writeHead(status, { 'Content-Type': type + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
         // Your page must allow the frame, and should not let others frame it.
-        'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src ${new URL(signingUrl).origin}; frame-ancestors 'none'` });
+        // Without blob: Firefox and Safari silently refuse to save files from the frame.
+        'Content-Security-Policy': `default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src ${new URL(signingUrl).origin} blob:; frame-ancestors 'none'` });
       res.end(body);
     };
     try {

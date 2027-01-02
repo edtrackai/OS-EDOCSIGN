@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { chromium, type Frame, type Page } from 'playwright-core';
+import { chromium, firefox, webkit, type Frame, type Page } from 'playwright-core';
 import { expect, test } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { freePort, integration, until } from '../../__tests__/integration-fixture.js';
@@ -25,12 +25,16 @@ test.skipIf(!databaseUrl)('a person sends a document from inside other software 
   let user: SignedInUser | null = { person: { id: 'ann', name: 'Ann Sender', email: 'ann@example.com' } };
   const options = { signingUrl: f.config.baseUrl, apiKey, signedInUser: () => user };
   const servers = [exampleSoftware(options).listen(port, '127.0.0.1'), exampleSoftware(options).listen(strangerPort, '127.0.0.1')];
-  const browser = await chromium.launch({ ...(process.env.CHROME_EXECUTABLE ? { executablePath: process.env.CHROME_EXECUTABLE } : { channel: 'chrome' }), headless: true });
+  // OFFICE_BROWSER=firefox or webkit needs Playwright's own copy of that browser.
+  const other = { firefox, webkit }[process.env.OFFICE_BROWSER ?? ''];
+  const browser = await (other ? other.launch() : chromium.launch({ ...(process.env.CHROME_EXECUTABLE ? { executablePath: process.env.CHROME_EXECUTABLE } : { channel: 'chrome' }), headless: true }));
   const problems: string[] = [];
+  let opened = 0;
   const pdf = { name: 'Supply_agreement 2027.pdf', mimeType: 'application/pdf', buffer: Buffer.from(f.bytes) };
   async function software(at: number, width = 1280) {
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     page.setDefaultTimeout(8_000);
+    page.on('request', request => { if (request.url().endsWith('/office/session')) opened++; });
     page.on('pageerror', error => problems.push('error: ' + error.message));
     page.on('console', message => { if (message.type() === 'error') problems.push(message.text()); });
     await page.goto(`http://localhost:${at}/`);
@@ -126,7 +130,9 @@ test.skipIf(!databaseUrl)('a person sends a document from inside other software 
     expect(await manager.evaluate('document.documentElement.scrollWidth - document.documentElement.clientWidth')).toBeLessThanOrEqual(0);
 
     // The sessions are ended. The page says so, and the software offers to open it again.
-    expect(problems).toEqual(['Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)', 'Failed to load resource: the server responded with a status of 400 (Bad Request)']);
+    // Only the two refusals above may show in the console. Firefox does not report those.
+    const refusals = ['Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)', 'Failed to load resource: the server responded with a status of 400 (Bad Request)'];
+    expect(problems).toEqual(process.env.OFFICE_BROWSER === 'firefox' ? [] : refusals);
     problems.length = 0;
     await fetch(f.config.baseUrl + '/v1/office-sessions/end', { method: 'POST', headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' }, body: '{"personId":"bob"}' });
     const bobPage = bob.page();
@@ -137,9 +143,13 @@ test.skipIf(!databaseUrl)('a person sends a document from inside other software 
     problems.length = 0;
 
     // Software that is not on the list gets an empty frame.
+    const before = opened;
+    expect(before).toBeGreaterThanOrEqual(4);
     const stranger = await software(strangerPort);
     await until(() => problems.find(problem => problem.includes('frame-ancestors')));
-    expect(stranger.frames().some(frame => frame.url().startsWith(f.config.baseUrl))).toBe(false);
+    await stranger.waitForTimeout(500);
+    // The page never ran: its one-time code was not used.
+    expect(opened).toBe(before);
   } catch (error) {
     if (shots) for (const [index, page] of browser.contexts().flatMap(context => context.pages()).entries()) {
       writeFileSync(`${shots}/failure-${index}.txt`, (await Promise.all(page.frames().map(frame => frame.evaluate('document.body.innerText').catch(() => '')))).join('\n-----\n'));
