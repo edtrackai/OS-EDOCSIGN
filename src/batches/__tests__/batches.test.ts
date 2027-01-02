@@ -325,3 +325,25 @@ test.skipIf(!databaseUrl)('what was checked is not sent with a template that was
     await expect(look()).rejects.toMatchObject({ code: 'not_found' });
   } finally { await f.close(); }
 }, 60_000);
+
+test.skipIf(!databaseUrl)('a document whose email could not be delivered is not sent again either, when the same went out with another table since', async () => {
+  const f = await batchFixture();
+  try {
+    const olga = f.person('olga'), emails = (n: number) => f.mail.filter(({ to }) => to.email === `tenant${n}@example.com`).length, work = () => f.work(['send_batch_row', 'invite_signer']);
+    f.refuseMail(true);
+    const first = await f.run(olga, f.rows(2)), goOn = (evenIfSentBefore = false) => f.batches.continue(olga, first.id, { confirmedBy: 'Olga Office', evenIfSentBefore }, origin);
+    await work();
+    // As after the last of many tries.
+    await f.query("UPDATE esign.jobs SET failed=true WHERE data->>'kind'='invite_signer'");
+    f.refuseMail(false); f.advance(1000);
+    await f.run(olga, [f.row(1)]); await work();
+    const view = async () => (await f.batches.getForOffice(olga, first.id)).rows.map(({ status, undelivered, sentBefore }) => [status, undelivered, sentBefore !== null]);
+    expect([await view(), emails(1), emails(2)]).toEqual([[['sent', true, true], ['sent', true, false]], 1, 0]);
+    await goOn(); await work();
+    expect([await view(), emails(1), emails(2)]).toEqual([[['sent', true, true], ['sent', false, false]], 1, 1]);
+    await expect(goOn()).rejects.toMatchObject({ code: 'invalid_state' });
+    await goOn(true); await work();
+    expect([await view(), emails(1), emails(2)]).toEqual([[['sent', false, false], ['sent', false, false]], 2, 1]);
+    expect(await f.made(first.id)).toEqual([1, 2]);
+  } finally { await f.close(); }
+}, 60_000);

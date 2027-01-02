@@ -323,7 +323,7 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
         let line = lines.get(each.row);
         if (!line) { const item = element('li', undefined, items); line = { item, name: element('div', undefined, item), state: element('p', '', item) }; lines.set(each.row, line); }
         const state = stateOf(each, now.batch.status === 'running'), name = each.row + '. ' + (each.names.join(', ') || 'Deleted'), words = stateName(state) + (state === 'in_progress' && each.names.length > 1 ? ' · ' + each.signed + ' of ' + each.names.length + ' signed' : '') +
-          (state === 'unsent' ? ' · ' + (each.sentBefore ? 'The same went out with another table on ' + localTime(each.sentBefore) : whyNot(each)) : ''), link = each.requestStatus ? each.requestId : null;
+          (each.sentBefore ? ' · The same went out with another table on ' + localTime(each.sentBefore) : state === 'unsent' ? ' · ' + whyNot(each) : ''), link = each.requestStatus ? each.requestId : null;
         if (line.shape !== name + link) { line.shape = name + link; const focused = line.name.contains(document.activeElement); line.name.replaceChildren(); if (link) { const open = button(name, line.name, () => details(link)); if (focused) open.focus(); } else element('strong', name, line.name); }
         if (line.state.textContent !== words) line.state.textContent = words;
         line.item.hidden = Boolean(show && show !== state);

@@ -181,8 +181,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
       // As in `confirm`. Somebody may have sent the rest with another table, while this one was stopped.
       await tx.assertBatchStart(BATCH_LIMITS.running);
       const left = evenIfSentBefore ? [] : await findSentSince(tx, caller, batch);
-      await tx.retryBatchRows(id, now());
-      for (const { row } of left) await tx.endBatchRow(id, row, { state: 'failed', reason: 'sent_before' }, now());
+      await tx.retryBatchRows(id, now(), left.map(({ row }) => row));
       if (await tx.nextBatchRow(id) === null) throw refuse(left.length ? 'The documents that are left went out with another table since. Nothing was sent now.' : 'Everything that can be sent was sent.', 'rows', 'invalid_state');
       return start(tx, batch, 'continued', caller, confirmedBy, origin);
     }),

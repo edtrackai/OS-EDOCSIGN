@@ -120,18 +120,21 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       for (const { state, count } of (await q('SELECT state,count(*)::integer AS count FROM esign.batch_rows WHERE batch_id=$1 GROUP BY state', [batchId])).rows) counts[state as BatchRowState] = count;
       return counts;
     },
-    async retryBatchRows(batchId, now) {
+    async retryBatchRows(batchId, now, leftOut = []) {
+      // One that is left out says why, unless its document exists and only the email did not arrive.
+      await q("UPDATE esign.batch_rows SET state='failed',reason='sent_before',changed_at=$2 WHERE batch_id=$1 AND row=ANY($3::integer[]) AND state<>'sent'", [batchId, now, leftOut]);
       // While its email is still being tried, nobody has to do anything.
-      return (await q(`UPDATE esign.batch_rows r SET state='waiting',reason=NULL,changed_at=$2 WHERE batch_id=$1 AND (
+      return (await q(`UPDATE esign.batch_rows r SET state='waiting',reason=NULL,changed_at=$2 WHERE batch_id=$1 AND row<>ALL($3::integer[]) AND (
         state='failed' AND (data IS NOT NULL OR request_id IS NOT NULL)
-        OR state='sent' AND EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND ${undelivered}))`, [batchId, now])).rowCount ?? 0;
+        OR state='sent' AND EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND ${undelivered}))`, [batchId, now, leftOut])).rowCount ?? 0;
     },
     async emailsUsed(day, addresses) {
       const names = new Map(addresses.map(address => [createHash('sha256').update(address.toLowerCase()).digest('hex'), address.toLowerCase()]));
       const hits = new Map((await q('SELECT recipient,hits FROM esign.email_allowances WHERE day=$1 AND recipient=ANY($2::text[])', [day, ['', 'batches', 'reminders', ...names.keys()]])).rows.map(row => [row.recipient as string, row.hits as number]));
       return { account: hits.get('') ?? 0, batches: hits.get('batches') ?? 0, reminders: hits.get('reminders') ?? 0, addresses: new Map([...names].map(([name, address]) => [address, hits.get(name) ?? 0])) };
     },
-    async listFingerprints(batchId) { return (await q("SELECT row,fingerprint FROM esign.batch_rows WHERE batch_id=$1 AND state<>'sent' AND request_id IS NULL AND fingerprint IS NOT NULL ORDER BY row", [batchId])).rows as { row: number; fingerprint: string }[]; },
+    async listFingerprints(batchId) { return (await q(`SELECT row,fingerprint FROM esign.batch_rows r WHERE batch_id=$1 AND fingerprint IS NOT NULL
+      AND (state<>'sent' OR EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND ${undelivered})) ORDER BY row`, [batchId])).rows as { row: number; fingerprint: string }[]; },
     async findSentRows(fingerprints, since, personId, exceptBatchId) {
       return (await q(`SELECT r.fingerprint,max(r.changed_at) AS at FROM esign.batch_rows r JOIN esign.batches x ON x.account_id=r.account_id AND x.id=r.batch_id
         WHERE r.fingerprint=ANY($1::text[]) AND (r.state='sent' AND r.changed_at>=$2 OR r.state='waiting' AND x.data->>'state'='running') AND ($3::text IS NULL OR x.data->'preparedBy'->'person'->>'id'=$3) AND x.id IS DISTINCT FROM $4 GROUP BY r.fingerprint`, [fingerprints, since, personId ?? null, exceptBatchId ?? null]))

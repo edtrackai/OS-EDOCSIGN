@@ -83,12 +83,12 @@ export interface BatchTx {
   listBatches(query: { personId?: string; cursor?: string; limit: number }): Promise<{ batch: StoredBatch; counts: Record<BatchRowState, number> }[]>;
   listOfficeBatchRows(batchId: string): Promise<OfficeBatchRow[]>;
   /** Rows that failed wait again, and so do those whose invitation no mail server ever accepted. Returns how many. */
-  retryBatchRows(batchId: string, now: string): Promise<number>;
+  retryBatchRows(batchId: string, now: string, leftOut?: readonly number[]): Promise<number>;
   /** What was used of the allowances of that day. */
   emailsUsed(day: string, addresses: readonly string[]): Promise<EmailsUsed>;
   /** Rows with one of these fingerprints that were sent since then or are in a running batch. Only in batches of this person, when one is named, and not in `exceptBatchId`. */
   findSentRows(fingerprints: readonly string[], since: string, personId?: string, exceptBatchId?: string): Promise<{ fingerprint: string; at: string }[]>;
-  /** Of the rows that never went out. */
+  /** Of the rows that never went out, or whose email could not be delivered. */
   listFingerprints(batchId: string): Promise<{ row: number; fingerprint: string }[]>;
 }
 
@@ -136,7 +136,7 @@ export interface OfficeBatchRow {
   signed: number;
   /** No mail server took the invitation, and the service does not try any more. "Send again" does. */
   undelivered: boolean;
-  /** When these people got the same texts with another table since this one was checked. Null for a row that went out, and while the batch is sending. */
+  /** When these people got the same texts with another table since this one was checked. Null for a row that went out with an email that arrived, and while the batch is sending. */
   sentBefore: string | null;
   /** Only of a row that failed, so that it can be corrected and given again. */
   content: BatchRowContent | null;
