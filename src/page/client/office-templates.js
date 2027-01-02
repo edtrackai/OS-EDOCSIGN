@@ -1,5 +1,6 @@
 import { button, content, control, element, status } from './dom.js';
 import { readTab, writeTab } from './session.js';
+import { asksSomething, closeBoxes } from './inputs.js';
 import { blankBoxes, blankKinds, blankPeople, blanksFrom, describeBlanks, describeBoxes, localTime, officeMessage, orderOf, roleBoxes, rolesFrom, splitBoxes, titleFrom, turnsOf } from './office-logic.js';
 
 /**
@@ -236,7 +237,9 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     const choices = element('div', undefined, element('section', undefined, content)); choices.className = 'actions';
     if (complete(draft) && !draft.look) button('Keep the boxes as they are', choices, () => review(draft), true);
     button('Put boxes on the document', choices, () => placeBoxes(draft), !complete(draft) || draft.look);
-    button('Add a signature page at the end', choices, () => { draft.placement = { mode: 'signature_page' }; if (draft.blanks.length) placeBoxes(draft, true); else review(draft); });
+    // A page at the end would silently take away what the signers are asked for.
+    if (asksSomething(draft.placement)) element('p', 'The signers fill something in on this document, so they also sign in boxes. Delete those boxes first if you want a signature page instead.', choices);
+    else button('Add a signature page at the end', choices, () => { draft.placement = { mode: 'signature_page' }; if (draft.blanks.length) placeBoxes(draft, true); else review(draft); });
     button('Back to the details', choices, () => form(draft));
   }
   /** With `atEnd`, only the blanks get boxes. */
@@ -248,13 +251,14 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
       // The placing page knows people. Here each role stands in for one, and the boxes stay in this page.
       const people = [...(atEnd ? [] : draft.roles.map(role => ({ id: role.key, key: role.key, name: role.label, order: role.order }))), ...blankPeople(draft.blanks)];
       const placed = () => [...(draft.placement.mode === 'fields' ? draft.placement.fields : []), ...blankBoxes(draft.blanks)];
+      const asked = draft.placement.inputs?.map(input => ({ ...input, signerId: input.signer }));
       const view = () => ({ revision: 0, title: draft.title, signers: people, pages: draft.pages, expiresAt: null,
-        placement: placed().length ? { mode: 'fields', fields: placed().map((box, index) => ({ ...box, id: String(index), signerId: box.signer })) } : { mode: 'signature_page' } });
+        placement: placed().length ? { mode: 'fields', fields: placed().map((box, index) => ({ ...box, id: String(index), signerId: box.signer })), ...(asked ? { inputs: asked } : {}) } : { mode: 'signature_page' } });
       return placement(async (name, body) => {
         if (name === 'openPlacement') return view();
         if (name === 'readPlacementDocument') return call('readOfficeDocument', { documentId: draft.documentId, progress: message => { status.textContent = message; } });
         if (name === 'keepPlacement') return call('openOffice');
-        Object.assign(draft, splitBoxes(body.placement.fields, draft.blanks), { look: false });
+        Object.assign(draft, splitBoxes(body.placement, draft.blanks), { look: false });
         return view();
       }, { key: tab, active: alive, intro: atEnd ? 'Choose where each text is printed. People sign on a page at the end.' : 'Choose where each role signs' + (draft.blanks.length ? ' and where each text is printed.' : '.') + ' The people are filled in later, for each document.' + (draft.blanks.length ? ' Put the bottom edge of a text on its dotted line.' : ''), saved: () => { if (alive()) return review(draft); } });
     }, () => placeBoxes(draft, atEnd));
@@ -263,9 +267,9 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     leaving(() => {
       opened.dispose();
       // Boxes that were not saved yet stay with the template that was started.
-      const fields = readTab('placement:' + tab)?.fields;
+      const { fields, asks = {} } = readTab('placement:' + tab) ?? {};
       writeTab('placement:' + tab, null);
-      if (fields?.length) Object.assign(draft, splitBoxes(fields, draft.blanks));
+      if (fields?.length) Object.assign(draft, splitBoxes(closeBoxes(fields, asks).placement, draft.blanks));
     });
     const back = element('div', undefined, content); back.className = 'actions';
     button('Back', back, () => where(draft));

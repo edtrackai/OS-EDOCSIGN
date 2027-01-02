@@ -1,4 +1,5 @@
 import { errorMessage } from './logic.js';
+import { keyFrom, inputKinds } from './inputs.js';
 
 export const statusNames = {
   draft: 'Not sent yet', in_progress: 'Waiting for signatures', completing: 'Preparing the signed files',
@@ -54,12 +55,6 @@ export function rolesFrom(rows, turns, taken = []) {
     return { key, label: row.label.trim(), order: orders[index] };
   });
 }
-function keyFrom(label, kind, used) {
-  const base = label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 50) || kind;
-  let key;
-  for (let n = 1; !key || used.has(key); n++) key = n === 1 && base !== kind ? base : base + n;
-  return key;
-}
 export const blankKinds = { text: 'One line of text', lines: 'Text with several lines', date: 'A date', money: 'An amount of money' };
 /** The blanks of a template. As with a role, the key comes from the name when a blank is new. */
 export function blanksFrom(rows, taken = []) {
@@ -75,9 +70,9 @@ const blankPerson = 'blank:';
 export const blankPeople = blanks => blanks.map(({ key, label, size }, index) => ({ id: blankPerson + key, key: blankPerson + key, name: label, order: 100 + index, blank: size }));
 export const blankBoxes = blanks => blanks.flatMap(({ key, boxes }) => boxes.map(box => ({ ...box, type: 'blank', signer: blankPerson + key })));
 /** Takes what the box editor has apart again. */
-export function splitBoxes(fields, blanks) {
+export function splitBoxes({ fields, inputs }, blanks) {
   const own = fields.filter(box => !box.signer?.startsWith(blankPerson));
-  return { placement: own.length ? { mode: 'fields', fields: own } : { mode: 'signature_page' },
+  return { placement: own.length ? { mode: 'fields', fields: own, ...(inputs?.length ? { inputs } : {}) } : { mode: 'signature_page' },
     blanks: blanks.map(blank => ({ ...blank, boxes: fields.filter(box => box.signer === blankPerson + blank.key).map(({ page, x, y, width, height }) => ({ page, x, y, width, height })) })) };
 }
 export const describeBlanks = blanks => blanks.map(({ label, kind, required, symbol, boxes }) => label + ': ' + blankKinds[kind].toLowerCase() + (symbol ? ' in ' + symbol : '') +
@@ -85,7 +80,8 @@ export const describeBlanks = blanks => blanks.map(({ label, kind, required, sym
 /** The boxes of the roles that are still there. */
 export function roleBoxes(placement, roles) {
   const fields = placement.mode === 'fields' ? placement.fields.filter(box => roles.some(role => role.key === box.signer)) : [];
-  return fields.length ? { mode: 'fields', fields } : { mode: 'signature_page' };
+  const inputs = placement.mode === 'fields' ? (placement.inputs ?? []).filter(input => roles.some(role => role.key === input.signer)) : [];
+  return fields.length ? { mode: 'fields', fields, ...(inputs.length ? { inputs } : {}) } : { mode: 'signature_page' };
 }
 /** Who signs when a template is used. The rows of the roles come first, in the order of the template. */
 export function templatePeople(roles, rows) {
@@ -122,9 +118,9 @@ export function signersFrom(rows, turns, taken = []) {
 }
 /** The boxes of the people who are still there, by key. */
 export function carryBoxes(placement, before, now) {
-  if (placement.mode !== 'fields') return [];
-  return placement.fields.map(({ id, signerId, ...box }) => ({ ...box, signer: before.find(signer => signer.id === signerId)?.key }))
-    .filter(box => now.some(signer => signer.key === box.signer));
+  if (placement.mode !== 'fields') return placement;
+  const carry = boxes => boxes.map(({ id, signerId, ...box }) => ({ ...box, signer: before.find(signer => signer.id === signerId)?.key }));
+  return roleBoxes({ mode: 'fields', fields: carry(placement.fields), inputs: carry(placement.inputs ?? []) }, now);
 }
 export function titleFrom(filename) {
   return filename.replace(/\.pdf$/i, '').replace(/[_\s]+/g, ' ').trim().slice(0, 200);
@@ -138,8 +134,9 @@ export function fileName(title, file) {
 export function describeBoxes(placement, signers) {
   if (placement.mode !== 'fields') return [];
   const whose = field => { const owner = signers.find(each => field.signerId ? each.id === field.signerId : each.key === field.signer); return owner?.name ?? owner?.label ?? 'Unknown'; };
-  return placement.fields.map((field, index) => 'Box ' + (index + 1) + ': ' + whose(field) +
-    ' – ' + field.type + ', page ' + field.page);
+  return [...placement.fields.map((field, index) => 'Box ' + (index + 1) + ': ' + whose(field) + ' – ' + field.type + ', page ' + field.page),
+    ...(placement.inputs ?? []).map(input => whose(input) + ' fills in “' + input.label + '” – ' + inputKinds[input.kind].toLowerCase() + (input.symbol ? ' in ' + input.symbol : '') +
+      (!input.required ? ', can stay empty' : input.kind === 'checkbox' ? ', has to be ticked' : ', has to be filled in') + ', page ' + [...new Set(input.boxes.map(box => box.page))].join(', '))];
 }
 
 const labels = { title: 'Title', message: 'Message', senderName: 'Sender', expiresInDays: 'Days to sign', documentId: 'Document' };

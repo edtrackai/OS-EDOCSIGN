@@ -1,0 +1,16 @@
+import type { InputFieldInput, InputKind, PageInfo, Placement, PlacementInput } from '../../contract/index.js';
+export type FlatBox = { type: string; signer: string; page: number; x: number; y: number; width: number; height: number; ask?: string };
+export type Ask = Omit<InputFieldInput, 'signer' | 'boxes' | 'key'> & { key?: string };
+type Owned = { signer?: string; signerId?: string };
+export const inputKinds: Record<InputKind, string>;
+export const boxTypes: [string, string][];
+export function startSize(type: string): { width: number; height: number };
+export function newAsk(kind: InputKind): Ask;
+export function keyFrom(label: string, kind: string, used: Set<string>): string;
+export function openBoxes(placement: PlacementInput | Placement, keyOf?: (box: Owned) => string | undefined): { fields: FlatBox[]; asks: Record<string, Ask> };
+export function closeBoxes(flat: FlatBox[], asks: Record<string, Ask>): { placement: PlacementInput; at(path: string): string };
+export function asksSomething(placement: PlacementInput | Placement | undefined): boolean;
+export function boxName(box: FlatBox, asks: Record<string, Ask>): string;
+export function onEveryPage(box: FlatBox, pages: PageInfo[], fields: FlatBox[], most: number): { added: FlatBox[]; skipped: number[] };
+export function answerLength(text: string): number;
+export function describeAnswer(answer: string | boolean): string;

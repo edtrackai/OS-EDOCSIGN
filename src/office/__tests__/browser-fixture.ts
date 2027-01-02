@@ -52,7 +52,7 @@ export async function officeBrowser() {
     await box.getByLabel('Email address').fill(person[1]);
   }
   return {
-    f, client, apiKey, port, strangerPort, state, record, software, screens, fill, shot,
+    f, browser, client, apiKey, port, strangerPort, state, record, software, screens, fill, shot,
     pdf: { name: 'Supply_agreement 2027.pdf', mimeType: 'application/pdf', buffer: Buffer.from(f.bytes) },
     /** Fills the form and stops at the last screen. */
     async draft(frame: Frame, title: string, email = 'ada@example.com') {

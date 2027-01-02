@@ -37,8 +37,8 @@ test('blanks get keys for software, and go through the box editor and back uncha
   // A role and a blank can have the same key.
   const blanks = [{ key: 'rent', ...row('Rent', { kind: 'money', symbol: '£' }), boxes: [place, { ...place, page: 3 }] }, { key: 'note', ...row('Note', { required: false }), boxes: [{ ...place, y: 50 }] }];
   expect(blankPeople(blanks).map(each => each.blank)).toEqual([11, 11]);
-  expect(splitBoxes([sign, ...blankBoxes(blanks)], blanks)).toEqual({ placement: { mode: 'fields', fields: [sign] }, blanks });
-  expect(splitBoxes(blankBoxes(blanks), blanks).placement).toEqual({ mode: 'signature_page' });
+  expect(splitBoxes({ fields: [sign, ...blankBoxes(blanks)] }, blanks)).toEqual({ placement: { mode: 'fields', fields: [sign] }, blanks });
+  expect(splitBoxes({ fields: blankBoxes(blanks) }, blanks).placement).toEqual({ mode: 'signature_page' });
   expect(describeBlanks(blanks)).toEqual(['Rent: an amount of money in £, has to be filled in – page 1, 3', 'Note: one line of text, can stay empty – page 1']);
 });
 test('people are matched to the roles by row, and a refusal is shown at the right person', () => {
@@ -64,8 +64,14 @@ test('a person keeps their key when moved, and a new person never gets the key o
   expect(named([cat, ben])).toEqual([['person3', 'Cat', 1], ['person2', 'Ben', 2]]);
   const field = (id: string, signerId: string, x: number) => ({ id, signerId, type: 'signature' as const, page: 1, x, y: 0, width: 100, height: 40 });
   const placement = { mode: 'fields' as const, fields: [field('fld_1', 'sgn_1', 10), field('fld_2', 'sgn_2', 20)] };
-  expect(carryBoxes(placement, before, [{ key: 'person3' }, { key: 'person2' }])).toEqual([{ signer: 'person2', type: 'signature', page: 1, x: 20, y: 0, width: 100, height: 40 }]);
-  expect(carryBoxes({ mode: 'signature_page' }, before, before)).toEqual([]);
+  expect(carryBoxes(placement, before, [{ key: 'person3' }, { key: 'person2' }])).toEqual({ mode: 'fields', fields: [{ signer: 'person2', type: 'signature', page: 1, x: 20, y: 0, width: 100, height: 40 }] });
+  expect(carryBoxes({ mode: 'signature_page' }, before, before)).toEqual({ mode: 'signature_page' });
+  // What signers fill in goes along with the people who are still there.
+  const ask = (signerId: string, label: string) => ({ signerId, key: 'pets', label, kind: 'text' as const, required: true, size: 11, boxes: [{ page: 2, x: 0, y: 0, width: 100, height: 20 }] });
+  const asked = { ...placement, inputs: [ask('sgn_1', 'Pets'), ask('sgn_2', 'Cars')] };
+  const { signerId: _, ...cars } = ask('', 'Cars');
+  expect(carryBoxes(asked, before, [{ key: 'person2' }])).toMatchObject({ inputs: [{ signer: 'person2', ...cars }] });
+  expect(describeBoxes(asked, [{ id: 'sgn_1', name: 'Ada' }, { id: 'sgn_2', name: 'Ben' }]).slice(2)).toEqual(['Ada fills in “Pets” – one line of text, has to be filled in, page 2', 'Ben fills in “Cars” – one line of text, has to be filled in, page 2']);
 });
 test('titles and file names are safe to use', () => {
   expect(titleFrom('Supply_agreement  2027.PDF')).toBe('Supply agreement 2027');

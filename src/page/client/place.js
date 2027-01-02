@@ -3,14 +3,15 @@ import { verifiedDocument,viewer } from './document.js';
 import { fitBox,boxMinimum,point,dragBox,errorMessage,singleAction,overlappingBoxes,freeBox,printableTime } from './logic.js';
 import { readTab,writeTab } from './session.js';
 import { placementIssues } from './form-issues.js';
+import { boxName, boxTypes, closeBoxes, newAsk, onEveryPage, openBoxes, startSize } from './inputs.js';
 
 /**
  * The private placing link opens this on its own. The office screens pass `key` (where the unsaved
  * boxes are kept), `active` (false once the person went elsewhere), `saved` (what to do next) and
- * `start` (boxes to begin with when none are saved yet). `intro` is the first line on the screen.
+ * `start` (a placement to begin with when no boxes are saved yet). `intro` is the first line on the screen.
  * In a template, a blank that gets filled in stands among the signers, marked with its text size as `blank`.
  */
-export async function placement(call,{key=location.pathname,active=()=>true,saved,start=[],intro='Choose where each person will sign. Check the presented copy before sending.'}={}){
+export async function placement(call,{key=location.pathname,active=()=>true,saved,start,intro='Choose where each person will sign. Check the presented copy before sending.'}={}){
   const view=await call('openPlacement'),{pages}=view;
   let signers=view.signers,revision=view.revision,conflict=null;
   // PlacementView intentionally carries no document hash. Signing verifies the
@@ -25,10 +26,11 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const draftKey='placement:'+key;
   let fingerprint=JSON.stringify([pages,signers.map(p=>p.key)]);
   const draft=readTab(draftKey);
-  function savedFields(value){return value.placement.mode==='fields'?value.placement.fields.map(({signerId,id,...box})=>({...box,signer:value.signers.find(p=>p.id===signerId)?.key})):[];}
+  const savedBoxes=value=>openBoxes(value.placement,box=>value.signers.find(p=>p.id===box.signerId)?.key);
   const restored=Array.isArray(draft?.fields)&&(draft.fingerprint===fingerprint||draft.pages===JSON.stringify(pages));
-  const begin=!restored&&view.placement.mode!=='fields'&&start.length>0;
-  const fields=restored?draft.fields:begin?start:savedFields(view);
+  const begin=!restored&&view.placement.mode!=='fields'&&start?.mode==='fields';
+  // Each box of an input stands in `fields`, and `asks` has what it asks.
+  let {fields,asks={}}=restored?draft:begin?openBoxes(start):savedBoxes(view);
   if(begin)element('p','The boxes you already placed are here. Add a signature box for everybody who has none, then save.',content);
   if(restored){revision=Number.isInteger(draft.revision)?draft.revision:-1;element('p','Your draft boxes were restored from this tab.',content);}
   let selected=null,ready=false,busy=false,finished=false,lastUse=Date.now();
@@ -41,7 +43,7 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const signer=control(panel,filling?'Who signs, or what is filled in':'Signer','select');
   function signerOptions(){signer.replaceChildren();for(const p of signers){const option=element('option',p.name,signer);option.value=p.key;}chosen();}
   const type=control(panel,'Box type','select');
-  for(const value of ['signature','name','date']){const option=element('option',value,type);option.value=value;}
+  for(const [value,label] of boxTypes){const option=element('option',label,type);option.value=value;}
   const blankOf=key=>signers.find(p=>p.key===key)?.blank;
   // A blank has only one kind of box.
   function chosen(){type.parentElement.hidden=Boolean(blankOf(signer.value));}
@@ -51,11 +53,12 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     if(busy||conflict||!ready||fields.length>=200)return;
     confirmCoordinates();
     const page=doc.current;
-    const size=blankOf(signer.value);
-    const box=freeBox({signer:signer.value,...(size?{type:'blank',width:200,height:Math.ceil(size*1.6)}:{type:type.value,width:120,height:36}),page,x:12,y:12},pages[page-1],fields,doc.visible());
+    const size=blankOf(signer.value),kind=type.value.startsWith('ask:')?type.value.slice(4):null;
+    const box=freeBox({signer:signer.value,...(size?{type:'blank',width:200,height:Math.ceil(size*1.6)}:{type:!kind?type.value:kind==='checkbox'?kind:'answer',...startSize(type.value)}),page,x:12,y:12},pages[page-1],fields,doc.visible());
     if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
-    serviceIssues=[];fields.push(box);selected=box;refresh(true);
-    if(event?.detail===0)coordinates.x.focus();
+    if(kind&&!size){let n=Object.keys(asks).length;do{n++;}while(asks['ask'+n]);box.ask='ask'+n;asks[box.ask]=newAsk(kind);}
+    serviceIssues=[];feedback.textContent='';fields.push(box);selected=box;refresh(true);
+    if(box.ask)question.label.focus();else if(event?.detail===0)coordinates.x.focus();
   });
   const list=control(panel,'Choose a box to edit','select');
   list.addEventListener('change',async()=>{
@@ -64,7 +67,36 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     selected=next;refresh(true);
     if(selected)await doc.show(selected.page);
   });
-  const editor=element('div',undefined,panel),selection=element('p','',editor),grid=element('div',undefined,editor);
+  const editor=element('div',undefined,panel),selection=element('p','',editor);
+  // What a box asks. All boxes of the same answer share it.
+  const asking=element('div',undefined,editor),question={};
+  question.label=control(asking,'What do you ask? The signer sees this, for example: Which pets do you have?');question.label.maxLength=200;
+  const details=element('div',undefined,asking);details.className='grid';
+  question.symbol=control(details,'Sign in front of the amount, for example £');question.symbol.maxLength=5;
+  question.maxLength=control(details,'Longest text, in letters','input','number');question.maxLength.min='1';question.maxLength.max='10000';
+  question.size=control(details,'Size of the letters (6 to 24 points)','input','number');question.size.min='6';question.size.max='24';question.size.step='any';
+  const requiredLabel=element('label',undefined,asking);question.required=element('input',undefined,requiredLabel);question.required.type='checkbox';
+  const requiredText=element('span','',requiredLabel);
+  const askOf=box=>box?.ask===undefined?undefined:asks[box.ask];
+  function keepQuestion(){
+    const ask=askOf(selected);if(!ask||busy||conflict)return;
+    ask.label=question.label.value;ask.required=question.required.checked;
+    for(const name of ['size','maxLength'])if(!question[name].parentElement.hidden&&Number.isFinite(question[name].valueAsNumber))ask[name]=question[name].valueAsNumber;
+    if(ask.kind==='money'){if(question.symbol.value.trim())ask.symbol=question.symbol.value.trim();else delete ask.symbol;}
+    serviceIssues=[];refresh();
+  }
+  for(const field of Object.values(question))field.addEventListener(field.type==='checkbox'?'change':'input',keepQuestion);
+  function showQuestion(again){
+    const ask=askOf(selected);asking.hidden=!ask;if(!ask)return;
+    const shown={label:true,required:true,size:ask.kind!=='checkbox',maxLength:ask.kind==='text'||ask.kind==='lines',symbol:ask.kind==='money'};
+    for(const [name,field] of Object.entries(question)){
+      field.parentElement.hidden=!shown[name];field.disabled=busy||Boolean(conflict);
+      if(name==='required')field.checked=ask.required;
+      else if(again||document.activeElement!==field)field.value=ask[name]??(name==='maxLength'?(ask.kind==='text'?200:1000):'');
+    }
+    requiredText.textContent=ask.kind==='checkbox'?'Has to be ticked':'Has to be filled in';
+  }
+  const grid=element('div',undefined,editor);
   grid.className='grid';
   const fieldIssue=element('p','',editor);fieldIssue.id='placement-field-issue';fieldIssue.setAttribute('role','status');
   let serviceIssues=[];
@@ -91,7 +123,24 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     feedback.textContent=adjusted?'The box was adjusted to fit the page and allowed sizes. Check the values.':'';
     return !adjusted;
   }
-  button('Delete box',editor,()=>{if(!busy&&selected){serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;refresh(true);list.focus();}});
+  const tools=element('div',undefined,editor);tools.className='actions';
+  const again=button('Same answer in another place',tools,()=>{
+    if(busy||conflict||!ready||!selected||fields.length>=200)return;
+    const page=doc.current,box=freeBox({...selected,page,x:12,y:12},pages[page-1],fields,doc.visible());
+    if(!box){feedback.textContent='No free visible space. Scroll or zoom out, resize a box, or choose another page.';feedback.focus();return;}
+    serviceIssues=[];fields.push(box);selected=box;refresh(true);
+  });
+  const everywhere=button('Copy to every page',tools,()=>{
+    if(busy||conflict||!selected)return;
+    const {added,skipped}=onEveryPage(selected,pages,fields,200);
+    serviceIssues=[];fields.push(...added);refresh(true);
+    feedback.textContent=(added.length?'Copied to '+added.length+(added.length===1?' page.':' pages.'):'Nothing was copied.')+(skipped.length?' Not on page '+skipped.join(', ')+', because another box stands there or it does not fit.':'');
+  });
+  button('Delete box',tools,()=>{if(!busy&&selected){
+    const {ask}=selected;serviceIssues=[];fields.splice(fields.indexOf(selected),1);selected=null;
+    if(ask&&!fields.some(box=>box.ask===ask))delete asks[ask];
+    refresh(true);list.focus();
+  }});
   const overlap=element('p','',panel);overlap.setAttribute('role','status');
   const feedback=element('p','',panel);feedback.className='transcript';feedback.setAttribute('role','alert');feedback.tabIndex=-1;
   const comparison=element('section',undefined,content);comparison.hidden=true;
@@ -103,16 +152,16 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   function showComparison(latest){
     conflict=latest;comparison.hidden=false;panel.inert=true;refresh(true);
     savedList.replaceChildren();draftList.replaceChildren();
-    function describeList(parent,boxes,people){
+    function describeList(parent,{fields:boxes,asks},people){
       if(!boxes.length)element('li','No placed boxes.',parent);
-      for(const [i,box] of boxes.entries())element('li','Box '+(i+1)+', '+(people.find(p=>p.key===box.signer)?.name??box.signer)+' – '+box.type+' – page '+box.page+', left '+box.x+', top '+box.y+', width '+box.width+', height '+box.height+' points.',parent);
+      for(const [i,box] of boxes.entries())element('li','Box '+(i+1)+', '+(people.find(p=>p.key===box.signer)?.name??box.signer)+' – '+boxName(box,asks)+' – page '+box.page+', left '+box.x+', top '+box.y+', width '+box.width+', height '+box.height+' points.',parent);
     }
-    describeList(savedList,savedFields(latest),latest.signers);describeList(draftList,fields,signers);compareHeading.focus();
+    describeList(savedList,savedBoxes(latest),latest.signers);describeList(draftList,{fields,asks},signers);compareHeading.focus();
   }
   function chooseVersion(takeSaved){
     if(!conflict)return;const latest=conflict;conflict=null;comparison.hidden=true;panel.inert=false;
     revision=latest.revision;signers=latest.signers;fingerprint=JSON.stringify([pages,signers.map(p=>p.key)]);signerOptions();expiry(latest.expiresAt);
-    if(takeSaved){fields.splice(0,fields.length,...savedFields(latest));selected=null;}
+    if(takeSaved){({fields,asks}=savedBoxes(latest));selected=null;}
     refresh(true);save.focus();if(!takeSaved)void saveBoxes();
   }
   button('Take the saved boxes',choices,()=>chooseVersion(true));
@@ -125,9 +174,12 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
     save.focus();
     const missing=signers.filter(p=>!fields.some(box=>box.signer===p.key&&(p.blank||box.type==='signature')));
     if(missing.length){feedback.textContent=(missing.some(p=>p.blank)?'Add a box for ':'Add a signature box for ')+missing.map(p=>p.name).join(', ')+'.';feedback.focus();return;}
+    const unasked=fields.find(box=>askOf(box)&&!askOf(box).label.trim());
+    if(unasked){selected=unasked;refresh(true);feedback.textContent='Say what you ask in box '+(fields.indexOf(unasked)+1)+', so the signer knows what to fill in.';await doc.show(unasked.page);question.label.focus();return;}
+    const closed=closeBoxes(fields,asks);
     serviceIssues=[];busy=true;refresh();feedback.textContent='Saving…';
     try{
-      const result=await call('savePlacement',{revision,placement:{mode:'fields',fields}});
+      const result=await call('savePlacement',{revision,placement:closed.placement});
       expiry(result.expiresAt);
       finished=true;writeTab(draftKey,null);cleanup();
       if(saved){await pdf.destroy();await saved();return;}
@@ -137,7 +189,8 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
       if(error.code==='placement_changed'){
         try{showComparison(await call('openPlacement'));return;}catch(latestError){error=latestError;}
       }
-      serviceIssues=placementIssues(error,fields,signers);
+      if(Array.isArray(error.issues))error={...error,issues:error.issues.map(issue=>({...issue,path:closed.at(String(issue.path))}))};
+      serviceIssues=placementIssues(error,fields.map(box=>({...box,type:boxName(box,asks)})),signers);
       if(serviceIssues.length){
         feedback.textContent=serviceIssues.map(issue=>issue.message).join('\n');
         const first=serviceIssues.find(issue=>issue.index!==null);
@@ -151,16 +204,17 @@ export async function placement(call,{key=location.pathname,active=()=>true,save
   const save=button('Save boxes',panel,saveBoxes,true);
   // Commit on click, before a blur can shift the button by changing the feedback.
   save.addEventListener('pointerdown',event=>{if(event.button===0&&pendingCoordinates.size)event.preventDefault();});
-  function description(box,index){return 'Box '+(index+1)+', '+(signers.find(p=>p.key===box.signer)?.name??box.signer)+' – '+box.type+' – page '+box.page;}
+  function description(box,index){return 'Box '+(index+1)+', '+(signers.find(p=>p.key===box.signer)?.name??box.signer)+' – '+boxName(box,asks)+' – page '+box.page;}
   function refresh(resetCoordinates=false){
     if(finished)return;
     if(resetCoordinates)pendingCoordinates.clear();
-    lastUse=Date.now();writeTab(draftKey,{fingerprint,pages:JSON.stringify(pages),revision,fields});
+    lastUse=Date.now();writeTab(draftKey,{fingerprint,pages:JSON.stringify(pages),revision,fields,asks});
     // Keep the select element and its focus while updating its options.
     list.replaceChildren();
     const placeholder=element('option','Choose a box',list);placeholder.value='-1';
     fields.forEach((box,index)=>{const option=element('option',description(box,index),list);option.value=String(index);});
-    list.value=String(fields.indexOf(selected));editor.hidden=!selected;
+    list.value=String(fields.indexOf(selected));editor.hidden=!selected;showQuestion(resetCoordinates);
+    again.hidden=!askOf(selected);everywhere.hidden=pages.length<2||selected?.type==='signature';again.disabled=everywhere.disabled=busy||Boolean(conflict);
     selection.textContent=selected?description(selected,fields.indexOf(selected)):'';
     if(selected){
       const minimum=boxMinimum(selected.type);

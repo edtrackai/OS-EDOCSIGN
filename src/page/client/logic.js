@@ -8,8 +8,10 @@ export async function sha256(bytes) {
 }
 
 // These limits are checked against the contract in the page tests.
-export const boxMinimum = type => type === 'blank' ? { width: 20, height: 8 } : type === 'signature' ? { width: 60, height: 18 } : { width: 40, height: 10 };
-export const boxLimit = type => type === 'blank' ? { width: 800, height: 800 } : type === 'signature' ? { width: 300, height: 120 } : { width: 300, height: 40 };
+const boxSizes = { signature: [60, 18, 300, 120], initials: [30, 10, 150, 40], checkbox: [8, 8, 40, 40], blank: [20, 8, 800, 800], answer: [20, 8, 800, 800] };
+const sizesOf = type => boxSizes[type] ?? [40, 10, 300, 40];
+export const boxMinimum = type => { const [width, height] = sizesOf(type); return { width, height }; };
+export const boxLimit = type => { const [, , width, height] = sizesOf(type); return { width, height }; };
 
 export function overlappingBoxes(fields) {
   for (const [index, box] of fields.entries()) {

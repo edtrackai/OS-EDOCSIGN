@@ -2,7 +2,8 @@ import { routes, confirmation } from './office-routes.js';
 import { readBytes } from './api.js';
 import { button, content, control, element, screen, status } from './dom.js';
 import { saveBytes, singleAction, verifyFile } from './logic.js';
-import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
+import { carryBoxes, describeBoxes, describeEvent, describeSigner, fileName, localTime, officeMessage, orderOf, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
+import { asksSomething, openBoxes } from './inputs.js';
 import { templateScreens } from './office-templates.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
@@ -384,11 +385,13 @@ function newDocument(draft) {
         button('Remove person ' + (index + 1), change, () => { keep(); draft.rows.splice(index, 1); show(); inputs[Math.max(0, index - 1)].name.focus(); });
       }
     });
-    add.hidden = draft.rows.length >= 20;
+    add.hidden = asks || draft.rows.length >= 20;
     places?.show();
   }
   // The boxes of a template are for its own roles. This comes before anything changes, never after.
-  const places = template?.placement.mode === 'fields' ? (() => {
+  // What signers fill in needs those boxes, so then there is nothing to choose and nobody to add.
+  const asks = Boolean(template && asksSomething(template.placement));
+  const places = template?.placement.mode === 'fields' && !asks ? (() => {
     const choose = control(group, 'Where do they sign?', 'select');
     element('option', 'In the boxes of the template', choose).value = 'boxes';
     element('option', 'Everybody on a page added at the end', choose).value = 'page';
@@ -404,7 +407,7 @@ function newDocument(draft) {
   const add = button('Add another person', group, () => { keep(); draft.rows.push({ name: '', email: '' }); show(); inputs.at(-1).name.focus(); });
   show();
   const turns = template ? null : turnsControl(group, draft.together);
-  if (template) element('p', turnsOf(template.roles) === 'together' ? 'They all get the document at the same time.' : 'They get the document one after another, as the template says. Anybody you add comes last.', group);
+  if (template) element('p', turnsOf(template.roles) === 'together' ? 'They all get the document at the same time.' : 'They get the document one after another, as the template says.' + (asks ? '' : ' Anybody you add comes last.'), group);
 
   const extra = element('section', undefined, form);
   element('h2', number + '. The email', extra);
@@ -478,9 +481,11 @@ function newDocument(draft) {
         const { id, placement, signers } = await draft.making;
         if (template) return () => check(id);
         // The boxes of the software, for the people who are still there.
-        if (draft.fromStart && draft.placement.mode === 'fields') return () => placeBoxes(id, draft.placement.fields.filter(box => signers.some(signer => signer.key === box.signer)));
+        if (draft.fromStart && draft.placement.mode === 'fields') return () => placeBoxes(id, roleBoxes(draft.placement, signers));
         // Another PDF needs new boxes. With the same one, only new people still need theirs.
         if (!old || draft.file) return () => boxes(id);
+        // What signers fill in stays on the document, and somebody new still needs a signature box.
+        if (placement.mode === 'fields' && !signers.every(signer => placement.fields.some(box => box.signerId === signer.id && box.type === 'signature'))) return () => placeBoxes(id);
         if (old.placement.mode !== 'fields' || placement.mode === 'fields') return () => check(id);
         return () => placeBoxes(id, carryBoxes(old.placement, old.signers, signers));
       } catch (error) {
@@ -537,6 +542,7 @@ function boxes(requestId) {
   button('Put boxes on the document', choices, () => placeBoxes(requestId), true);
   button('Add a signature page at the end', choices, () => doing.run('Saving…', async () => {
     const view = await call('openOfficePlacement', { requestId });
+    if (asksSomething(view.placement)) throw { code: 'choice', message: 'The signers fill something in on this document, so they also sign in boxes. Choose Put boxes on the document, and delete those boxes first if you want a signature page instead.' };
     if (view.placement.mode !== 'signature_page') await call('saveOfficePlacement', { requestId, body: { revision: view.revision, placement: { mode: 'signature_page' } } });
   }, () => check(requestId)));
 }
@@ -592,10 +598,11 @@ async function check(requestId, message = '') {
   // What was filled in belongs to this document only, and a template is kept for good.
   if (me.role === 'manager' && !request.template?.values) button('Save as template', change, () => templates.edit('draft:' + requestId, { fromDraft: true, name: '', documentId: request.documentId, filename: boxed.filename, pages: boxed.pages,
     title: request.title, message: request.message ?? '', expiresInDays: days, roles: signers.map(({ name, key, order }) => ({ label: '', was: name, key, order })),
-    placement: boxed.placement.mode === 'fields' ? { mode: 'fields', fields: carryBoxes(boxed.placement, signers, signers) } : boxed.placement }));
+    placement: carryBoxes(boxed.placement, signers, signers) }));
 
   let shown = false;
-  view = ready.viewer(content, pdf, boxed.pages, () => boxed.placement.mode === 'fields' ? boxed.placement.fields : [], (_page, _unread, rendered) => { shown ||= rendered; update(); });
+  const placed = openBoxes(boxed.placement).fields;
+  view = ready.viewer(content, pdf, boxed.pages, () => placed, (_page, _unread, rendered) => { shown ||= rendered; update(); });
   const last = element('section', undefined, content);
   element('h2', 'Confirm and send', last);
   const label = element('label', undefined, last);

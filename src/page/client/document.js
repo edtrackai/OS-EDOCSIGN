@@ -94,7 +94,21 @@ function transcriptOf(items) {
   return result.trim();
 }
 
-export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey) {
+/** What somebody filled in, in page points, so it stands where the service will print it at every zoom. */
+function printedLayer(parent,info,items) {
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const draw=(tag,attributes)=>{const node=document.createElementNS(svg.namespaceURI,tag);for(const [name,value] of Object.entries(attributes))node.setAttribute(name,String(value));svg.append(node);return node;};
+  svg.setAttribute('class','printed');svg.setAttribute('viewBox','0 0 '+info.widthPt+' '+info.heightPt);svg.setAttribute('aria-hidden','true');
+  for(const item of items) {
+    if(!item.cross){draw('text',{x:item.x,y:item.y,'font-size':item.size,textLength:item.width,lengthAdjust:'spacingAndGlyphs'}).textContent=item.text;continue;}
+    const left=item.x+item.width*.2,right=item.x+item.width*.8,top=item.y+item.height*.2,bottom=item.y+item.height*.8;
+    draw('path',{d:`M${left} ${top}L${right} ${bottom}M${right} ${top}L${left} ${bottom}`});
+  }
+  parent.append(svg);
+}
+
+/** `printed` gives the texts and ticks that somebody filled in. */
+export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey,printed=()=>[]) {
   const section = element('section',undefined,parent);
   element('h2','Document pages',section);
   let current=1, loading=false, failed=false, selected=null, rendered=false, zoomIndex=0;
@@ -169,7 +183,7 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey)
     if(rendered){updateReadingText();updateNavigation();scheduleTile();}
   }
   function overlay() {
-    page.querySelectorAll('.box, .box-handle').forEach(node=>node.remove());
+    page.querySelectorAll('.box, .box-handle, .printed').forEach(node=>node.remove());
     if(!rendered)return;
     for(const [index,box] of boxes().entries()) {
       if(box.page!==current)continue;
@@ -188,6 +202,8 @@ export function viewer(parent,pdf,pages,boxes,onPage,editable=false,progressKey)
         resize.style.top=`clamp(0px, calc(${rect.top+rect.height}% - 12px), calc(100% - 24px))`;
       }
     }
+    const items=printed().filter(item=>item.page===current);
+    if(items.length)printedLayer(page,pages[current-1],items);
   }
   function failure() {
     progress.invalidate();rendered=false;failed=true;

@@ -48,6 +48,9 @@ it('matches contract box dimensions and detects overlapping placement fields', a
   expect(boxLimit('date')).toEqual(LIMITS.textBoxPt);
   expect(boxLimit('name')).toEqual(LIMITS.textBoxPt);
   expect([boxLimit('blank'), boxMinimum('blank')]).toEqual([LIMITS.blankBoxPt, LIMITS.blankBoxMinPt]);
+  expect([boxLimit('answer'), boxMinimum('answer')]).toEqual([LIMITS.blankBoxPt, LIMITS.blankBoxMinPt]);
+  expect([boxLimit('checkbox'), boxMinimum('checkbox')]).toEqual([LIMITS.checkboxPt, LIMITS.checkboxMinPt]);
+  expect([boxLimit('initials'), boxMinimum('initials')]).toEqual([LIMITS.initialsBoxPt, LIMITS.initialsBoxMinPt]);
   const field: FieldInput = {signer:'one',type:'name',page:1,x:10,y:10,width:100,height:30};
   const page = {widthPt:600,heightPt:800};
   expect(fitBox({...field,width:1000,height:1000},page)).toMatchObject({width:300,height:40});
