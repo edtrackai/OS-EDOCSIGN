@@ -225,7 +225,7 @@ picture('the list of documents', async () => {
   await sent(hannah, 'Tenancy agreement, 5 Church Walk', 'tenancy', 2, 1);
   await sent(hannah, 'Guarantor agreement, 5 Church Walk', 'guarantor', 1);
   await boss.draft('Tenancy agreement, 12 Orchard Lane', people('orchard'));
-  const { page, frame } = await software(marcus, 820, 'manager', page => page.route('**/office/requests?*', async route => {
+  const { page, frame } = await software(marcus, 868, 'manager', page => page.route('**/office/requests?*', async route => {
     // All were made a moment ago. They get the times that a week of work would give them.
     const answer = await route.fetch(), list = await answer.json() as { data: { sentAt: string | null; createdAt: string }[] };
     // The documents of the other pictures stay out.

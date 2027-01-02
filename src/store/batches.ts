@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type pg from 'pg';
 import { EsignError } from '../contract/index.js';
-import type { BatchRowState, BatchRowView, BatchStanding, BatchTx, StoredBatch, StoredBatchRow } from '../contract/index.js';
+import type { BatchRowState, BatchRowView, OfficeBatchRow, BatchStanding, BatchTx, StoredBatch, StoredBatchRow } from '../contract/index.js';
 
 export const BATCH_TABLES = ['batches', 'batch_rows'] as const;
 
@@ -53,6 +53,11 @@ export async function deleteBatch(admin: pg.Client | pg.PoolClient, accountId: s
 export const forgetBatchRow = (admin: pg.Client | pg.PoolClient, accountId: string, requestId: string) =>
   admin.query('UPDATE esign.batch_rows SET fingerprint=NULL,data=NULL WHERE account_id=$1 AND request_id=$2', [accountId, requestId]);
 
+/** A sent row whose request still waits, while no mail server ever took somebody's email and nobody tries any more. */
+const undelivered = `x.data->'request'->>'status'='in_progress'
+          AND EXISTS(SELECT 1 FROM jsonb_array_elements(x.data->'signerSecrets') s WHERE s->>'tokenHash' IS NOT NULL AND (s->>'sentGeneration')::integer<(s->>'linkGeneration')::integer)
+        AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='invite_signer' AND j.data->>'requestId'=x.id)`;
+
 export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryResult>, account: string): BatchTx {
   const own = (batch: StoredBatch) => { if (batch.accountId !== account) throw new Error('Account mismatch'); };
   const get = async (id: string, lock = '') => ((await q(`SELECT data FROM esign.batches WHERE id=$1 ${lock}`, [id])).rows[0]?.data ?? null) as StoredBatch | null;
@@ -96,6 +101,19 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       return (await q(`SELECT r.row,r.state AS status,r.request_id AS "requestId",x.data->'request'->>'status' AS "requestStatus",r.reason FROM esign.batch_rows r
         LEFT JOIN esign.requests x ON x.account_id=r.account_id AND x.id=r.request_id WHERE r.batch_id=$1 AND r.row>$2 AND ($3::text IS NULL OR r.state=$3) ORDER BY r.row LIMIT $4`, [batchId, after, status ?? null, limit])).rows as BatchRowView[];
     },
+    async listBatches({ personId, cursor, limit }) {
+      const found = (await q(`SELECT x.data,(SELECT jsonb_object_agg(c.state,c.n) FROM (SELECT r.state,count(*)::integer AS n FROM esign.batch_rows r WHERE r.account_id=x.account_id AND r.batch_id=x.id GROUP BY r.state) c) AS counts
+        FROM esign.batches x WHERE x.data->>'state'<>'checked' AND ($1::text IS NULL OR x.data->'preparedBy'->'person'->>'id'=$1)
+          AND ($2::text IS NULL OR (x.data->>'createdAt',x.id)<(SELECT y.data->>'createdAt',y.id FROM esign.batches y WHERE y.id=$2)) ORDER BY x.data->>'createdAt' DESC,x.id DESC LIMIT $3`, [personId ?? null, cursor ?? null, limit])).rows;
+      return found.map(({ data, counts }) => ({ batch: data as StoredBatch, counts: { waiting: 0, sent: 0, failed: 0, ...counts } }));
+    },
+    async listOfficeBatchRows(batchId) {
+      return (await q(`SELECT r.row,r.state AS status,r.request_id AS "requestId",x.data->'request'->>'status' AS "requestStatus",r.reason,
+          coalesce((SELECT jsonb_agg(s->'name') FROM jsonb_array_elements(x.data->'request'->'signers') s),(SELECT jsonb_agg(p->'name') FROM jsonb_array_elements(r.data->'people') p),'[]') AS names,
+          (SELECT count(*)::integer FROM jsonb_array_elements(x.data->'request'->'signers') s WHERE s->>'status'='signed') AS signed,
+          (r.state='sent' AND coalesce(${undelivered},false)) AS undelivered,CASE WHEN r.state='failed' THEN r.data END AS content
+        FROM esign.batch_rows r LEFT JOIN esign.requests x ON x.account_id=r.account_id AND x.id=r.request_id WHERE r.batch_id=$1 ORDER BY r.row`, [batchId])).rows as OfficeBatchRow[];
+    },
     async countBatchRows(batchId) {
       const counts: Record<BatchRowState, number> = { waiting: 0, sent: 0, failed: 0 };
       for (const { state, count } of (await q('SELECT state,count(*)::integer AS count FROM esign.batch_rows WHERE batch_id=$1 GROUP BY state', [batchId])).rows) counts[state as BatchRowState] = count;
@@ -105,9 +123,7 @@ export function batchTx(q: (sql: string, args?: unknown[]) => Promise<pg.QueryRe
       // While its email is still being tried, nobody has to do anything.
       return (await q(`UPDATE esign.batch_rows r SET state='waiting',reason=NULL,changed_at=$2 WHERE batch_id=$1 AND (
         state='failed' AND (data IS NOT NULL OR request_id IS NOT NULL)
-        OR state='sent' AND EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND x.data->'request'->>'status'='in_progress'
-          AND EXISTS(SELECT 1 FROM jsonb_array_elements(x.data->'signerSecrets') s WHERE s->>'tokenHash' IS NOT NULL AND (s->>'sentGeneration')::integer<(s->>'linkGeneration')::integer))
-        AND NOT EXISTS(SELECT 1 FROM esign.jobs j WHERE NOT j.failed AND j.data->>'kind'='invite_signer' AND j.data->>'requestId'=r.request_id))`, [batchId, now])).rowCount ?? 0;
+        OR state='sent' AND EXISTS(SELECT 1 FROM esign.requests x WHERE x.id=r.request_id AND ${undelivered}))`, [batchId, now])).rowCount ?? 0;
     },
     async emailsUsed(day, addresses) {
       const names = new Map(addresses.map(address => [createHash('sha256').update(address.toLowerCase()).digest('hex'), address.toLowerCase()]));

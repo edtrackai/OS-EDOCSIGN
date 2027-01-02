@@ -14,6 +14,8 @@ export const BATCH_LIMITS = {
   running: 10,
   /** Tables that are checked or sent in an hour, for an account through the API. Each one is up to 500 documents. */
   tablesPerHour: 60,
+  /** The same for one person in the office screens. */
+  tablesPerPerson: 20,
   /** A batch that could not send a single row for this long stops. */
   waitDays: 3,
   /** What the emails of batches and reminders leave of the allowance of one address, for what a person sends. */

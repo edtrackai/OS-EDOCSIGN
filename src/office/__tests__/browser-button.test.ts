@@ -34,7 +34,7 @@ async function open(page: Page, button: string) {
 const ready = (office: Frame) => office.getByRole('heading', { name: 'Check and send' }).waitFor();
 async function send(page: Page, office: Frame) {
   await office.getByText('1 of 1').first().waitFor();
-  const button = office.getByRole('button', { name: /^Send to / });
+  const button = office.getByRole('button', { name: /^Send to (?!many$)/ });
   await office.getByRole('checkbox').check();
   await until(async () => await button.getAttribute('aria-disabled') === 'false' || undefined);
   await button.click();
@@ -167,7 +167,7 @@ check('pressing twice at the same moment makes one', async () => {
   // One of them sends it. The other one only learns where it stands.
   await send(pages[0]!, offices[0]!);
   await offices[1]!.getByRole('checkbox').check();
-  await offices[1]!.getByRole('button', { name: /^Send to / }).click();
+  await offices[1]!.getByRole('button', { name: /^Send to (?!many$)/ }).click();
   await offices[1]!.getByText('Status: Waiting for signatures').waitFor();
   for (const page of pages) await page.close();
   // The browser writes down that the second call was refused.

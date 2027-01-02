@@ -1,4 +1,4 @@
-import type { Batch, BatchRowView, CreateBatchInput, CreatedBatch, CreateRequestFromTemplateInput, ListBatchRowsQuery, OfficePerson, OfficeRole, Page, TemplateUse } from './model.js';
+import type { Batch, BatchRowView, CreateBatchInput, CreatedBatch, CreateRequestFromTemplateInput, ListBatchRowsQuery, OfficePerson, OfficeRole, Page, RequestStatus, TemplateUse } from './model.js';
 import type { AccountTx, Caller, Job, PdfWork, RequestOrigin, SignInMethod } from './ports.js';
 import type { ErrorCode, ErrorIssue } from './errors.js';
 
@@ -77,6 +77,9 @@ export interface BatchTx {
   countBatchRows(batchId: string): Promise<Record<BatchRowState, number>>;
   /** In the order of the table, after this one. */
   listBatchRows(batchId: string, query: { status?: BatchRowState; after: number; limit: number }): Promise<BatchRowView[]>;
+  /** The newest first, without those that nobody sent. Only the ones of this person, when one is named. */
+  listBatches(query: { personId?: string; cursor?: string; limit: number }): Promise<{ batch: StoredBatch; counts: Record<BatchRowState, number> }[]>;
+  listOfficeBatchRows(batchId: string): Promise<OfficeBatchRow[]>;
   /** Rows that failed wait again, and so do those whose invitation no mail server ever accepted. Returns how many. */
   retryBatchRows(batchId: string, now: string): Promise<number>;
   /** What was used of the allowances of that day. */
@@ -89,6 +92,8 @@ export interface BatchTx {
 export interface EmailsUsed { account: number; batches: number; reminders: number; addresses: ReadonlyMap<string, number> }
 
 export interface PrepareBatchInput {
+  /** What every row gets, over anything that it says itself. */
+  common?: { title: string; message: string; metadata: Record<string, string> };
   template: { id: string; version?: number } | { reference: string; version?: number };
   senderName: string;
   expiresInDays?: number;
@@ -104,6 +109,31 @@ export type PreparedBatch = { batch: null; issues: ErrorIssue[]; issueCount: num
   repeated: { email: string; rows: number }[];
   /** Rows that the same people got in the last 30 days, or that wait in a running batch. Counted from 1. */
   sentBefore: { row: number; at: string }[];
+}
+
+/** A batch for the office screens. */
+export interface OfficeBatch extends Batch {
+  templateName: string;
+  /** Only who prepared it can send it or let it go on. */
+  mine: boolean;
+  /** Null when other software did. */
+  ownerName: string | null;
+  contentSha256: string;
+  history: { action: StoredBatch['history'][number]['action']; at: string; name: string | null }[];
+}
+export interface OfficeBatchRow {
+  row: number;
+  status: BatchRowState;
+  requestId: string | null;
+  /** Null without a request, also when it was deleted. */
+  requestStatus: RequestStatus | null;
+  reason: string | null;
+  names: string[];
+  signed: number;
+  /** No mail server took the invitation, and the service does not try any more. "Send again" does. */
+  undelivered: boolean;
+  /** Only of a row that failed, so that it can be corrected and given again. */
+  content: BatchRowContent | null;
 }
 
 /** What the check of a table found out. Only `BatchService` looks inside. */
@@ -127,6 +157,12 @@ export interface BatchService {
   /** Tries what did not go out again, with a new confirmation by whoever prepared it. Never makes a second document for a row. */
   continue(caller: Caller, id: string, input: { confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;
   get(caller: Caller, id: string): Promise<{ batch: StoredBatch; counts: Record<BatchRowState, number> }>;
+
+  /** For the office screens. */
+  listForOffice(caller: Caller, cursor?: string): Promise<Page<OfficeBatch>>;
+  getForOffice(caller: Caller, id: string): Promise<{ batch: OfficeBatch; rows: OfficeBatchRow[] }>;
+  /** The finished PDF of one row that was not sent yet.. */
+  look(caller: Caller, id: string, row: number, tx: AccountTx): Promise<() => Promise<Uint8Array>>;
 
   runRow(job: Extract<Job, { kind: 'send_batch_row' }>, signal?: AbortSignal, tries?: number): Promise<void>;
   /** Goes on with running batches that lost their job. Returns how many. */

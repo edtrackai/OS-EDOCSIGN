@@ -5,6 +5,7 @@ import { saveBytes, singleAction, verifyFile } from './logic.js';
 import { carryBoxes, describeBoxes, describeEvent, describeReminders, describeSigner, endsBefore, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
 import { asksSomething, openBoxes } from './inputs.js';
 import { templateScreens } from './office-templates.js';
+import { batchScreens } from './office-batches.js';
 import { showLook } from './look.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
@@ -28,7 +29,7 @@ async function call(name, { requestId = '', templateId = '', documentId = '', fi
       const problem = await response.json().catch(() => ({}));
       throw { code: problem.error?.code ?? 'unknown', message: problem.error?.message, issues: problem.error?.issues };
     }
-    if (name === 'readOfficeFile' || name === 'readOfficeDocument') return await readBytes(response, progress);
+    if (name === 'readOfficeFile' || name === 'readOfficeDocument' || name.bytes) return await readBytes(response, progress);
     if (name === 'officeLogo') return await response.blob();
     return response.status === 204 ? null : await response.json();
   } catch (error) {
@@ -249,6 +250,7 @@ async function details(requestId, message = '') {
   for (const event of history) element('li', describeEvent(event, request.signers), events);
   const end = element('div', undefined, content); end.className = 'actions';
   button('Refresh', end, () => details(requestId));
+  if (request.batch) button('Open the table it came from', end, () => batches.follow(request.batch.id));
   button('Back to documents', end, documents);
 }
 
@@ -289,6 +291,10 @@ async function offerTemplates(parent, form) {
     if (!asked && started(form.draft)) { asked = true; throw { code: 'choice', message: 'The template replaces what you filled in below. Choose Use this template again if that is what you want.' }; }
     return call('getOfficeTemplate', { templateId: choose.value });
   }, t => useTemplate(t, form.draft)));
+  button('Send it to many people', section, () => doing.run('Loading the template…', async () => {
+    if (!choose.value) { choose.focus(); throw { code: 'choice', message: 'Choose a template first.' }; }
+    return call('getOfficeTemplate', { templateId: choose.value });
+  }, t => batches.begin(t)));
 }
 function useTemplate(t, before) {
   // What was typed in the form before goes away with it.
@@ -683,6 +689,10 @@ async function check(requestId, message = '') {
 
 const templates = templateScreens({ call, enter, action, askFirst, load, text, whenFree, complaints, turnsControl, remindControl, leaving: work => { leave = work; }, busy: () => started(unfinished), use: useTemplate });
 
+// --- one template to many people ---------------------------------------------------------
+
+const batches = batchScreens({ call, enter, action, load, text, whenFree, complaints, remindControl, details, me: () => me, leaving: work => { leave = work; } });
+
 // --- opening --------------------------------------------------------------------------
 
 async function open() {
@@ -713,6 +723,7 @@ async function show(session, signOut, peopleScreen) {
   showLook(me.look, who, () => call('officeLogo'));
   button('Documents', menu, documents);
   button('New document', menu, () => newDocument(), true);
+  button('Send to many', menu, () => batches.list());
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
   if (peopleScreen && me.role === 'manager') button('People', menu, peopleScreen({ call, enter, action, askFirst, load, me }));
   if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(); });

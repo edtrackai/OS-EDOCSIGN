@@ -108,8 +108,8 @@ async function withUploadSlot(req: Request, res: Response, caller: c.Caller, off
   const { accountId } = caller, person = personKey(caller);
   const uploads = (key: string) => accountUploads.get(key) ?? 0;
   const count = uploads(accountId);
-  // The key of a product may not fill all places either, whatever number of customers it names.
-  const product = caller.keyAccountId && 'product:' + caller.keyAccountId;
+  // The key of a product may not fill all places either, whatever number of customers it names. People have limits of their own.
+  const product = person === undefined && caller.keyAccountId && 'product:' + caller.keyAccountId;
   const places = product ? [accountId, product] : [accountId];
   if (activeUploads >= 8 || count >= 3 || (product && uploads(product) >= 5) ||
       (person !== undefined && (activeUploads >= office.total || count >= office.perAccount || personUploads.has(person)))) {
@@ -863,17 +863,18 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
       // A body can take minutes to arrive. Somebody who lost access in the meantime must not finish with it.
       const stillAllowed = async () => { if (!await office.authenticate(token)) throw await sessionEnded(); };
       validatePath(req);
-      const requestId = String(req.params.requestId), templateId = String(req.params.templateId);
+      const requestId = String(req.params.requestId), templateId = String(req.params.templateId), batchId = String(req.params.batchId);
       // Two people in one company may pick the same key and must never get each other's answer.
       const ownKey = () => 'office:' + sha(caller.person.id) + ':' + idempotencyKey(req);
       if (name === 'uploadOfficeDocument') {
         await receiveUpload(req, res, caller, route, ownKey, stillAllowed);
         return;
       }
-      if (name !== 'listOfficeRequests') parse(empty, req.query);
-      if (name === 'createOfficeDraft' || name === 'createOfficeDraftFromTemplate' || name === 'createOfficeTemplate' || name === 'saveOfficeTemplate' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'changeOfficeReminders' || name === 'voidOfficeRequest') {
+      if (name !== 'listOfficeRequests' && name !== 'listOfficeBatches') parse(empty, req.query);
+      if (name === 'checkOfficeBatch') await limit('batch-person:' + personKey(caller), BATCH_LIMITS.tablesPerPerson, 3600);
+      if (name === 'checkOfficeBatch' || name === 'sendOfficeBatch' || name === 'continueOfficeBatch' || name === 'createOfficeDraft' || name === 'createOfficeDraftFromTemplate' || name === 'createOfficeTemplate' || name === 'saveOfficeTemplate' || name === 'saveOfficePlacement' || name === 'sendOfficeRequest' || name === 'changeOfficeReminders' || name === 'voidOfficeRequest') {
         if (!req.is('application/json')) throw new c.EsignError('invalid_request');
-        await officeBody(req, res, officePlaces(caller, officeBodyLimits));
+        await officeBody(req, res, officePlaces(caller, officeBodyLimits), name === 'checkOfficeBatch' ? 'batch' : 'ordinary');
         await stillAllowed();
       } else rejectBody(req);
       if (name === 'readOfficeFile') {
@@ -892,6 +893,22 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
         return;
       }
       const slot = slotFor(req, res, caller, stillAllowed);
+      if (name === 'checkOfficeBatch') {
+        const { title, message, ...input } = parse(c.OfficeBatchSchema, req.body);
+        await answerOffice(res, caller, async () => {
+          const found = await slot(() => batches.prepare(caller, { ...input, common: { title, message, metadata: caller.metadata } })) as c.PreparedBatch;
+          send(res, route.status, found.batch ? { ...found, batch: (await batches.getForOffice(caller, found.batch.id)).batch } : found);
+        });
+        return;
+      }
+      if (name === 'readOfficeBatchDocument') {
+        const { row } = parse(z.object({ row: c.BatchRowNumberSchema }), { row: req.params.row });
+        await answerOffice(res, caller, async () => {
+          const work = await store.forAccount(caller.accountId, tx => batches.look(caller, batchId, row, tx));
+          res.type('application/pdf').send(Buffer.from(await slot(work) as Uint8Array));
+        });
+        return;
+      }
       if (name === 'openOfficeStart') {
         const { startKey } = caller;
         if (!startKey) throw new c.EsignError('invalid_state');
@@ -937,6 +954,11 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
             const { reason, onlyDraft } = parse(c.OfficeVoidSchema, req.body);
             return signing.voidRequest(caller, requestId, reason, network, onlyDraft);
           }
+          case 'listOfficeBatches': return batches.listForOffice(caller, parse(c.OfficeBatchListQuerySchema, req.query).cursor);
+          case 'getOfficeBatch': return batches.getForOffice(caller, batchId);
+          case 'sendOfficeBatch': await batches.confirm(caller, batchId, { contentSha256: parse(c.OfficeBatchSendSchema, req.body).contentSha256, confirmedBy: caller.person.name }, network); return batches.getForOffice(caller, batchId);
+          case 'stopOfficeBatch': await batches.stop(caller, batchId, network); return batches.getForOffice(caller, batchId);
+          case 'continueOfficeBatch': parse(c.OfficeBatchContinueSchema, req.body); await batches.continue(caller, batchId, { confirmedBy: caller.person.name }, network); return batches.getForOffice(caller, batchId);
           case 'listOfficeEvidence': return signing.listEvidence(caller, requestId);
         }
       };

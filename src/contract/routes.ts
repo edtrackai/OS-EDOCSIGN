@@ -171,6 +171,16 @@ export const OFFICE_ROUTES = {
   archiveOfficeTemplate: { method: 'POST', path: '/office/templates/:templateId/archive', status: 200 },
   restoreOfficeTemplate: { method: 'POST', path: '/office/templates/:templateId/restore', status: 200 },
   createOfficeDraftFromTemplate: { method: 'POST', path: '/office/requests/from-template', status: 201 },
+  /** Checks a table. Without a mistake it is kept for a day, and nothing is sent before `sendOfficeBatch`. */
+  checkOfficeBatch: { method: 'POST', path: '/office/batches', status: 200 },
+  listOfficeBatches: { method: 'GET', path: '/office/batches', status: 200 },
+  /** With all of its rows. */
+  getOfficeBatch: { method: 'GET', path: '/office/batches/:batchId', status: 200 },
+  /** The finished document of one row, made only for the look. */
+  readOfficeBatchDocument: { method: 'GET', path: '/office/batches/:batchId/rows/:row/document', status: 200 },
+  sendOfficeBatch: { method: 'POST', path: '/office/batches/:batchId/send', status: 200 },
+  stopOfficeBatch: { method: 'POST', path: '/office/batches/:batchId/stop', status: 200 },
+  continueOfficeBatch: { method: 'POST', path: '/office/batches/:batchId/continue', status: 200 },
   /** The PDF for placing the boxes of a template. Only for managers: everybody else reads files through their own requests. */
   readOfficeDocument: { method: 'GET', path: '/office/documents/:documentId/file', status: 200 },
   readOfficeFile: { method: 'GET', path: '/office/requests/:requestId/files/:file', status: 200 },

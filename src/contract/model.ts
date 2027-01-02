@@ -1022,6 +1022,17 @@ export const OfficeSendSchema = z
   .strict();
 export type OfficeSendInput = z.infer<typeof OfficeSendSchema>;
 
+/** One template, the same title and message for everybody, and a row for each document. */
+export const OfficeBatchSchema = z
+  .object({ template: TemplateUseSchema.strict(), title: nameSchema, message: textSchema(2000), senderName: nameSchema, expiresInDays: ExpiryDaysSchema, remindEveryDays: RemindDaysSchema, rows: z.array(z.unknown()).min(1).max(LIMITS.batchRows) })
+  .strict();
+const ConfirmationManySchema = z.object({ version: z.literal(SENDER_CONFIRMATION_MANY.version), accepted: z.literal(true) }).strict();
+/** `contentSha256` is the fingerprint of what was checked and shown. */
+export const OfficeBatchSendSchema = z.object({ contentSha256: Sha256Schema, confirmation: ConfirmationManySchema }).strict();
+export const OfficeBatchContinueSchema = z.object({ confirmation: ConfirmationManySchema }).strict();
+export const OfficeBatchListQuerySchema = z.object({ cursor: idSchema('batch').optional() }).strict();
+export const BatchRowNumberSchema = z.string().regex(/^[1-9]\d{0,2}$/, 'The number of a row, from 1').pipe(z.coerce.number());
+
 export const ReplacePlacementSchema = z.object({ placement: PlacementInputSchema }).strict();
 export const ChangeRemindersSchema = z.object({ everyDays: RemindDaysSchema }).strict();
 export const VoidRequestSchema = z.object({ reason: textSchema(500).min(1) }).strict();

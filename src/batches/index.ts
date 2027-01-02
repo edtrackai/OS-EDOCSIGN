@@ -1,7 +1,7 @@
 import { createHash, createHmac, hkdfSync } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { EsignError } from '../contract/index.js';
-import type { AccountTx, Batch, BatchActor, BatchService, BatchStopReason, BlobStore, Caller, Clock, ErrorCode, IdGenerator, Job, Logger, PdfEngine, PrepareBatchInput, RequestOrigin, SigningService, Store, StoredBatch, StoredBatchRow } from '../contract/index.js';
+import type { AccountTx, Batch, BatchActor, BatchService, BatchStopReason, BlobStore, Caller, Clock, ErrorCode, IdGenerator, Job, Logger, OfficeBatch, PdfEngine, PrepareBatchInput, RequestOrigin, SigningService, Store, StoredBatch, StoredBatchRow } from '../contract/index.js';
 import { BATCH_LIMITS, checkRows, planEmails, rowContent, storageNeeded, type BatchRow } from './check.js';
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -11,7 +11,7 @@ const waits: Partial<Record<ErrorCode, number>> = { storage_limit: HOUR, signing
 const ROW_TRIES = 3;
 
 export function createBatchService({ store, blobs, pdf, signing, clock, ids, logger, linkKey, accountStorageBytes, accountEmailsPerDay }: {
-  store: Store; blobs: Pick<BlobStore, 'size'>; pdf: Pick<PdfEngine, 'layoutValues' | 'assertPlacement'>; signing: Pick<SigningService, 'planBatchRow' | 'sendBatchRow' | 'resendBatchRow'>;
+  store: Store; blobs: Pick<BlobStore, 'size' | 'get'>; pdf: Pick<PdfEngine, 'layoutValues' | 'assertPlacement'>; signing: Pick<SigningService, 'planBatchRow' | 'sendBatchRow' | 'resendBatchRow'>;
   clock: Clock; ids: IdGenerator; logger: Logger; linkKey: Uint8Array;
   /** Zero means no limit. */
   accountStorageBytes: number; accountEmailsPerDay: number;
@@ -108,9 +108,14 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
   const shown = ({ id, state, template, senderName, rows, waiting, stoppedFor, createdAt, confirmed, endedAt }: StoredBatch, counts: Batch['counts']): Batch =>
     ({ id, status: state, template, senderName, rows, counts, waiting, stoppedFor, createdAt, confirmedAt: confirmed?.at ?? null, endedAt });
 
+  const forOffice = async (tx: AccountTx, caller: Caller, batch: StoredBatch, counts: Batch['counts']): Promise<OfficeBatch> => ({ ...shown(batch, counts), templateName: (await tx.getTemplateVersion(batch.template))?.name ?? '',
+    mine: preparedIt(caller, batch), ownerName: batch.preparedBy.person?.name ?? null, contentSha256: batch.contentSha256,
+    history: batch.history.map(({ action, at, person }) => ({ action, at, name: person?.name ?? null })) });
+
   return {
-    async prepare(caller, { template, rows, ...settings }) {
-      const loaded = await store.forAccount(caller.accountId, tx => load(tx, caller, template)), found = await check(caller, loaded, rows);
+    async prepare(caller, { template, rows, common, ...settings }) {
+      const given = common ? rows.map(row => row && typeof row === 'object' && !Array.isArray(row) ? { ...row, ...common } : row) : rows;
+      const loaded = await store.forAccount(caller.accountId, tx => load(tx, caller, template)), found = await check(caller, loaded, given);
       if (found.issueCount) return { batch: null, issues: found.issues, issueCount: found.issueCount, wrong: found.wrong };
       return store.forAccount(caller.accountId, async tx => {
         const admitted = await admit(tx, caller, settings, loaded, found);
@@ -164,6 +169,26 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
       return start(tx, batch, 'continued', caller, confirmedBy, origin);
     }),
     get: (caller, id) => store.forAccount(caller.accountId, async tx => ({ batch: visible(caller, await tx.getBatch(id)), counts: await tx.countBatchRows(id) })),
+
+    listForOffice: (caller, cursor) => store.forAccount(caller.accountId, async tx => {
+      const found = await tx.listBatches({ personId: caller.person?.role === 'sender' ? caller.person.id : undefined, cursor, limit: 26 }), more = found.length > 25;
+      if (more) found.pop();
+      const data = [];
+      for (const { batch, counts } of found) data.push(await forOffice(tx, caller, batch, counts));
+      return { data, nextCursor: more ? data.at(-1)!.id : null };
+    }),
+    getForOffice: (caller, id) => store.forAccount(caller.accountId, async tx => {
+      const batch = visible(caller, await tx.getBatch(id)), rows = await tx.listOfficeBatchRows(id);
+      return { batch: await forOffice(tx, caller, batch, await tx.countBatchRows(id)), rows };
+    }),
+    async look(caller, id, row, tx) {
+      const batch = visible(caller, await tx.getBatch(id)), found = batch.state === 'checked' ? await tx.getBatchRow(id, row) : null;
+      if (!found?.content) throw new EsignError('not_found');
+      const made = await signing.planBatchRow(caller, batch, found.content, tx);
+      if (made) return async () => (await made()).bytes;
+      const { documentId } = (await tx.getTemplateVersion(batch.template))!, { presentedBlobKey } = (await tx.getDocument(documentId))!;
+      return async () => { const bytes = await blobs.get(caller.accountId, presentedBlobKey); if (!bytes) throw new EsignError('not_found'); return bytes; };
+    },
 
     async runRow({ accountId, batchId, row, round }: Extract<Job, { kind: 'send_batch_row' }>, signal, tries = 1) {
       /** With the batch locked until the end, and only while this row of this round still has to be sent. Otherwise there is nothing to do. */

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { databaseUrl } from '../store/__tests__/database.js';
-import { OFFICE_ROUTES, SENDER_CONFIRMATION, type OfficeRequest, type OfficeRouteName, type Template } from '../contract/index.js';
+import { OFFICE_ROUTES, SENDER_CONFIRMATION, SENDER_CONFIRMATION_MANY, type OfficeRequest, type OfficeRouteName, type Template } from '../contract/index.js';
 import { blanks as someBlanks, generator, hostileService, spoil, values } from './hostile-fixture.js';
 
 const seed=Number(process.env.HOSTILE_SEED??2);
@@ -49,6 +49,15 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     // What a session was opened with is there once, so this one is opened again and again.
     const ready = () => session(s.own, 'ann', undefined, { template: { id: formed.id }, people: [{ role: 'one', name: g.pick(['Signer', '', 'x'.repeat(300)]), email: 'signer@example.com' }], values: { ...values, note: 'Note ' + g.int(1000) }, title: 'Own title' });
     let starter = await ready();
+    // A table of one row, checked by this person and never sent, unless the test does it.
+    const sheet = (id: string, title: string) => ({ template: { id, version: 1 }, title, message: '', senderName: 'Sender', expiresInDays: 5, remindEveryDays: null, rows: [{ people: [{ role: 'one', name: 'Signer', email: randomUUID().slice(0, 8) + '@example.com' }], values }] });
+    const checked = async (token: string, id: string, title: string) => {
+      const answer = await fetch(base + '/office/batches', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(sheet(id, title)) });
+      expect(answer.status).toBe(200);
+      return (await answer.json() as { batch: { id: string; contentSha256: string } }).batch;
+    };
+    const theirForm = await otherBoss.make('Form', true), hiddenBatches = [await checked(colleague.token, formed.id, s.marker), await checked(stranger.token, theirForm.id, s.marker)];
+    let batch = await checked(own.token, formed.id, 'Own title');
     const managing = new Set<OfficeRouteName>(['createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'readOfficeDocument']);
     const body = (name: OfficeRouteName): unknown => {
       switch (name) {
@@ -66,11 +75,14 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
         case 'sendOfficeRequest': return { documentSha256: mine.hashes.presented, placementRevision: mine.placementRevision, confirmation, ...(g.chance(0.5) ? { remindEveryDays: 3 } : {}) };
         case 'changeOfficeReminders': return { everyDays: g.chance(0.3) ? null : 3 };
         case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
+        case 'checkOfficeBatch': return sheet(g.chance(0.8) ? formed.id : theirForm.id, 'Own title');
+        case 'sendOfficeBatch': return { contentSha256: batch.contentSha256, confirmation: { ...confirmation, version: SENDER_CONFIRMATION_MANY.version } };
+        case 'continueOfficeBatch': return { confirmation: { ...confirmation, version: SENDER_CONFIRMATION_MANY.version } };
         default: return undefined;
       }
     };
     for (let n = 0; n < count; n++) {
-      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); filled = await own.fill(formed.id); }
+      if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); filled = await own.fill(formed.id); batch = await checked(own.token, formed.id, 'Own title'); }
       if (n % 20 === 0) starter = await ready();
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
       // Each route gets one call that is right before the others, so that none is only ever refused.
@@ -79,9 +91,9 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       if (plain && name === 'sendOfficeRequest') mine = await own.draft('Own title');
       // Ending the session would end the test, so that route is only called with somebody else's wrong token.
       const token = name === 'endOffice' ? 'ost_' + 'b'.repeat(43) : plain || g.chance(0.95) ? name === 'openOfficeStart' || name === 'createOfficeDraftFromTemplate' ? starter : managing.has(name) && (plain || g.chance(0.9)) ? boss.token : own.token : g.pick(['', s.own.apiKey, 'ost_' + 'a'.repeat(43), own.token + 'a']);
-      const foreign = !plain && g.chance(0.3), about = route.path.includes(':templateId') ? [theirs.id, template.id] : route.path.includes(':documentId') ? [theirs.documentId, template.documentId] : [g.pick(hidden).id, mine.id];
+      const foreign = !plain && g.chance(0.3), about = route.path.includes(':templateId') ? [theirs.id, template.id] : route.path.includes(':documentId') ? [theirs.documentId, template.documentId] : route.path.includes(':batchId') ? [g.pick(hiddenBatches).id, batch.id] : [g.pick(hidden).id, mine.id];
       const target = foreign ? about[0]! : plain || g.chance(0.9) ? about[1]! : encodeURIComponent(g.pick(['%', '../x', 'req_' + 'z'.repeat(26), '\u0000']));
-      let path = route.path.replace(/:(requestId|templateId|documentId)/, () => target).replace(':file', plain ? 'original' : g.pick(['original', 'presented', 'sealed', 'proof', 'other']));
+      let path = route.path.replace(/:(requestId|templateId|documentId|batchId)/, () => target).replace(':row', plain ? '1' : g.pick(['1', '2', '0', '-1', 'x', '9999'])).replace(':file', plain ? 'original' : g.pick(['original', 'presented', 'sealed', 'proof', 'other']));
       if (name === 'listOfficeRequests' && g.chance(0.5)) path += g.pick(['?limit=100', '?limit=0', '?status=draft', '?status=x', '?cursor=a.b', '?cursor=' + 'a'.repeat(43) + '.' + 'b'.repeat(43), '?ownerId=bob', '?limit=1&limit=2']);
       const headers: Record<string, string> = { 'x-forwarded-for': [1, 2, 3, 4].map(() => 1 + g.int(250)).join('.'), authorization: 'Bearer ' + token, 'idempotency-key': 'k' + g.int(1e9) };
       if (name === 'openOfficeStart' && (plain || g.chance(0.7))) delete headers['idempotency-key'];
@@ -101,7 +113,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
       if (answer.status < 300) succeeded.add(name);
     }
     console.log('hostile office requests', JSON.stringify({ seed, sent: count, succeeded: [...succeeded].sort() }));
-    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'openOffice', 'officeLogo', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'changeOfficeReminders', 'listOfficeEvidence', 'readOfficeFile'])
+    for (const name of ['openOfficeStart', 'listOfficeTemplates', 'getOfficeTemplate', 'createOfficeTemplate', 'saveOfficeTemplate', 'archiveOfficeTemplate', 'restoreOfficeTemplate', 'createOfficeDraftFromTemplate', 'readOfficeDocument', 'checkOfficeBatch', 'listOfficeBatches', 'getOfficeBatch', 'readOfficeBatchDocument', 'sendOfficeBatch', 'stopOfficeBatch', 'openOffice', 'officeLogo', 'uploadOfficeDocument', 'createOfficeDraft', 'listOfficeRequests', 'getOfficeRequest', 'openOfficePlacement', 'saveOfficePlacement', 'sendOfficeRequest', 'changeOfficeReminders', 'listOfficeEvidence', 'readOfficeFile'])
       expect(succeeded.has(name), name + ' never succeeded, so it was hardly tested').toBe(true);
     await s.stillWorks();
     expect(s.f.logs.filter(line => line.includes('unexpected_http_error'))).toEqual([]);
