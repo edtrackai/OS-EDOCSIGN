@@ -21,6 +21,12 @@ test.skipIf(!databaseUrl)('without SIGN_IN there is no address for it: everythin
   try {
     await f.start();
     const base = f.config.baseUrl;
+    // Nor the files of that page. The others are there, also those with a name that begins in the same way.
+    const version = /\/assets\/([a-f0-9]{24})\//.exec((await fetch(base + '/assets/office.js', { redirect: 'manual' })).headers.get('location')!)![1];
+    for (const folder of ['', version + '/']) {
+      for (const name of ['sign-in.js', 'sign-in-routes.js', 'sign-in.html']) expect(await ask(base, 'GET', `/assets/${folder}${name}`), name).toEqual(await ask(base, 'GET', `/assets/${folder}nothing.js`));
+      for (const name of ['sign-inputs.js', 'sign.js', 'office.js']) expect((await fetch(`${base}/assets/${folder}${name}`)).status, name).toBe(200);
+    }
     for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
       const body = ['POST', 'PUT'].includes(method) ? '{"email":"ada@example.com","code":"K7QPM-3MXDR"}' : undefined;
       const unknown = await ask(base, method, '/no-such-address', body);

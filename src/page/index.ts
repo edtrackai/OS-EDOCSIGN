@@ -7,7 +7,7 @@ import { PAGE_ROUTES } from '../contract/index.js';
 const client = fileURLToPath(new URL('./client/', import.meta.url));
 const pdf = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
 
-export function createPageRouter({ officeFrameOrigins = [] }: { officeFrameOrigins?: readonly string[] } = {}): Router {
+export function createPageRouter({ officeFrameOrigins = [], signIn = false }: { officeFrameOrigins?: readonly string[]; signIn?: boolean } = {}): Router {
   const router = Router();
   const policy = (ancestors: string) => "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; font-src 'self' data:; img-src 'self' data:; frame-ancestors " + ancestors + "; base-uri 'none'; form-action 'none'; object-src 'none'";
   const headers = {
@@ -22,6 +22,8 @@ export function createPageRouter({ officeFrameOrigins = [] }: { officeFrameOrigi
       res.set(headers).sendFile(join(client, 'index.html'), { cacheControl: false });
     });
   }
+  // The same screens for people who sign in here. Never inside another page, whatever OFFICE_FRAME_ORIGINS says.
+  if (signIn) router.get(PAGE_ROUTES.signIn, (_req, res) => { res.set(headers).sendFile(join(client, 'sign-in.html'), { cacheControl: false }); });
   // Only this page may be shown inside other software, and only inside the addresses the operator listed.
   router.get(PAGE_ROUTES.office, (_req, res) => {
     res.set(headers);

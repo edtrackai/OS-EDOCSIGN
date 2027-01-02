@@ -7,6 +7,7 @@ import { codeEmail, noticeEmail } from './emails.js';
 import { boundedQueue } from './queue.js';
 
 const MINUTE = 60_000;
+const TOKEN = /^sit_[A-Za-z0-9_-]{43}$/;
 /** So many addresses can wait, and so many emails can be on their way. Whoever comes when it is full gets the same answer and no email. */
 export const SIGN_IN_QUEUES = { addresses: 1000, lookups: 2, emails: 500, sending: 5 } as const;
 /** Shorter than `signInCodeSendingMinutes`, so that an email on its way always counts. */
@@ -56,7 +57,14 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
     try { await work(); } catch (error) { logger.error('sign_in_email_failed', { error }); }
   };
 
+  const find = async (token: string) => TOKEN.test(token) ? store.system.findSignIn(sha256(token)) : null;
+
   return {
+    find,
+    async leave(token) {
+      const found = await find(token);
+      if (found) await store.forAccount(found.accountId, tx => tx.endSignIn(found.id, now()));
+    },
     async ask(typed) {
       const { email } = MemberInputSchema.pick({ email: true }).parse({ email: typed }), sending: Promise<void>[] = [];
       // The same address is not looked up twice while it waits.

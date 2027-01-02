@@ -368,6 +368,13 @@ function send(res: Response, status: number, body: unknown) {
   return res.status(status).json(body);
 }
 
+/** Browsers take a cookie with `__Host-` only over https, from this host itself and for all of it, so no neighbour can set one. */
+export const signInCookie = (secure: boolean) => (secure ? '__Host-' : '') + 'osedocsign-sign-in';
+/** Two with the same name mean that somebody else set one, and then none is taken. */
+function cookieOf(req: Request, name: string): string {
+  const values = (req.get('cookie') ?? '').split(';').map(pair => pair.trim()).filter(pair => pair.startsWith(name + '='));
+  return values.length === 1 ? values[0]!.slice(name.length + 1) : '';
+}
 /** Our own page, and no other: neither another website nor a neighbour under the same domain. A browser says where a request comes from, and other programs have to say it too. */
 function requireOwnPage(req: Request, own: string) {
   const site = req.get('sec-fetch-site');
@@ -671,18 +678,49 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
 
   // For people who sign in here. Without the setting nothing is registered, so these addresses are unknown ones.
   if (signIn) {
-    const route = c.SIGN_IN_ROUTES.askSignInCode;
-    app.post(route.path, tracked(async (req, res) => {
+    const secure = signIn.baseUrl.startsWith('https:'), cookie = signInCookie(secure);
+    const setCookie = (res: Response, value: string, more = '') => res.set('Set-Cookie', `${cookie}=${value}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}${more}`);
+    /** Only refused attempts count, so nobody can use them up for a colleague behind the same address. */
+    const refuse = async (ip: string, code: 'sign_in_refused' | 'office_session_ended') => { await limit('sign-in-failed:' + ip, 1200); return new c.EsignError(code); };
+    for (const [name, route] of Object.entries(c.SIGN_IN_ROUTES) as [c.SignInRouteName, typeof c.SIGN_IN_ROUTES[c.SignInRouteName]][]) app.post(route.path, tracked(async (req, res) => {
       parse(empty, req.query);
       requireOwnPage(req, signIn.baseUrl);
       const ip = rateAddress(origin(req).ip);
       // Counted the same way for every address, so it says nothing about one.
-      await limit('sign-in-ask:' + ip, 60);
+      if (name === 'askSignInCode') await limit('sign-in-ask:' + ip, 60);
       await readLinkBody(req, res, ip, 'code');
-      const { email } = parse(c.AskSignInCodeSchema, req.body);
-      send(res, route.status, {});
-      // Answered first. What happens now takes longer for an address that somebody has, and nobody can measure it.
-      void trackTask(signIn.service.ask(email), { kind: 'sign_in_email' });
+      switch (name) {
+        case 'askSignInCode': {
+          const { email } = parse(c.AskSignInCodeSchema, req.body);
+          send(res, route.status, {});
+          // Answered first. What happens now takes longer for an address that somebody has, and nobody can measure it.
+          void trackTask(signIn.service.ask(email), { kind: 'sign_in_email' });
+          return;
+        }
+        case 'enterSignInCode': {
+          const { email, code } = parse(c.EnterSignInCodeSchema, req.body);
+          const entered = await signIn.service.enter(email, code).catch(async error => { throw error instanceof c.EsignError && error.code === 'sign_in_refused' ? await refuse(ip, error.code) : error; });
+          setCookie(res, entered.token);
+          send(res, route.status, { stage: entered.stage });
+          return;
+        }
+        case 'openSignIn': {
+          parse(empty, req.body);
+          const token = cookieOf(req, cookie), found = token && await signIn.service.find(token);
+          if (!found) throw await refuse(ip, 'office_session_ended');
+          await limit('sign-in-open:' + sha(token), 60);
+          const opened = await office.openFor(found).catch(async error => { throw error instanceof c.EsignError && error.code === 'office_session_ended' ? await refuse(ip, error.code) : error; });
+          send(res, route.status, opened);
+          return;
+        }
+        case 'endSignIn': {
+          parse(empty, req.body);
+          const token = cookieOf(req, cookie);
+          if (token) await signIn.service.leave(token);
+          setCookie(res, '', '; Max-Age=0');
+          send(res, route.status, undefined);
+        }
+      }
     }));
   }
 
@@ -873,7 +911,7 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
     res.type('application/json').send(descriptionBytes);
   }));
   app.get(c.SYSTEM_ROUTES.proofKeys,validateSystemRequest,(_req,res)=>res.type('application/json').send(keyDocument));
-  app.use(pageAssets());
+  app.use(pageAssets(signIn !== undefined));
   app.use(pages);
   app.use((_req, _res, next) => next(new c.EsignError('not_found')));
   app.use((error: unknown, req: Request, res: Response, next: NextFunction) => {

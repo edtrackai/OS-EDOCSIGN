@@ -787,6 +787,8 @@ export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
 export const MemberInputSchema = z.object({ name: nameSchema, email: z.string().trim().toLowerCase().pipe(z.email().max(254)), role: OfficeRoleSchema }).strict();
 export type MemberInput = z.infer<typeof MemberInputSchema>;
 export const AskSignInCodeSchema = MemberInputSchema.pick({ email: true });
+/** Whatever was typed. The service says only whether it works. */
+export const EnterSignInCodeSchema = z.object({ email: z.string().max(400), code: z.string().max(100) }).strict();
 
 /** Text from the user's own record. It may be wrong or missing, so it is only checked strictly when the draft is made. */
 const looseText = (max: number) => z.string().max(max).regex(/^[^\0\p{Cs}]*$/u, 'Use plain text');

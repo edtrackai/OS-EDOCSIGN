@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import type { RequestHandler } from 'express';
-import { LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, SENDER_CONFIRMATION } from '../contract/index.js';
+import { LINK_ROUTES, OFFICE_ROUTES, PAGE_ROUTES, SENDER_CONFIRMATION, SIGN_IN_ROUTES } from '../contract/index.js';
 
 const root = fileURLToPath(new URL('../page/client/', import.meta.url));
 const pdf = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
@@ -22,6 +22,7 @@ function buildAssets() {
   }
   add('routes.js', Buffer.from('export const routes = ' + JSON.stringify(LINK_ROUTES) + ';'));
   add('office-routes.js', Buffer.from('export const routes = ' + JSON.stringify(OFFICE_ROUTES) + ';\nexport const confirmation = ' + JSON.stringify(SENDER_CONFIRMATION) + ';'));
+  add('sign-in-routes.js', Buffer.from('export const routes = ' + JSON.stringify(SIGN_IN_ROUTES) + ';'));
   for (const name of ['pdf', 'pdf.worker']) {
     const bytes = readFileSync(join(pdf, 'legacy/build', name + '.min.mjs'));
     add('pdf/' + name + '.mjs', bytes);
@@ -34,12 +35,14 @@ function buildAssets() {
   return { version: hash.digest('hex').slice(0, 24), assets };
 }
 
-export function pageAssets(): RequestHandler {
+/** Without `signIn` the files of that page are unknown, like the page itself. */
+export function pageAssets(signIn = false): RequestHandler {
   const { version, assets } = cached ??= buildAssets();
   const prefix = PAGE_ROUTES.assets + '/';
   return (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method) || !req.path.startsWith(prefix)) return next();
     const name = req.path.slice(prefix.length);
+    if (!signIn && /^(?:[a-f0-9]{24}\/)?sign-in(?:-routes)?\.js$/.test(name)) return next();
     if (assets.has(name)) {
       res.redirect(302, prefix + version + '/' + name);
       return;

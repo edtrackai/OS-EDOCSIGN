@@ -103,6 +103,12 @@ export type LinkRouteName = keyof typeof LINK_ROUTES;
 export const SIGN_IN_ROUTES = {
   /** The same answer for every address. */
   askSignInCode: { method: 'POST', path: '/sign-in/code', status: 202 },
+  /** Uses up the code and sets the cookie. `stage` is `set_up` for a manager, who has to set up a device first. */
+  enterSignInCode: { method: 'POST', path: '/sign-in/enter', status: 200 },
+  /** The only two that read the cookie. This one gives the token that the screens keep in memory, */
+  openSignIn: { method: 'POST', path: '/sign-in/open', status: 201 },
+  /** and this one ends the sign-in on the server. */
+  endSignIn: { method: 'POST', path: '/sign-in/out', status: 204 },
 } as const;
 export type SignInRouteName = keyof typeof SIGN_IN_ROUTES;
 
@@ -144,6 +150,8 @@ export const OFFICE_ROUTES = {
 export type OfficeRouteName = keyof typeof OFFICE_ROUTES;
 
 export const PAGE_ROUTES = {
+  /** Only with SIGN_IN=email. */
+  signIn: '/',
   office: '/office',
   sign: '/sign/:requestId',
   place: '/place/:requestId',

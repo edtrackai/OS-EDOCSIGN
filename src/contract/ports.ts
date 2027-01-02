@@ -895,6 +895,10 @@ export interface SignInService {
   ask(email: string): Promise<void>;
   /** Uses up a code. Throws `sign_in_refused`, the one answer for everything that does not fit. `set_up` is a manager who has to set up a device first. */
   enter(email: string, code: string): Promise<Whereabouts & { token: string; stage: StoredSignIn['stage'] }>;
+  /** The sign-in that this cookie belongs to. Whether it still works is checked where it is used. */
+  find(token: string): Promise<Whereabouts | null>;
+  /** Ends it, with every page that was opened from it. */
+  leave(token: string): Promise<void>;
 }
 
 export interface OfficeSessionService {

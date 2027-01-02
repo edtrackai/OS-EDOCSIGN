@@ -1,0 +1,79 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { databaseUrl } from '../../store/__tests__/database.js';
+import { signInBrowser } from './browser-fixture.js';
+
+let b: Awaited<ReturnType<typeof signInBrowser>>;
+beforeAll(async () => { if (databaseUrl) b = await signInBrowser(); }, 60_000);
+afterAll(async () => { await b?.close(); }, 30_000);
+
+test.skipIf(!databaseUrl)('a sender signs in with the keyboard on a phone, comes back to the page after it was loaded again, and signs out', async () => {
+  await b.add('Ann Sender', 'ann@example.com');
+  const page = await b.open({ width: 360 }), heading = page.getByRole('heading', { level: 1 });
+  await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+  await b.shot(page, 'sign-in-360');
+  // Nothing typed, and something that is no address.
+  await page.getByRole('button', { name: 'Send me a code' }).press('Enter');
+  await page.getByText('Write your email address first').waitFor();
+  await page.getByLabel('Your email address').fill('Ann@Example.com');
+  await page.keyboard.press('Enter');
+  await page.getByText('If this address can sign in here, a code is on its way. It works for 60 minutes.').waitFor();
+  expect(page.url()).toBe(b.f.config.baseUrl + '/');
+  const code = await b.code('ann@example.com');
+  // The person looks at the email, and the phone loads the page again.
+  await page.reload();
+  await page.getByRole('heading', { name: 'Enter your code' }).waitFor();
+  expect(await page.getByLabel('Your email address').inputValue()).toBe('Ann@Example.com');
+  await page.getByLabel('Code from the email').fill('aaaaa-aaaaa');
+  await page.keyboard.press('Enter');
+  await page.getByText('This code does not work for this address. Check both, or ask for a new code.').waitFor();
+  await b.shot(page, 'sign-in-wrong-code-360');
+  await page.getByLabel('Code from the email').fill(code.toLowerCase().replace('-', ' '));
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'New document' }).waitFor();
+  expect(await page.locator('#who').textContent()).toBe('Example Ltd · Ann Sender (ann@example.com)');
+  await b.shot(page, 'sign-in-documents-360');
+  // No script on the page can read any of this, and nothing of it is kept in the browser.
+  expect(await page.evaluate('[document.cookie, JSON.stringify(sessionStorage), JSON.stringify(localStorage)]')).toEqual(['', '{}', '{}']);
+  await page.reload();
+  await page.getByRole('button', { name: 'New document' }).waitFor();
+  const second = await page.context().newPage();
+  await second.goto(b.f.config.baseUrl + '/');
+  await second.getByRole('button', { name: 'New document' }).waitFor();
+  await page.getByRole('button', { name: 'Sign out' }).press('Enter');
+  await page.getByText('You are signed out.').waitFor();
+  expect(await page.locator('#bar').isVisible()).toBe(false);
+  // The other tab notices it at the next step.
+  await second.getByRole('button', { name: 'Documents', exact: true }).click();
+  await second.getByText('You were signed out. Sign in again to go on.').waitFor();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Sign in' }).waitFor();
+  expect(await heading.textContent()).toBe('Sign in');
+  expect(b.problems).toEqual([]);
+}, 50_000);
+
+test.skipIf(!databaseUrl)('the page does not show inside another one, and somebody else who signs in on the same page sees nothing of the first', async () => {
+  await b.add('Bob Sender', 'bob@example.com'); await b.add('Cy Sender', 'cy@example.com');
+  const page = await b.open({ dark: true });
+  const enter = async (email: string) => {
+    const before = b.f.mail.length;
+    await page.getByLabel('Your email address').fill(email);
+    await page.getByRole('button', { name: 'Send me a code' }).click();
+    await page.getByRole('heading', { name: 'Enter your code' }).waitFor();
+    await page.getByLabel('Code from the email').fill(await b.code(email, before));
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByRole('button', { name: 'New document' }).waitFor();
+  };
+  await enter('bob@example.com');
+  expect(await page.locator('#who').textContent()).toContain('Bob Sender');
+  await b.shot(page, 'sign-in-documents-dark');
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.getByText('You are signed out.').waitFor();
+  await enter('cy@example.com');
+  expect(await page.locator('#who').textContent()).toBe('Example Ltd · Cy Sender (cy@example.com)');
+  expect(await page.getByRole('button', { name: 'Sign out' }).count()).toBe(1);
+  const outside = await page.context().newPage();
+  await outside.route('http://app.example.com/', route => route.fulfill({ contentType: 'text/html', body: `<iframe src="${b.f.config.baseUrl}/"></iframe>` }));
+  await outside.goto('http://app.example.com/');
+  await outside.waitForTimeout(1000);
+  expect(await outside.frames()[1]!.getByText('Sign in').count().catch(() => 0)).toBe(0);
+}, 50_000);

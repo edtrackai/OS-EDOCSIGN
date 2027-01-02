@@ -10,6 +10,8 @@ import { showLook } from './look.js';
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
 // The token is kept here only. It is never written to storage, so closing the page forgets it.
 let token = null, me = null, lastCall = 0;
+/** Only on the page where people sign in by themselves: shows that page again. */
+let signInAgain = null;
 
 async function call(name, { requestId = '', templateId = '', documentId = '', file = '', query = '', body, key, progress, signal } = {}) {
   const route = routes[name], pdf = body instanceof Blob;
@@ -48,6 +50,7 @@ function enter(title, message) {
 function ended() {
   token = null;
   bar.hidden = true;
+  if (signInAgain) { turn++; leave?.(); leave = null; signInAgain('You were signed out. Sign in again to go on.'); return; }
   enter('This page is closed', 'It was open for too long or its link was already used. Open it again from your software.');
   tell({ type: 'osedocsign:session-ended' });
 }
@@ -687,19 +690,28 @@ async function open() {
   if (!code) { ended(); return; }
   try {
     const session = await call('startOffice', { body: { code } });
-    token = session.token; me = session.view;
+    await show(session);
   } catch (error) {
     if (error.code === 'ended') return;
     enter('The page could not be opened', officeMessage(error));
     // The code may still be unused, but asking for a fresh link is always safe.
     tell({ type: 'osedocsign:session-ended' });
-    return;
   }
-  who.textContent = me.accountName + ' · ' + me.person.name + (me.role === 'manager' ? ' (manager)' : '');
+}
+/** The same screens for somebody who signed in here. `again` shows the page for signing in, and `signOut` ends the sign-in. */
+export async function openScreens(session, again, signOut) {
+  signInAgain = again;
+  await show(session, signOut);
+}
+async function show(session, signOut) {
+  token = session.token; me = session.view;
+  who.classList.remove('with-logo'); menu.replaceChildren();
+  who.textContent = me.accountName + ' · ' + me.person.name + (signOut ? ' (' + me.person.email + ')' : '') + (me.role === 'manager' ? ' (manager)' : '');
   showLook(me.look, who, () => call('officeLogo'));
   button('Documents', menu, documents);
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
+  if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(); });
   bar.hidden = false;
   await (me.start ? openStart() : documents());
 }
@@ -707,12 +719,14 @@ async function open() {
 function working() { if (token && Date.now() - lastCall > 5 * 60_000) call('openOffice').catch(() => {}); }
 for (const name of ['input', 'keydown', 'pointerdown', 'wheel']) document.addEventListener(name, working, { passive: true });
 // Closing or leaving the page ends the session, so nobody can go back into it.
-window.addEventListener('pagehide', () => {
+window.addEventListener('pagehide', leaveSession);
+function leaveSession() {
   if (!token) return;
   fetch(routes.endOffice.path, { method: routes.endOffice.method, keepalive: true, credentials: 'omit', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
   token = null;
-});
-window.addEventListener('pageshow', event => { if (event.persisted) ended(); });
+}
+window.addEventListener('pageshow', event => { if (!event.persisted) return; if (signInAgain) location.reload(); else ended(); });
 // A new link that only differs after the # does not load the page again by itself.
 window.addEventListener('hashchange', () => { if (location.hash) location.reload(); });
-open();
+// The page where people sign in by themselves opens the screens when it is ready.
+if (document.documentElement.dataset.signIn === undefined) open();
