@@ -59,7 +59,7 @@ try {
     assert.match((await answer.json()).url, /^http:\/\/localhost:3000\/office#c=/, path);
   }
   // The browser opens the screens with a link. From then on the page asks every few minutes whether they may stay open.
-  const code = new URL((await (await press('/signing-link')).json()).url).hash.slice('#c='.length);
+  const code = new URLSearchParams(new URL((await (await press('/signing-link')).json()).url).hash.slice(1)).get('c');
   const opened = await fetch(url + '/office/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
   assert.ok(opened.ok, 'the link opens nothing: ' + opened.status);
   const open = await press('/signing-open');

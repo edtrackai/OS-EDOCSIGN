@@ -1,10 +1,11 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { EsignError } from '../contract/index.js';
+import { EsignError, missingScope } from '../contract/index.js';
 import type { ApiKeyService, Caller, Clock, IdGenerator, Store } from '../contract/index.js';
 
 /** The account of software with customers of its own, for a key that may manage them and is not acting for one of them. */
 export function productOf(caller: Caller) {
-  if (caller.person || caller.keyAccountId || !caller.scopes.includes('accounts:manage')) throw new EsignError('insufficient_scope');
+  if (caller.person || caller.keyAccountId) throw new EsignError('insufficient_scope');
+  if (!caller.scopes.includes('accounts:manage')) throw missingScope('accounts:manage');
   return caller.accountId;
 }
 

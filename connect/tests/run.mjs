@@ -13,7 +13,7 @@
 //   asks           the calls that the service was asked for, in this order
 //   trouble        what happens to the first, second ... of them: null for nothing, { "wait": 1 } for a second more, { "hints": true } for a 103 before the answer
 //   twice          the same call at the same moment, two times
-//   slowName       seconds until the name of the service is found (only python). later: seconds until asks is looked at
+//   slowName       seconds until the name of the service is found (only python). slowLocalhost: the same, but only for the word localhost. later: seconds until asks is looked at
 //   took           seconds, at least and at most
 //   saved          how many webhook secrets the software has for customer a
 //   for            only these languages
@@ -69,7 +69,7 @@ const proxy = createServer(async (req, res) => {
   });
   onward.on('error', () => req.socket.destroy());
   onward.end(Buffer.concat(body));
-}).listen(0, 'localhost');
+}).listen(0, '127.0.0.1');
 const stranger = createServer((_req, res) => { strayed++; res.end('{}'); }).listen(0, 'localhost');
 // What the service itself sends. Port 443 and a public name are the only ones it accepts.
 const deliveries = [];
@@ -146,7 +146,7 @@ async function check(wanted, program) {
     if (step.call) {
       const give = [];
       for (const each of step.give) give.push(each?.pdf ? await makePdf(each) : put(each));
-      command = { call: step.call, give, settings, twice: step.twice, slowName: step.slowName };
+      command = { call: step.call, give, settings, twice: step.twice, slowName: step.slowName, slowLocalhost: step.slowLocalhost };
     } else {
       const { headers, body } = step.webhook ? madeWebhook(step.webhook, secrets) : await until('the webhook', () => deliveries.filter(each => each.path === put(step.delivered))[(step.number ?? 1) - 1]);
       command = { call: 'readWebhook', headers, body: { $bytes: body.toString('base64') }, parsed: step.webhook?.parsed ?? false,

@@ -10,7 +10,7 @@
   },
   "cases": [
     { "case": "the first link for a new customer makes the account", "steps": [
-      { "call": "link", "give": ["{ann}", "{a}"], "expect": { "url": { "~": "/office#c=[A-Za-z0-9_-]{43}$" }, "expiresAt": { "~": "^20" } },
+      { "call": "link", "give": ["{ann}", "{a}"], "expect": { "url": { "~": "/office#c=[A-Za-z0-9_-]{43}&tells=1$" }, "expiresAt": { "~": "^20" } },
         "asks": ["POST /v1/office-sessions", "PUT /v1/accounts/a-{case}", "POST /v1/office-sessions"] },
       { "call": "link", "give": ["{ann}", "{a}"], "asks": ["POST /v1/office-sessions"] }
     ] },
@@ -132,7 +132,7 @@
     { "case": "an error names the field and the request id, and its message no person", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"] },
       { "call": "createAndSend", "give": [{ "documentId": "doc_00000000000000000000000000", "title": "Wrong", "senderName": "Customer A Ltd", "senderConfirmation": "{says}" }, [{ "key": "buyer", "name": "Ben Secretname", "email": "not-an-address" }], "{a}", "wrong-1"],
-        "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "signers.0.email", "message": { "~": "." } }], "requestId": { "~": "^[0-9a-f-]{36}$" }, "message": { "~": "400 invalid_request signers\\.0\\.email \\(request id [0-9a-f-]{36}\\)$" } } }
+        "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "signers.0.email", "message": { "~": "." } }], "requestId": { "~": "^[0-9a-f-]{36}$" }, "message": { "~": "400 invalid_request signers\\.0\\.email \\(request id [0-9a-f-]{36}\\): The request did not pass validation\\.$" } } }
     ] },
 
     { "case": "429 with Retry-After is waited for, and repeated once", "steps": [
@@ -249,14 +249,33 @@
       { "call": "link", "for": ["node", "python"], "twice": true, "give": ["{ann}", "{a}"], "trouble": [null, null, { "wait": 1 }, { "wait": 1 }], "saved": 1 },
       { "call": "call", "for": ["node", "python"], "give": ["GET", "/v1/webhook-endpoints", { "customer": "{a}" }], "expect": { "length": 1 } }
     ] },
+    { "case": "an address on your own computer is refused for webhooks, and the error says why", "steps": [
+      { "call": "link", "settings": { "webhook": "http://localhost:5050/signing-webhook/{customer}" }, "give": ["{ann}", "{a}"], "error": { "status": 400, "code": "invalid_request", "issues": [{ "path": "url", "message": { "~": "must be a public https address" } }] }, "saved": 0 }
+    ] },
     { "case": "a customer from before gets the webhook at the next link", "steps": [
       { "call": "link", "give": ["{ann}", "{a}"] },
       { "call": "link", "settings": "{hook}", "give": ["{ann}", "{a}"], "saved": 1 },
       { "call": "call", "give": ["GET", "/v1/webhook-endpoints", { "customer": "{a}" }], "expect": { "length": 1 } }
     ] },
     { "case": "a key that may not register webhooks says so at the link, and is enough without webhooks", "steps": [
-      { "call": "link", "settings": { "key": "{screensKey}", "webhook": "https://{hooks}/signing-webhook/{customer}" }, "give": ["{ann}", "{a}"], "error": { "status": 403, "code": "insufficient_scope" }, "saved": 0 },
+      { "call": "link", "settings": { "key": "{screensKey}", "webhook": "https://{hooks}/signing-webhook/{customer}" }, "give": ["{ann}", "{a}"],
+        "error": { "status": 403, "code": "insufficient_scope", "issues": [{ "path": "webhooks:manage", "message": { "~": "needs the scope webhooks:manage" } }], "message": { "~": "403 insufficient_scope webhooks:manage \\(request id [0-9a-f-]{36}\\): This API key does not have the required scope\\.$" } }, "saved": 0 },
       { "call": "link", "settings": { "key": "{screensKey}" }, "give": ["{ann}", "{a}"], "expect": { "url": { "~": "^http" } } }
+    ] },
+    { "case": "the sentence of an error is one short line of the service, and never shows the key", "steps": [
+      { "call": "call", "give": ["GET", "/v1/documents/doc_1"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"First line\\n  ERROR second line xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}" }],
+        "error": { "status": 400, "code": "invalid_request", "message": { "~": "^The signing service answered 400 invalid_request: First line ERROR second line x{260,275}$" } } },
+      { "call": "call", "give": ["GET", "/v1/documents/doc_1"], "trouble": [{ "status": 400, "body": "{\"error\":{\"code\":\"invalid_request\",\"message\":\"Not allowed: Bearer {key}\"}}" }],
+        "error": { "status": 400, "message": { "~": "^The signing service answered 400 invalid_request$" } } },
+      { "call": "call", "give": ["GET", "/v1/documents/doc_1"], "trouble": [{ "status": 400, "body": "{\"error\":{\"message\":\"Something in between\"}}" }],
+        "error": { "status": 400, "code": "unexpected_answer", "message": { "~": "^The signing service answered 400 unexpected_answer$" } } }
+    ] },
+    { "case": "a new customer without a name is refused with a sentence that says so", "steps": [
+      { "call": "link", "give": ["{ann}", { "id": "a-{case}" }], "trouble": [{ "status": 404, "body": "{\"error\":{\"code\":\"account_unknown\"}}" }], "error": { "own": true, "code": "wrong_input", "message": { "~": "name of the customer is needed" } }, "asks": ["POST /v1/office-sessions"] },
+      { "call": "addCustomer", "give": [{ "id": "a-{case}", "name": "" }], "error": { "code": "wrong_input" }, "asks": [] }
+    ] },
+    { "case": "a service on this computer answers at once, also when localhost is slow to find", "steps": [
+      { "call": "call", "for": ["python"], "slowLocalhost": 3, "give": ["GET", "/v1/documents/doc_1"], "trouble": [{ "status": 404, "body": "{}" }], "error": { "status": 404 }, "took": [0, 2] }
     ] },
     { "case": "a customer id that is a number is the same text everywhere", "settings": "{hook}", "steps": [
       { "call": "link", "give": ["{ann}", { "id": 42, "name": "Customer 42 Ltd" }], "expect": { "url": { "~": "^http" } } },

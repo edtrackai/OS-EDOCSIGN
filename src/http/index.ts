@@ -550,7 +550,7 @@ export function createHttpApp({ signing, accounts, keys, office, templates, batc
       return key;
     }
     if (!key.scopes.includes('accounts:manage')) {
-      if (reference !== undefined) throw new c.EsignError('insufficient_scope');
+      if (reference !== undefined) throw c.missingScope('accounts:manage');
       return key;
     }
     if (reference === undefined) throw new c.EsignError('account_required');
@@ -591,7 +591,7 @@ export function createHttpApp({ signing, accounts, keys, office, templates, batc
         await limit('failed-ip:' + ip, 30);
         throw new c.EsignError('unauthorized');
       }
-      if (!key.scopes.includes(route.scope)) throw new c.EsignError('insufficient_scope');
+      if (!key.scopes.includes(route.scope)) throw c.missingScope(route.scope);
       const caller = await accountOf(req, key, name);
       // First the customer's own limit, so that one busy customer does not use up what the others need.
       // Confirmations come by themselves from every open page. They have a limit of their own, so that they never use up the one for the work.

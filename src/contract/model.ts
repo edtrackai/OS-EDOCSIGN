@@ -1463,7 +1463,7 @@ export type WebhookEventType = z.infer<typeof WebhookEventTypeSchema>;
 
 export const CreateWebhookEndpointSchema = z
   .object({
-    url: z.url({ protocol: /^https$/ }).max(2000),
+    url: z.url({ protocol: /^https$/, error: 'This must be a public https address. The service cannot call your own computer.' }).max(2000),
     events: z.array(WebhookEventTypeSchema).min(1),
   })
   .strict();

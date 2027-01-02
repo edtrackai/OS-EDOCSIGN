@@ -2,7 +2,7 @@
 //
 //   SIGNING_URL=http://localhost:3000 SIGNING_API_KEY=esk_... node examples/connect/server.mjs
 //
-// Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
+// Then open the address that it prints. PORT is 4000 when you leave it out. The signing service must list this address in OFFICE_FRAME_ORIGINS.
 // Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
 // which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 import { randomBytes, randomUUID } from 'node:crypto';

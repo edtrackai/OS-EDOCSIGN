@@ -51,10 +51,11 @@ def answer(wanted):
     return ask(*give)
 
 
-def slow_names(seconds):
+def slow_names(seconds, only=None):
     """As when nobody tells this computer quickly where the service is."""
     def slow(*args, **more):
-        time.sleep(seconds)
+        if only in (None, args[0]):
+            time.sleep(seconds)
         return found(*args, **more)
     socket.getaddrinfo = slow if seconds else found
 
@@ -63,7 +64,7 @@ for line in sys.stdin:
     signing = None
     try:
         wanted = json.loads(line)
-        slow_names(wanted.get("slowName", 0))
+        slow_names(wanted.get("slowName") or wanted.get("slowLocalhost", 0), "localhost" if wanted.get("slowLocalhost") else None)
         result = {"result": to_json(answer(wanted))}
     except Exception as error:
         # What a careless program would print or log. None of it may show the key.

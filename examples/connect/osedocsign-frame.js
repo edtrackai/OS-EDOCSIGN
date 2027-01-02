@@ -24,10 +24,13 @@ const WORDS = {
   failed: 'The signing screens could not be opened.',
   ended: 'The signing screens were closed, because they were not used for a while or your access changed. Documents you saved or sent are safe.',
   again: 'Open again',
+  // Instead of a browser's grey face. {page} is the address of this page.
+  blocked: 'The signing screens did not answer here. For whoever runs this software: add {page} to the setting OFFICE_FRAME_ORIGINS of the signing service and start it again. '
+    + 'If it is there already, check that the service is running, and that the Content-Security-Policy of this page lets the screens in.',
 };
 export function showSigning(container, getLink, words = {}, sent = () => {}, { confirmEveryMinutes = 15, keepOpen } = {}) {
   const say = { ...WORDS, ...words };
-  let frame = null, origin = null, closed = false;
+  let frame = null, origin = null, closed = false, opened = false, blocked = null;
 
   function notice(message) {
     const text = document.createElement('p'), button = document.createElement('button');
@@ -38,7 +41,7 @@ export function showSigning(container, getLink, words = {}, sent = () => {}, { c
     container.replaceChildren(text, button);
   }
   async function open() {
-    frame = null;
+    frame = null; opened = false;
     container.replaceChildren();
     try {
       const { url } = await getLink();
@@ -51,11 +54,28 @@ export function showSigning(container, getLink, words = {}, sent = () => {}, { c
       Object.assign(frame.style, { display: 'block', width: '100%', height: '100%', minHeight: '40rem', border: '0' });
       frame.src = url;
       container.replaceChildren(frame);
-    } catch { if (!closed) notice(say.failed); }
+      if (/[#&]tells=1$/.test(url)) watch(frame);
+    } catch (error) { console.warn('The link for the signing screens did not come:', error); if (!closed) notice(say.failed); }
+  }
+  /** A page cannot see that the browser refused to show a frame. But a service from 0.17.0 says so in its link that its screens tell when they are there. */
+  function watch(mine) {
+    setTimeout(() => {
+      if (frame !== mine || opened) return;
+      blocked = document.createElement('p');
+      blocked.textContent = say.blocked.replace('{page}', location.origin); blocked.setAttribute('role', 'alert');
+      mine.style.display = 'none'; // it stays, for a slow connection
+      container.append(blocked);
+    }, 6000);
+  }
+  function show() {
+    opened = true;
+    blocked?.remove();
+    frame.style.display = 'block';
   }
   function receive(event) {
     // Listen only to our own frame, and only at the address the link came from.
     if (!frame || event.source !== frame.contentWindow || event.origin !== origin) return;
+    if (event.data?.type === 'osedocsign:opened') show();
     if (event.data?.type === 'osedocsign:session-ended') notice(say.ended);
     if (event.data?.type === 'osedocsign:sent') sent(event.data.requestId);
   }

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { signInEnds, signInWorks } from '../sign-in/standing.js';
-import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
+import { EsignError, LIMITS, missingScope, officeUrl } from '../contract/index.js';
 import type { Clock, FoundOfficeSession, IdGenerator, LookService, OfficeSessionService, SigningService, SignInMethod, Store, StoredMember, StoredOfficeSession, StoredSignIn } from '../contract/index.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
@@ -50,9 +50,9 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
     async create(caller, { person: { email, ...who }, role, metadata, start: wanted, confirmEveryMinutes }) {
       const person = email ? { ...who, email } : who;
       const { apiKeyId } = caller;
-      if (caller.person || apiKeyId === null || !caller.scopes.includes('sessions:create') ||
-          (role === 'manager' && !caller.scopes.includes('sessions:create_manager'))) throw new EsignError('insufficient_scope');
-      if (wanted && 'documentId' in wanted && !caller.scopes.includes('documents:write')) throw new EsignError('insufficient_scope');
+      if (caller.person || apiKeyId === null) throw new EsignError('insufficient_scope');
+      const needed = ['sessions:create', ...(role === 'manager' ? ['sessions:create_manager'] as const : []), ...(wanted && 'documentId' in wanted ? ['documents:write'] as const : [])] as const;
+      for (const scope of needed) if (!caller.scopes.includes(scope)) throw missingScope(scope);
       const code = randomBytes(32).toString('base64url');
       const createdAt = now();
       const codeExpiresAt = after(createdAt, LIMITS.officeCodeSeconds * 1000);

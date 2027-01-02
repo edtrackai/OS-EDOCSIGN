@@ -3,7 +3,7 @@
 #   SIGNING_URL=http://localhost:3000 SIGNING_API_KEY=esk_... python examples/connect/server.py
 #
 # The key needs the scopes accounts:manage,sessions:create,documents:write,templates:write, and for webhooks requests:read,webhooks:manage.
-# Then open the address that it prints. The signing service must list this address in OFFICE_FRAME_ORIGINS.
+# Then open the address that it prints. PORT is 4000 when you leave it out. The signing service must list this address in OFFICE_FRAME_ORIGINS.
 # Webhooks only reach a public https address. If this program has one, set it as PUBLIC_URL. Signed PDFs then go into the folder SIGNED_FOLDER,
 # which only this program should be able to use. Without it, that is .osedocsign-example in your home folder.
 import json
@@ -24,6 +24,7 @@ from osedocsign import Signing, SigningError, read_webhook
 
 signing_url = os.environ.get("SIGNING_URL", "http://localhost:3000")
 public_url = os.environ.get("PUBLIC_URL")
+port = int(os.environ.get("PORT", "4000"))
 
 # guide: signing
 saved = {}  # Stands for your own database: a list for each customer.
@@ -272,5 +273,5 @@ if __name__ == "__main__":
         if not os.environ.get("SIGNED_FOLDER"):
             check_private_folder()
         threading.Thread(target=fetch_again_and_again, daemon=True).start()
-    print("Open http://localhost:4000/?key=" + start_key, flush=True)
-    ThreadingHTTPServer(("127.0.0.1", 4000), Software).serve_forever()
+    print(f"Open http://localhost:{port}/?key=" + start_key, flush=True)
+    ThreadingHTTPServer(("127.0.0.1", port), Software).serve_forever()
