@@ -196,6 +196,10 @@ it('says what a restore brings back and what it loses', async () => {
   expect(text).toMatch(/erased and will be back.*\n {2}request req_erased/);
   expect(text).not.toContain('req_long_gone');
   const whole = JSON.stringify(await describeDatabase(incoming));
+  // The database in use can be of a version that had no logos.
+  await withAdmin(client => client.query('DROP TABLE esign.looks'), live);
+  expect((await describeDatabase(live)).looks).toEqual([]);
+  expect((await compared()).join('\n')).toContain('acc_look_gone');
   for (const part of ['', '{}', whole.slice(0, -1)]) expect(() => parseDescription(part)).toThrow('not complete');
 });
 });

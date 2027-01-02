@@ -172,13 +172,15 @@ export function parseDescription(input: string): Description {
 /** What `compareDatabases` needs to know, so that a backup can be compared without being beside the live database. */
 export const describeDatabase = (name?: string): Promise<Description> => withAdmin(async client => {
   const rows = async <T extends pg.QueryResultRow>(text: string) => (await client.query<T>(text)).rows;
+  // A restore with a newer version looks at the database in use before it changes it. One from before 0.11.0 has no logos yet.
+  const looks = Boolean((await client.query("SELECT to_regclass('esign.looks') AS present")).rows[0].present);
   return {
     keys: await rows("SELECT k.id,k.data->>'label' AS label,a.data->>'name' AS account,k.data->>'revokedAt' IS NOT NULL AS revoked FROM esign.keys k JOIN esign.accounts a ON a.account_id=k.account_id AND a.id=k.account_id ORDER BY k.id"),
     endpoints: await rows("SELECT id,data->>'url' AS url FROM esign.endpoints ORDER BY id"),
     deletions: await rows('SELECT kind,id FROM esign.deletions ORDER BY id'),
     requests: await rows("SELECT id,data->'request'->>'status' AS status FROM esign.requests"),
     documents: await rows('SELECT id FROM esign.documents'),
-    looks: await rows("SELECT l.account_id AS id,a.data->>'name' AS account,concat_ws(' ',l.accent_color,md5(l.logo)) AS look FROM esign.looks l LEFT JOIN esign.accounts a ON a.account_id=l.account_id AND a.id=l.account_id ORDER BY 1"),
+    looks: !looks ? [] : await rows("SELECT l.account_id AS id,a.data->>'name' AS account,concat_ws(' ',l.accent_color,md5(l.logo)) AS look FROM esign.looks l LEFT JOIN esign.accounts a ON a.account_id=l.account_id AND a.id=l.account_id ORDER BY 1"),
   };
 }, name);
 
