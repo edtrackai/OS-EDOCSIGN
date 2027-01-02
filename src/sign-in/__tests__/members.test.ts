@@ -125,6 +125,12 @@ test.skipIf(!databaseUrl)('a session of a person depends on the person, the role
       for (const [n, table] of tables.entries()) await admin.query(`INSERT INTO esign.${table} VALUES($1,$2,$3) ON CONFLICT(account_id,id) DO UPDATE SET data=excluded.data`, [a, saved[n].id, saved[n].data]);
       await user.ok('openOffice');
     }
+    // A page that was open as a manager does not go on when the same person is only a sender now, and the other way round.
+    const { memberId: boss } = await t.service.members.add(a, ada, server), manager = t.use((await t.service.office.openFor(await giveSignIn(store, a, boss, 'passkey'))).token);
+    await manager.ok('openOffice');
+    await admin.query("UPDATE esign.members SET data=data||'{\"role\":\"sender\"}' WHERE id=$1", [boss]);
+    await refused(manager.call('openOffice'), 401, 'office_session_ended');
+    await admin.query('DELETE FROM esign.members WHERE id=$1', [boss]); await admin.query("DELETE FROM esign.sign_ins WHERE data->>'memberId'=$1", [boss]);
     // Two hours without use, and using it starts them again.
     await admin.query(`UPDATE esign.sign_ins SET data=data||'{"lastUsedAt":"${ago(LIMITS.signInIdleMinutes - 1)}"}'`);
     await user.ok('openOffice');

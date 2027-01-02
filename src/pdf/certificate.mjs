@@ -143,7 +143,8 @@ const repeated = 5;
 /** So many events can be printed in the time and the room that a certificate has, even with the longest texts. One with a person counts twice. */
 const mostPrinted = 650;
 /** Only events that agree in all of this are the same. With too many different ones, less and less has to agree. */
-const sameness = [['apiKeyId', 'person', 'reason', 'ip', 'userAgent'], ['apiKeyId', 'person', 'reason', 'ip'], ['apiKeyId', 'person', 'reason'], []];
+const sameness = [['apiKeyId', 'person', 'signedInWith', 'reason', 'ip', 'userAgent'], ['apiKeyId', 'person', 'signedInWith', 'reason', 'ip'], ['apiKeyId', 'person', 'signedInWith', 'reason'], []];
+const signInWords = { email_code: 'a code sent by email', passkey: 'a passkey' };
 /** Every link has its own number. That alone does not make a visit another one. */
 const numbered = new Set(['link_opened', 'document_delivered']);
 /**
@@ -188,17 +189,20 @@ function compare(group) {
   const without = name => group.filter(({ event }) => !event[name]).length;
   const some = values => values.slice(0, 20).join(', ') + (values.length > 20 ? ` and ${values.length - 20} more` : '');
   const ips = different('ip'), missing = without('ip'), keys = different('apiKeyId'), people = different('person'), browsers = different('userAgent'), reasons = different('reason');
+  // Some of these people may have signed in here, and others may have been named by other software.
+  const ways = different('signedInWith'), software = !ways.length;
   const count = group.length, place = ips.length === 1 ? `from the IP address ${ips[0]}` : `from ${ips.length} different IP addresses`;
   const from = !ips.length ? 'without a recorded IP address' : missing ? `${place}. ${missing} of the ${count} times had no recorded address.` : place;
   const mixed = (name, values) => values.length > 1 || values.length === 1 && without(name) > 0;
   const differences = [], details = [];
-  if (mixed('person', people)) { differences.push(`Different people named by the connected software: ${people.length}`); details.push(['IDs given by the connected software', some(people.map(({ id }) => quoted(oneSpace(id))))]); }
+  if (mixed('person', people)) { differences.push(`Different people ${software ? 'named by the connected software' : 'recorded'}: ${people.length}`); details.push([software ? 'IDs given by the connected software' : 'IDs recorded', some(people.map(({ id }) => quoted(oneSpace(id))))]); }
+  if (mixed('signedInWith', ways)) differences.push(`Ways in which people signed in to this service: ${ways.map(way => signInWords[way]).join(', ')}`);
   if (mixed('apiKeyId', keys)) { differences.push(`Different API keys used: ${keys.length}`); details.push(['API keys used', some(keys)]); }
   if (ips.length > 1) details.push(['IP addresses recorded', some(ips)]);
   if (mixed('userAgent', browsers)) { differences.push(`Different browsers or programs reported: ${browsers.length}`); details.push(['Different user-agents reported by the clients', String(browsers.length)]); }
   else if (browsers.length) details.push(['User-agent reported by the client', 'the same each time']);
   if (reasons.length) details.push([reasons.length > 1 ? 'Reasons' : 'Reason', some(reasons.map(reason => quoted(oneSpace(reason))))]);
-  return { from, missing: ips.length ? missing : 0, differences, details, person: people.length === 1 && !without('person') ? people[0] : undefined, apiKeyId: keys.length === 1 && !without('apiKeyId') ? keys[0] : null, anyKey: keys.length > 0 };
+  return { from, missing: ips.length ? missing : 0, differences, details, person: people.length === 1 && !without('person') ? people[0] : undefined, apiKeyId: keys.length === 1 && !without('apiKeyId') ? keys[0] : null, signedInWith: ways.length === 1 && !without('signedInWith') ? ways[0] : undefined, software, anyActor: keys.length + people.length > 0 };
 }
 const notPrinted = more => `${more} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service.`;
 /** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
@@ -268,11 +272,11 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
 
   write('section', 'What the service recorded');
   for (const { index, event, more, until, all, from, missing, differences, ...same } of events) together(() => {
-    const { person, apiKeyId } = more ? same : event;
+    const { person, apiKeyId, signedInWith, software = !signedInWith } = more ? same : event;
     write('label', more ? `${readable(event.occurredAt)} to ${readable(until)}` : `${index + 1}.  ${readable(event.occurredAt)}`);
     write('value', capital(describe(event.type)) + (more ? `, ${more} more times` : ''));
     if (event.signerId) quote('who', numbers.has(event.signerId) ? `Signer ${numbers.get(event.signerId)}: ${name(input.signers[numbers.get(event.signerId) - 1].name)}` : `Signer: ${name(event.signerId)}`);
-    if (person) quote('who', `Person named by the connected software: ${name(person.name)} (${person.email === undefined ? name(person.id) : quoted(person.email)})`);
+    if (person) quote('who', `${signedInWith ? `Person who signed in to this service with ${signInWords[signedInWith]}` : software ? 'Person named by the connected software' : 'Person recorded'}: ${name(person.name)} (${person.email === undefined ? name(person.id) : quoted(person.email)})`);
     if (apiKeyId) write('who', 'An API key was used');
     if (more) { write('who', missing ? capital(from) : `All ${all} times ${from}`); for (const each of differences) write('who', each); write('who', notPrinted(more)); }
   });
@@ -324,15 +328,15 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('block', 'Events');
-  for (const { index, event, more, until, all, from, details, anyKey, ...same } of events) together(() => {
-    const { signature, template, files } = event, { person, apiKeyId } = more ? same : event;
+  for (const { index, event, more, until, all, from, details, anyActor, ...same } of events) together(() => {
+    const { signature, template, files } = event, { person, apiKeyId, signedInWith, software = !signedInWith } = more ? same : event;
     write('record', more ? `${more} more events: ${describe(event.type)}` : `Event ${index + 1}: ${describe(event.type)}`);
     if (more) { detail('First of them', `${event.occurredAt} UTC`); detail('Last of them', `${until} UTC`); }
     else { detail('Event ID', event.id); detail('Time', `${event.occurredAt} UTC`); }
     if (event.signerId) detail('Signer ID', event.signerId);
-    if (person) detail('ID given by the connected software', name(person.id));
+    if (person) detail(software ? 'ID given by the connected software' : 'ID recorded', name(person.id));
     if (apiKeyId) detail('API key used', apiKeyId);
-    if (!event.signerId && !apiKeyId && !anyKey && !event.statement) detail('Actor identifier', 'Unavailable');
+    if (!event.signerId && !apiKeyId && !person && !anyActor && !event.statement) detail('Actor identifier', 'Unavailable');
     detail('Presented document SHA-256', event.documentSha256);
     if (more) { detail(`All ${all} events together`, from); for (const [label, value] of details) detail(label, value); write('small', notPrinted(more)); return; }
     detail('IP address recorded', event.ip ?? 'Unavailable');

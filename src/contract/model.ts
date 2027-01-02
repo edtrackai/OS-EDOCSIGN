@@ -1106,8 +1106,10 @@ export const EvidenceEventSchema = z.object({
   signerId: idSchema('signer').nullable(),
   /** The API key that acted, when a caller did it. */
   apiKeyId: idSchema('apiKey').nullable(),
-  /** The office user who acted, as stated by the software that holds the API key. Absent for everything else. */
+  /** The office user who acted, as stated by the software that holds the API key, or a person who signed in to the service itself. Absent for everything else. */
   person: OfficePersonSchema.optional(),
+  /** Only for a person who signed in to the service itself. It says how, and nothing about who the person really is. */
+  signedInWith: z.enum(['email_code', 'passkey']).optional(),
   /** IP address recorded for the request, not a verified identity. */
   ip: z.string().max(64).nullable(),
   /** User-agent text reported by the client. */

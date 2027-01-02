@@ -272,6 +272,31 @@ it('always prints what differs between events of one kind, wherever it stands', 
   }
 }, 60_000);
 
+it('has other words for people who signed in to the service, and never says that other software named them', async () => {
+  const ada = { id: 'mem_' + 'a'.repeat(26), name: 'Ada Office', email: 'ada@example.com' }, key = 'key_' + 'a'.repeat(22);
+  const change = async (count: number, each: (n: number) => Partial<EvidenceEvent>) => {
+    const input = await cases.typed!();
+    input.evidence = input.evidence.map(event => ({ ...event, apiKeyId: null, person: undefined }));
+    return (await certificateWith(input, again(input, count, n => ({ type: 'placement_changed', apiKeyId: null, ...each(n) })))).text;
+  };
+  for (const [way, words] of [['email_code', 'a code sent by email'], ['passkey', 'a passkey']] as const) for (const count of [1, 9]) {
+    const text = await change(count, () => ({ person: ada, signedInWith: way }));
+    expect(text).toContain(bare(`Person who signed in to this service with ${words}: “Ada Office” (“ada@example.com”)`));
+    expect(text).toContain(bare(`ID recorded: “${ada.id}”`));
+    expect(text).not.toContain(bare('connected software'));
+    expect(text).not.toContain(bare('An API key was used'));
+    expect(text.slice(text.lastIndexOf(bare('IDrecorded')))).not.toContain(bare('Actor identifier: Unavailable'));
+  }
+  // The same person in two ways is never shortened into one.
+  const both = await change(12, n => ({ person: ada, signedInWith: n === 5 ? 'email_code' as const : 'passkey' as const }));
+  expect(both.match(/Personwhosignedintothisservicewithacodesentbyemailx?:/g)).toHaveLength(1);
+  // So many different ones that all are put together, and some came from other software.
+  const mixed = await change(3_000, n => n % 3 ? { person: { ...ada, id: ada.id.slice(0, -4) + String(n).padStart(4, '0') }, signedInWith: n % 3 === 1 ? 'email_code' as const : 'passkey' as const } : { person: { id: 'user:' + n, name: 'Person ' + n }, apiKeyId: key });
+  expect(mixed).toContain(bare('Different people recorded: 3000'));
+  expect(mixed).toContain(bare('Ways in which people signed in to this service: '));
+  expect(mixed).not.toContain(bare('Different people named by the connected software'));
+}, 60_000);
+
 it('prints every opening from another address after many new links, and says what is left out when there are too many', async () => {
   for (const [count, different] of [[300, false], [300, true], [3_000, true]] as const) {
     const input = await cases.typed!(), { signerId } = input.signers[0]!, strange = count / 2;

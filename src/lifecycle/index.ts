@@ -95,7 +95,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     try { await work(); } catch (error) { logFailure(j.requestId,j.kind,error); throw error; }
   };
   const personOf = (c: Caller) => c.person&&{id:c.person.id,name:c.person.name,...(c.person.email===undefined?{}:{email:c.person.email})};
-  const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...o});
+  const actor = (c: Caller,o: RequestOrigin) => ({apiKeyId:c.apiKeyId,...(c.person?{person:personOf(c)}:{}),...(c.signedInWith?{signedInWith:c.signedInWith}:{}),...o});
   const office = (c: Caller) => { if(!c.person)throw new EsignError('insufficient_scope'); return c.person; };
   /** The request as callers see it. Without the setting it has no `reminders` at all, so older requests stay as they were. */
   const shown = (r: StoredRequest): SignatureRequest => r.remindEveryDays===undefined?r.request:{...r.request,reminders:r.remindEveryDays===null?null:

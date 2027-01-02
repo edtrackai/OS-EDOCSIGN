@@ -23,10 +23,10 @@ export async function evidenceTime(tx:AccountTx,requestId:string,proposed:string
   return proposed;
 }
 
-/** The operator's void evidence has no API key; a customer-supplied reason cannot establish a completion failure. */
+/** The operator's void evidence has neither an API key nor a person; a customer-supplied reason cannot establish a completion failure. */
 export function isCompletionFailed(request:Pick<SignatureRequest,'status'|'problem'>, ending?:EvidenceEvent):boolean {
   if(request.status==='completing')return request.problem==='completion_failed';
-  return request.status==='voided'&&ending?.type==='voided'&&ending.apiKeyId===null&&
+  return request.status==='voided'&&ending?.type==='voided'&&ending.apiKeyId===null&&ending.person===undefined&&
     (ending.reason?.startsWith('Sealing failed: ')??false);
 }
 
