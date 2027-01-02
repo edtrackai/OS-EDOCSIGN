@@ -34,9 +34,12 @@ async function ask(work) {
 }
 
 /** Each try begins with a new question from the service, because every one is taken only once. */
-export async function addDevice(setupCode) {
+export async function addDevice(setupCode, personId) {
   check();
   const proof = setupCode === undefined ? {} : { setupCode }, options = await call('startDevice', proof);
+  // The cookie belongs to the whole browser. In another tab somebody else may have signed in since this page was opened.
+  if (personId !== undefined && atob(options.user.id.replaceAll('-', '+').replaceAll('_', '/')) !== personId)
+    throw { code: 'device', message: 'Somebody else signed in with this browser in the meantime. Load this page again.' };
   const made = await ask(() => navigator.credentials.create({ publicKey: {
     challenge: decode(options.challenge), rp: options.rp, user: { ...options.user, id: decode(options.user.id) },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], excludeCredentials: known(options.existing),

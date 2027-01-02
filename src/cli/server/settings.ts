@@ -24,8 +24,8 @@ const MADE = ['BASE_URL', 'LINK_KEY', 'WEBHOOK_ENCRYPTION_KEY', 'PROOF_SIGNING_K
   'DATABASE_URL', 'DATABASE_ALLOW_INSECURE', 'LISTEN_HOST', 'PORT', 'TRUST_PROXY'];
 const SERVER = ['PROJECT', 'WAY', 'HOST', 'ADDRESS', 'PORT', 'CERTIFICATES', 'OUTGOING'].map(name => 'OSEDOCSIGN_' + name);
 const ANSWERS = ['ADDRESS', 'WAY', 'LOCAL_PORT', 'CERTIFICATES', 'PROJECT'];
-/** The first company and its manager. They are no settings and only checked here, before anything is installed. */
-const FIRST = ['COMPANY', 'MANAGER_EMAIL', 'MANAGER_NAME'];
+/** The first company with its manager, and the first product. They are no settings and only checked here, before anything is installed. */
+const FIRST = ['COMPANY', 'MANAGER_EMAIL', 'MANAGER_NAME', 'PRODUCT'];
 
 /** Errors name the setting and never show its value. */
 export function parseValues(text: string, name: string): Values {
@@ -129,10 +129,12 @@ function baseUrl(answer: string): string {
 /** Complete settings with new keys, from the answers of the person who installs. */
 export function newSettings(answers: Values): ServerSettings {
   for (const key of answers.keys()) if (!FREE.test(key) && !ANSWERS.includes(key) && !FIRST.includes(key)) throw new CommandError(`${key} is not a setting that can be answered`);
-  const [company, email, name] = FIRST.map(key => answers.get(key)?.trim() ?? '') as [string, string, string];
+  const [company, email, name, product] = FIRST.map(key => answers.get(key)?.trim() ?? '') as [string, string, string, string];
   if (company || email || name) {
     if (answers.get('SIGN_IN') !== 'email') throw new CommandError('COMPANY, MANAGER_EMAIL and MANAGER_NAME need SIGN_IN=email');
     checkFirstPerson(company, email, name);
+    // Each is an account with this name, and the managers of the company would otherwise see what the product sends.
+    if (company.toLowerCase() === product.toLowerCase()) throw new CommandError('COMPANY and PRODUCT need different names');
   }
   const key = () => randomBytes(32).toString('base64');
   const service: Values = new Map([['BASE_URL', baseUrl(answers.get('ADDRESS') ?? '')], ['LINK_KEY', key()], ['WEBHOOK_ENCRYPTION_KEY', key()], ['PROOF_SIGNING_KEY', key()]]);

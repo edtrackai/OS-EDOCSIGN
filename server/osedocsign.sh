@@ -505,8 +505,8 @@ ask_all() {
 
 answers() { # One KEY=value on each line, for the service's own check. They go through a pipe and never onto a command line.
   local key
-  if [ -n "$answers_file" ]; then grep -v -E '^(PRODUCT|TEST_EMAIL)=' -- "$answers_file" || true
-  else for key in "${!answer[@]}"; do case $key in PRODUCT | TEST_EMAIL | PEOPLE) ;; *) printf '%s=%s\n' "$key" "${answer[$key]}" ;; esac; done; fi
+  if [ -n "$answers_file" ]; then grep -v -E '^TEST_EMAIL=' -- "$answers_file" || true
+  else for key in "${!answer[@]}"; do case $key in TEST_EMAIL | PEOPLE) ;; *) printf '%s=%s\n' "$key" "${answer[$key]}" ;; esac; done; fi
   printf '\nPROJECT=%s\n' "$project"
   if [ -n "$way" ]; then printf 'WAY=%s\n' "$way"; fi
   if [ -n "$port" ]; then printf 'LOCAL_PORT=%s\n' "$port"; fi
@@ -675,7 +675,12 @@ installed_settings() {
   prefixed server "$settings/server.env"
 }
 
-held_note() { if [ "$OSEDOCSIGN_OUTGOING" = hold ]; then warn 'EMAILS AND WEBHOOKS ARE HELD since the restore, and nobody can sign in here. When the old server is off, run: osedocsign send-waiting'; fi; }
+people_sign_in() { grep -q '^SIGN_IN=email$' "$settings/accepted.env"; }
+held_note() {
+  [ "$OSEDOCSIGN_OUTGOING" = hold ] || return 0
+  warn 'EMAILS AND WEBHOOKS ARE HELD since the restore. When the old server is off, run: osedocsign send-waiting'
+  if people_sign_in; then warn 'Until then nobody can sign in here.'; fi
+}
 
 # --- commands ---------------------------------------------------------------------------------------------------------
 
@@ -1041,7 +1046,8 @@ command_restore() {
     say "What changes on $OSEDOCSIGN_ADDRESS when this backup takes the place of the database that is in use:"
     compose run --rm -T --no-deps tools compare-databases osedocsign <"$work/description" || die 'The backup could not be compared with what is in use. Nothing was changed.'
     say
-    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held, and nobody can sign in here, until you run send-waiting.'
+    say 'The database that is in use now is put aside and not deleted. Emails and webhooks are held until you run send-waiting.'
+    if people_sign_in; then say 'Until then nobody can sign in here either.'; fi
     confirm "$OSEDOCSIGN_ADDRESS"
   fi
   need_database_space compose exec -T db
@@ -1091,6 +1097,7 @@ say_people() {
   else say 'These people can sign in again from now on. Anybody you removed after this database was in use is back:'; fi
   say "$people"
   say 'Is this list right? If not, type no, and remove people with: osedocsign person remove EMAIL'
+  say 'For the only manager who has a device, use this first: osedocsign person new-device EMAIL'
   say
 }
 

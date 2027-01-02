@@ -13,6 +13,8 @@ start_mail
 override "$folder"
 answers_for "$space/answers" SIGN_IN=email 'COMPANY=Example Ltd' MANAGER_EMAIL=ada 'MANAGER_NAME=Ada Boss'
 refuses 'MANAGER_EMAIL must be an email address' first install --answers "$space/answers" --local
+answers_for "$space/answers" SIGN_IN=email 'COMPANY=My Product' MANAGER_EMAIL=ada@example.com 'MANAGER_NAME=Ada Boss' 'PRODUCT=My product'
+refuses 'need different names' first install --answers "$space/answers" --local
 
 step 'Install'
 answers_for "$space/answers" SIGN_IN=email 'COMPANY=Example Ltd' MANAGER_EMAIL=ada@example.com 'MANAGER_NAME=Ada Boss' 'PRODUCT=My product'
@@ -54,7 +56,7 @@ is '503 sign_in_closed' person ask ben@example.com
 for name in ben cy; do is '503 sign_in_closed' person open "$name@example.com" "$name"; done
 sleep 5
 [ "$(mails)" = "$before" ] || wrong 'a code left the restored copy'
-server status 2>&1 | grep 'nobody can sign in here'
+server status 2>&1 | grep 'Until then nobody can sign in here'
 if server send-waiting --confirm no >"$space/said" 2>&1; then wrong 'it was accepted'; fi
 grep 'Is this list right' "$space/said"
 grep '  cy@example.com  Cy Sender, sender of Example Ltd' "$space/said"

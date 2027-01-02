@@ -72,7 +72,8 @@ export async function runPersonCommand(args: string[], members: MemberService, s
     }
   } catch (error) {
     if (error instanceof EsignError && error.code === 'not_found') throw new CommandError('There is no account with this ID');
-    if (error instanceof EsignError && ['member_exists', 'member_limit', 'last_manager'].includes(error.code)) throw new CommandError(error.message);
+    if (error instanceof EsignError && error.code === 'last_manager') throw new CommandError(error.message + ' If they have to go in any case: take their devices away with person new-device, and then use person remove. After that add another manager.');
+    if (error instanceof EsignError && ['member_exists', 'member_limit'].includes(error.code)) throw new CommandError(error.message);
     throw error;
   }
   if (!signIn) write('Nobody can sign in yet, because SIGN_IN is not set to email.');

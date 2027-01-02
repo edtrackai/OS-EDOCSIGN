@@ -48,6 +48,15 @@ it('needs no account id, and asks for the company only when there are several', 
   await expect(person(['add', 'x', 'X', 'sender'])).rejects.toThrow('Invalid email');
 });
 
+it('shows the way out when the only manager with a device has to go, as after a restore', async () => {
+  const ada = (await withAdmin(client => client.query("SELECT account_id AS account,id FROM esign.members WHERE data->>'email'='ada@example.com'"))).rows[0];
+  await withAdmin(client => client.query("INSERT INTO esign.passkeys VALUES($1,'psk_ada',$2)", [ada.account, { id: 'psk_ada', accountId: ada.account, memberId: ada.id, credentialId: 'ada', publicKey: '', createdAt: '2027-01-01T00:00:00.000Z', removedAt: null }]));
+  await expect(person(['remove', 'ada@example.com'])).rejects.toThrow(/person new-device.*person remove/s);
+  await person(['new-device', 'ada@example.com']);
+  await person(['remove', 'ada@example.com']);
+  expect(code(await person(['add', 'dora@example.com', 'Dora', 'manager'], 'Example Ltd'))).toHaveLength(11);
+});
+
 it('does not call a company a product', async () => {
   await makeProduct('My product');
   const products = (await describeProducts()).join('\n');

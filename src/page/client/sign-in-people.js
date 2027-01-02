@@ -49,7 +49,7 @@ export function peopleScreen({ call, enter, action, askFirst, load, me }) {
       const change = action(item), named = node => { for (const each of node.querySelectorAll('button')) each.setAttribute('aria-label', each.textContent + ', ' + person.name); };
       const run = (work, next) => change.run('One moment…', confirmed(item, work), next);
       if (self) {
-        button('Set up another device', tools, () => run(() => addDevice(), () => list('This device is set up for you.')));
+        button('Set up another device', tools, () => run(() => addDevice(undefined, me.person.id), () => list('This device is set up for you.')));
         continue;
       }
       if (manager) {

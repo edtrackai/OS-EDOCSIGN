@@ -48,9 +48,10 @@ it('takes the first company and its manager only together with SIGN_IN, and keep
   const made = newSettings(answers({ SIGN_IN: 'email', ...first }));
   expect(made.service.get('SIGN_IN')).toBe('email');
   expect(formatFiles(made)).not.toMatch(/Ada|ada@|Example Ltd/);
+  expect(newSettings(answers({ SIGN_IN: 'email', ...first, PRODUCT: 'My product' })).service.has('PRODUCT')).toBe(false);
   expect(newSettings(answers({ SIGN_IN: '', COMPANY: '', MANAGER_EMAIL: '', MANAGER_NAME: '' })).service.has('SIGN_IN')).toBe(false);
   for (const [change, message] of [[{ ...first }, 'need SIGN_IN=email'], [{ SIGN_IN: 'yes' }, 'SIGN_IN must be email'], [{ SIGN_IN: 'email', ...first, COMPANY: '' }, 'COMPANY must'], [{ SIGN_IN: 'email', ...first, MANAGER_EMAIL: 'ada' }, 'MANAGER_EMAIL must'],
-    [{ SIGN_IN: 'email', ...first, MANAGER_NAME: ' ' }, 'MANAGER_NAME must'], [{ SIGN_IN: 'email', ADDRESS: 'https://203.0.113.7:8443', WAY: 'behind' }, 'SIGN_IN needs a host name']] as [Record<string, string>, string][])
+    [{ SIGN_IN: 'email', ...first, PRODUCT: ' example LTD ' }, 'COMPANY and PRODUCT need different names'], [{ SIGN_IN: 'email', ...first, MANAGER_NAME: ' ' }, 'MANAGER_NAME must'], [{ SIGN_IN: 'email', ADDRESS: 'https://203.0.113.7:8443', WAY: 'behind' }, 'SIGN_IN needs a host name']] as [Record<string, string>, string][])
     expect(() => newSettings(answers(change)), message).toThrow(message);
 });
 

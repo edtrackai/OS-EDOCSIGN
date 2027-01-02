@@ -117,6 +117,22 @@ test.skipIf(!databaseUrl)('a manager looks after the people with the keyboard on
   await row('Ola Sender').getByRole('button', { name: 'Yes, remove' }).press('Enter');
   await page.getByText('Ola Sender was removed.').waitFor();
   expect(await row('Ola Sender').count()).toBe(0);
+  // Another manager signs in in a second tab. The device must not become theirs from this page.
+  const { memberId, setupCode: other } = await b.add('Quin Manager', 'quin@example.com', 'manager'), cookies = await page.context().cookies();
+  const guest = await b.open();
+  await virtualDevice(guest);
+  await guest.getByLabel('Your email address').fill('quin@example.com');
+  await guest.keyboard.press('Enter');
+  await guest.getByLabel('Code from the email').fill(await b.code('quin@example.com'));
+  await guest.keyboard.press('Enter');
+  await guest.getByLabel('Setup code').fill(other!);
+  await guest.keyboard.press('Enter');
+  await guest.getByRole('button', { name: 'People' }).waitFor();
+  await page.context().addCookies(await guest.context().cookies());
+  await row('Pat Manager').getByRole('button', { name: 'Set up another device' }).press('Enter');
+  await page.getByText('Somebody else signed in with this browser in the meantime. Load this page again.').waitFor();
+  expect((await b.service.members.list(b.accountId)).find(({ id }) => id === memberId)!.devices).toBe(1);
+  await page.context().addCookies(cookies);
   // The device that is set up already is not taken twice.
   await row('Pat Manager').getByRole('button', { name: 'Set up another device' }).press('Enter');
   await page.getByText('This device is already set up for you.').waitFor();

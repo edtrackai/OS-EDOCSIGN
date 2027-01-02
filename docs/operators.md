@@ -61,6 +61,8 @@ MANAGER_NAME=Ada Example
 MANAGER_EMAIL=ada@example.com
 ```
 
+`COMPANY` and `PRODUCT` are two separate accounts and need different names.
+
 `WAY=behind` and `LOCAL_PORT=3000` put the service behind a web server
 that this computer has already. It is then reachable only from the computer itself, and the script prints the lines for nginx and Caddy.
 Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence.
@@ -151,7 +153,7 @@ With more than one company add `--company "Example Ltd"`. Usually the managers a
 - **A setup code** is for the first device of a manager. It is shown once, works once, for 24 hours, and not after five wrong tries. Give it in person or by phone,
   never by email: it is what keeps somebody out who can read the mailbox. All managers get an email when a device was set up.
 - **A lost device:** another manager chooses "New device" under People, or you use `person new-device`. Encourage every manager to set up a second device, and every company to have a second manager.
-- **The last manager with a device cannot be removed**, so that nobody is locked out. `person new-device` works for them too.
+- **The last manager with a device cannot be removed**, so that nobody is locked out. If they have to go, use `person new-device`, then `person remove`, and add another manager.
 - **A name or an address cannot be changed.** Remove the person and add them again. They then start without the earlier documents, which the managers still see.
 - Whoever signs in stays signed in for 8 hours at most, and for 2 hours without using it. Changing `LINK_KEY` ends all codes that were given out.
 - `SIGN_IN=` and `apply` close it for everybody at once. Nobody is deleted.
@@ -201,7 +203,7 @@ Only an outside signer is asked for one trial signature at each start, if you us
 
 `send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
 If people sign in here, it also lists who can. **Anybody you removed after the backup was made is back.** If somebody is in the list who should not be, type
-`no`, remove them with `person remove` and start again. Everybody is signed out by a restore, and setup codes that were not used yet no longer work.
+`no`, remove them with `person remove` and start again. The only manager who has a device cannot be removed like that: use `person new-device` first, which takes the device away, then `person remove`, and add another manager. Everybody is signed out by a restore, and setup codes that were not used yet no longer work.
 
 Restore only files that you or somebody you trust made: whoever wrote the file knows its keys and decides what is in it.
 
