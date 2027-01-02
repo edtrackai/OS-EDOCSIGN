@@ -118,9 +118,11 @@ export function readTable(text, clock = () => performance.now()) {
 
 // A spreadsheet runs a cell that starts like this as a formula, also behind spaces. The wide signs are for Chinese and Japanese ones.
 const formula = /^'*(?:[\t\r\n]|[\s\p{Cf}]*[=+\-@＝＋－＠])/u;
-const protect = cell => formula.test(cell) ? "'" + cell : cell;
-/** Takes away exactly the apostrophe that `writeTable` put in front. */
-const readCell = cell => cell.startsWith("'") && formula.test(cell) ? cell.slice(1) : cell;
+// A spreadsheet that separates with semicolons or tabs cuts our cells there, and runs what then stands in front. A comma cuts nothing, because every cell has its quotes.
+const inner = `('*(?:[^\\S\\t\\r\\n]|[\\p{Cf}"])*[=+\\-@＝＋－＠])`, inside = new RegExp('([;\\t\\r\\n])' + inner, 'gu'), insideAgain = new RegExp("([;\\t\\r\\n])'" + inner, 'gu');
+const protect = cell => { const text = cell.replace(inside, "$1'$2"); return formula.test(text) ? "'" + text : text; };
+/** Takes away exactly the apostrophes that `writeTable` put in. */
+const readCell = cell => (cell.startsWith("'") && formula.test(cell) ? cell.slice(1) : cell).replace(insideAgain, '$1$2');
 /** A table for a spreadsheet, as the text of a file. Every table that leaves here goes through this. */
 export function writeTable(rows, delimiter = ',') {
   return '\ufeff' + rows.map(cells => cells.map(cell => '"' + protect(String(cell ?? '')).replaceAll('"', '""') + '"').join(delimiter) + '\r\n').join('');

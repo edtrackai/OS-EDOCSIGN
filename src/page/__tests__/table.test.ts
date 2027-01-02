@@ -102,6 +102,12 @@ it('gives no spreadsheet a formula to run', () => {
     // Taken away again when the corrected table comes back.
     expect(readTable(text).rows[0]!.cells[0]).toBe(cell.replace(/\r/g, '\n'));
   }
+  // A spreadsheet that separates with something else cuts inside our cells. None of the pieces may begin with a sign, also behind quotes.
+  for (const cell of ['x;=1+1;y', 'x\t=1', 'x\n-1', 'x; "=1+1"', 'x;;\u00a0+1', "x;'=1", 'a;=1;@b;c', 'x;\n=1']) {
+    const text = writeTable([['a', 'b'], ['1', cell]]);
+    for (const piece of text.slice(1).split(/[;\t\r\n]/)) expect(piece, JSON.stringify(cell)).not.toMatch(/^[\s"\u00a0]*[=+\-@]/);
+    expect(readTable(text).rows[0]!.cells[1]).toBe(cell);
+  }
   expect(writeTable([["O'Neill", "'80s", 'a=b', 950, null, 'a"b']])).toBe('\ufeff"O\'Neill","\'80s","a=b","950","","a""b"\r\n');
 });
 

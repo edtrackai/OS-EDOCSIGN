@@ -35,7 +35,7 @@ const cases={
   getBatch:{path:a=>batchPath(a.batch.id)},
   listBatchRows:{path:a=>batchPath(a.batch.id)+'/rows'},
   stopBatch:{path:a=>batchPath(a.batch.id)+'/stop'},
-  continueBatch:{path:a=>batchPath(a.batch.id)+'/continue',body:a=>({senderConfirmation:a.batchInput({id:a.template.id}).senderConfirmation})},
+  continueBatch:{path:a=>batchPath(a.batch.id)+'/continue',body:a=>({evenIfSentBefore:true,senderConfirmation:a.batchInput({id:a.template.id}).senderConfirmation})},
   saveAccount:{path:()=>'/v1/accounts/customer-1',body:a=>({name:'Customer of '+a.accountId})},
   getLook:{path:()=>'/v1/account/look'},
   saveLook:{path:()=>'/v1/account/look',body:a=>({accentColor:a.accentColor})},

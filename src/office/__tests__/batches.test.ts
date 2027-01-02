@@ -69,7 +69,7 @@ test.skipIf(!databaseUrl)('a sender sees only their own tables on every route, a
     const ann = await t.open(people.ann), bob = await t.open(people.bob), boss = await t.open({ id: 'boss', name: 'Boss' }, { role: 'manager' });
     const other = await t.f.account(t.service), stranger = await t.open(people.ann, { role: 'manager' }, other.apiKey);
     const { batch } = await ann.ok('checkOfficeBatch', {}, t.sheet([t.row(1)]));
-    const bodies: Partial<Record<OfficeRouteName, unknown>> = { getOfficeBatch: undefined, readOfficeBatchDocument: undefined, sendOfficeBatch: { contentSha256: batch.contentSha256, confirmation }, stopOfficeBatch: undefined, continueOfficeBatch: { confirmation } };
+    const bodies: Partial<Record<OfficeRouteName, unknown>> = { getOfficeBatch: undefined, readOfficeBatchDocument: undefined, sendOfficeBatch: { contentSha256: batch.contentSha256, confirmation }, stopOfficeBatch: undefined, continueOfficeBatch: { confirmation, evenIfSentBefore: false } };
     expect(Object.entries(OFFICE_ROUTES).filter(([, route]) => route.path.includes(':batchId')).map(([name]) => name).sort()).toEqual(Object.keys(bodies).sort());
     for (const [name, body] of Object.entries(bodies) as [OfficeRouteName, unknown][]) for (const by of [bob, stranger]) {
       const answers = await Promise.all([batch.id, nonexistent(batch.id)].map(async batchId => { const answer = await by.call(name, { batchId, row: '1' }, body), { error } = await answer.json() as any; return [answer.status, { ...error, requestId: '' }]; }));
@@ -81,7 +81,7 @@ test.skipIf(!databaseUrl)('a sender sees only their own tables on every route, a
     expect((await boss.ok('listOfficeBatches')).data).toMatchObject([{ id: batch.id, mine: false, ownerName: 'Ann Sender' }]);
     expect([(await bob.ok('listOfficeBatches')).data, (await stranger.ok('listOfficeBatches')).data]).toEqual([[], []]);
     await boss.ok('stopOfficeBatch', { batchId: batch.id });
-    await refused(boss.call('continueOfficeBatch', { batchId: batch.id }, { confirmation }), 404, 'not_found');
+    await refused(boss.call('continueOfficeBatch', { batchId: batch.id }, { confirmation, evenIfSentBefore: false }), 404, 'not_found');
     // Another person in the same browser window has limits of their own.
     for (let n = 0; n < 19; n++) expect((await ann.call('checkOfficeBatch', {}, t.sheet([]))).status).toBe(400);
     await refused(ann.call('checkOfficeBatch', {}, t.sheet([t.row(1)])), 429, 'rate_limited');

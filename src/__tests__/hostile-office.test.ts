@@ -77,7 +77,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
         case 'voidOfficeRequest': return { reason: 'No longer needed', ...(g.chance(0.5) ? { onlyDraft: g.chance(0.5) } : {}) };
         case 'checkOfficeBatch': return sheet(g.chance(0.8) ? formed.id : theirForm.id, 'Own title');
         case 'sendOfficeBatch': return { contentSha256: batch.contentSha256, confirmation: { ...confirmation, version: SENDER_CONFIRMATION_MANY.version } };
-        case 'continueOfficeBatch': return { confirmation: { ...confirmation, version: SENDER_CONFIRMATION_MANY.version } };
+        case 'continueOfficeBatch': return { evenIfSentBefore: g.chance(0.5), confirmation: { ...confirmation, version: SENDER_CONFIRMATION_MANY.version } };
         default: return undefined;
       }
     };

@@ -2,7 +2,7 @@ import { drawPng } from '../../pdf/png-fixtures.js';
 import { createHmac,randomUUID } from 'node:crypto';
 import { expect,it } from 'vitest';
 import { z } from 'zod';
-import { API_ROUTES,LINK_ROUTES,SYSTEM_ROUTES,SENDER_CONFIRMATION,SIGNER_CONSENT_VERSION } from '../../contract/index.js';
+import { API_ROUTES,LINK_ROUTES,SYSTEM_ROUTES,SENDER_CONFIRMATION,SENDER_CONFIRMATION_MANY,SIGNER_CONSENT_VERSION } from '../../contract/index.js';
 import { integration,until } from '../../__tests__/integration-fixture.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 
@@ -15,7 +15,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const doc=await (await fetch(base+'/openapi.json')).json() as any;
     const exercised=new Set<string>();
     const routes={...API_ROUTES,...LINK_ROUTES};
-    async function call(name:keyof typeof routes,params:Record<string,string>={},body?:unknown,token=apiKey){
+    async function call(name:keyof typeof routes,params:Record<string,string>={},body?:unknown,token=apiKey,status:number=routes[name].status){
       const route=routes[name];
       const path=route.path.replace(/:(\w+)/g,(_,key:string)=>params[key]!);
       const operation=doc.paths[route.path.replace(/:(\w+)/g,'{$1}')][route.method.toLowerCase()];
@@ -24,7 +24,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
       if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':name==='saveLogo'?'image/png':'application/json';
       const response=await fetch(base+path,{method:route.method,headers,
         body:body===undefined?undefined:name==='uploadDocument'||name==='saveLogo'?Buffer.from(body as Uint8Array):JSON.stringify(body)});
-      expect(response.status,name).toBe(route.status);
+      expect(response.status,name).toBe(status);
       const declared=operation.responses[response.status];
       expect(declared,name).toBeDefined();
       exercised.add(name);
@@ -103,6 +103,15 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     expect(new URL(opened.url).pathname).toBe('/office');
     expect(await call('confirmOfficeSessions',{},{personId:'user-1'})).toEqual({confirmed:0});
     expect(await call('endOfficeSessions',{},{personId:'user-1'})).toEqual({ended:1});
+    const senderConfirmation={version:SENDER_CONFIRMATION_MANY.version,accepted:true,confirmedBy:'Sender'};
+    // Enough rows that it still runs when it is stopped.
+    const batchInput={template:{reference:'lease'},senderName:'Sender',rows:Array.from({length:20},(_,n)=>({people:[{role:'tenant',name:'Tess',email:`tess${n}@example.com`}]}))};
+    expect(await call('createBatch',{},{...batchInput,check:true},apiKey,200)).toMatchObject({batch:null});
+    const {batch}=await call('createBatch',{},{...batchInput,senderConfirmation}),b={batchId:batch.id};
+    expect((await call('stopBatch',b)).status).toBe('stopped');
+    expect((await call('listBatchRows',b)).data).toHaveLength(20);
+    expect((await call('getBatch',b)).rows).toBe(20);
+    expect((await call('continueBatch',b,{senderConfirmation})).status).toBe('running');
     const endpoint=await call('createWebhookEndpoint',{}, {url:'https://example.com/hook',events:['request.completed']});
     await call('listWebhookEndpoints');
     await call('rotateWebhookSecret',{endpointId:endpoint.id});

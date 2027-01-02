@@ -70,7 +70,7 @@ it('says in words when everything goes out and where it stands', () => {
   expect(emailsText([day(1)], 1, false)).toBe('1 person gets an email today.');
   expect(emailsText([{ rows: 25, emails: 50 }, day(30)], 80, true)).toMatch(/^80 people get an email: 50 today and 30 later\. Whoever signs after /);
   expect(emailsText([day(0), day(80)], 76, false)).toBe('76 people get 80 emails, one for each document, all later.');
-  const row = (more: Partial<OfficeBatchRow>): OfficeBatchRow => ({ row: 1, status: 'sent', requestId: 'req', requestStatus: 'in_progress', reason: null, names: ['=Ada'], signed: 0, undelivered: false, content: null, ...more });
+  const row = (more: Partial<OfficeBatchRow>): OfficeBatchRow => ({ row: 1, status: 'sent', requestId: 'req', requestStatus: 'in_progress', reason: null, names: ['=Ada'], signed: 0, undelivered: false, sentBefore: null, content: null, ...more });
   const rows = [row({}), row({ requestStatus: 'completed' }), row({ undelivered: true }), row({ status: 'waiting', requestStatus: null }), row({ status: 'failed', requestStatus: null, requestId: null, reason: 'erased' }), row({ requestStatus: null }),
     row({ row: 7, status: 'failed', requestId: null, requestStatus: null, reason: 'invalid_request', content: { people: [{ role: 'tenant', name: 'Ada', email: '+ada@example.com' }], values: { rent: '950.00' } } as never })];
   expect(countStates(rows, true).slice(0, 2)).toEqual([{ state: 'waiting', count: 1 }, { state: 'unsent', count: 2 }]);

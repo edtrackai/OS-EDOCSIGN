@@ -210,7 +210,7 @@ sudo osedocsign send-waiting
 Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
 
 `send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Tables that were being sent to many people are
-stopped and never go on by themselves, because this database cannot know which of their documents went out after the backup. They are in the list too, and whoever sent them can press the button to send the rest. Some of them may have been sent by the old server after the backup was made; those people get them again.
+stopped and never go on by themselves, because this database cannot know which of their documents went out after the backup. No `batch.finished` tells connected software about that: it sees `restored` when it asks for the batch. They are in the list too, and whoever sent them can press the button to send the rest. Some of them may have been sent by the old server after the backup was made; those people get them again.
 If people sign in here, it also lists who can. **Anybody you removed after the backup was made is back.** If somebody is in the list who should not be, type
 `no`, remove them with `person remove` and start again. The only manager who has a device cannot be removed like that: use `person new-device` first, which takes the device away, then `person remove`, and add another manager. Everybody is signed out by a restore, and setup codes that were not used yet no longer work.
 

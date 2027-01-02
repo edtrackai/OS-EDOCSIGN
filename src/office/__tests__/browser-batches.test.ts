@@ -172,12 +172,21 @@ check('on a phone somebody stops a table, sends the rest again and saves the row
   expect(again.text).not.toContain('ada2@example.com');
   await office.getByLabel('Show').selectOption({ label: 'Not gone out' });
   expect(await office.getByRole('listitem').filter({ hasText: /^\d\. / }).count()).toBe(2);
-  await press(office, 'Send these 2 documents');
+  // One of the two got the same with another table in the meantime.
+  await admin.query("INSERT INTO esign.batches SELECT account_id,'bat_else',data||'{\"id\":\"bat_else\",\"state\":\"finished\"}' FROM esign.batches WHERE id=$1", [batch]);
+  await admin.query("INSERT INTO esign.batch_rows(account_id,batch_id,row,state,fingerprint,changed_at) SELECT account_id,'bat_else',1,'sent',fingerprint,now() FROM esign.batch_rows WHERE batch_id=$1 AND row=3", [batch]);
+  await press(office, 'Refresh');
+  await office.getByText(/^Not gone out · The same went out with another table on /).waitFor();
+  await press(office, 'Send 1 document');
   await office.getByText('Tick the statement first.').waitFor();
-  await office.getByRole('checkbox').check();
+  await noSidewaysScroll(office);
+  await b.shot(page, 'm9-phone-sent-before');
+  await office.getByLabel(/^The people of 1 of them got the same/).check();
+  await office.getByRole('checkbox').last().check();
   await press(office, 'Send these 2 documents');
   await until(async () => { await press(office, 'Refresh'); return await office.getByText('All documents were sent.').count() || undefined; });
   await until(() => b.f.mailbox('cem2@example.com'));
+  await admin.query("DELETE FROM esign.batches WHERE id='bat_else'");
 
   await begin(office);
   await office.getByLabel('Table file (CSV)').setInputFiles(csv(again.name, again.text));

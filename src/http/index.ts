@@ -647,7 +647,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
           case 'getBatch': return batches.view(caller, batchId);
           case 'listBatchRows': return batches.listRows(caller, batchId, parse(c.ListBatchRowsQuerySchema, req.query));
           case 'stopBatch': await batches.stop(caller, batchId, network); return batches.view(caller, batchId);
-          case 'continueBatch': await batches.continue(caller, batchId, parse(c.ContinueBatchSchema, body).senderConfirmation, network); return batches.view(caller, batchId);
+          case 'continueBatch': { const { senderConfirmation, evenIfSentBefore } = parse(c.ContinueBatchSchema, body); await batches.continue(caller, batchId, { confirmedBy: senderConfirmation.confirmedBy, evenIfSentBefore }, network); } return batches.view(caller, batchId);
           case 'listTemplates': return templates.list(caller);
           case 'getTemplate': return templates.get(caller, templateId, parse(c.TemplateQuerySchema, req.query).version);
           case 'archiveTemplate': return templates.setArchived(caller, templateId, true);
@@ -958,7 +958,7 @@ export function createHttpApp({ signing, keys, office, templates, batches, looks
           case 'getOfficeBatch': return batches.getForOffice(caller, batchId);
           case 'sendOfficeBatch': await batches.confirm(caller, batchId, { contentSha256: parse(c.OfficeBatchSendSchema, req.body).contentSha256, confirmedBy: caller.person.name }, network); return batches.getForOffice(caller, batchId);
           case 'stopOfficeBatch': await batches.stop(caller, batchId, network); return batches.getForOffice(caller, batchId);
-          case 'continueOfficeBatch': parse(c.OfficeBatchContinueSchema, req.body); await batches.continue(caller, batchId, { confirmedBy: caller.person.name }, network); return batches.getForOffice(caller, batchId);
+          case 'continueOfficeBatch': await batches.continue(caller, batchId, { confirmedBy: caller.person.name, evenIfSentBefore: parse(c.OfficeBatchContinueSchema, req.body).evenIfSentBefore }, network); return batches.getForOffice(caller, batchId);
           case 'listOfficeEvidence': return signing.listEvidence(caller, requestId);
         }
       };

@@ -323,7 +323,7 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
         let line = lines.get(each.row);
         if (!line) { const item = element('li', undefined, items); line = { item, name: element('div', undefined, item), state: element('p', '', item) }; lines.set(each.row, line); }
         const state = stateOf(each, now.batch.status === 'running'), name = each.row + '. ' + (each.names.join(', ') || 'Deleted'), words = stateName(state) + (state === 'in_progress' && each.names.length > 1 ? ' · ' + each.signed + ' of ' + each.names.length + ' signed' : '') +
-          (state === 'unsent' ? ' · ' + whyNot(each) : ''), link = each.requestStatus ? each.requestId : null;
+          (state === 'unsent' ? ' · ' + (each.sentBefore ? 'The same went out with another table on ' + localTime(each.sentBefore) : whyNot(each)) : ''), link = each.requestStatus ? each.requestId : null;
         if (line.shape !== name + link) { line.shape = name + link; const focused = line.name.contains(document.activeElement); line.name.replaceChildren(); if (link) { const open = button(name, line.name, () => details(link)); if (focused) open.focus(); } else element('strong', name, line.name); }
         if (line.state.textContent !== words) line.state.textContent = words;
         line.item.hidden = Boolean(show && show !== state);
@@ -349,7 +349,8 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
       failed.hidden = !now.rows.some(row => row.status === 'failed' && row.content);
       events.replaceChildren(...batch.history.map(({ action, at, name }) => element('li', localTime(at) + ': ' + { confirmed: 'Confirmed and sent', stopped: 'Stopped', continued: 'Confirmed again, to send the rest', finished: 'Everything was sent that could be' }[action] + (name ? ' (' + name + ')' : ''))));
       const open = batch.status === 'running' ? 0 : sendAgain(now.rows), title = found.filter(({ state }) => state === 'unsent' || state === 'undelivered').map(({ state, count }) => state === 'unsent' ? documentsText(count) + (count === 1 ? ' has' : ' have') + ' not gone out' : 'the email of ' + documentsText(count) + ' could not be delivered').join(', and ');
-      if (sending.dataset.title !== title + open) { sending.dataset.title = title + open; sending.replaceChildren(); if (title && batch.status !== 'running') offer(batch, open, title); }
+      const key = title + open + '/' + now.rows.filter(row => row.sentBefore).length;
+      if (sending.dataset.title !== key) { sending.dataset.title = key; sending.replaceChildren(); if (title && batch.status !== 'running') offer(batch, open, title); }
       rows();
       clearTimeout(timer);
       timer = batch.status === 'running' ? setTimeout(refresh, batch.waiting ? 60_000 : 10_000) : undefined;
@@ -359,13 +360,19 @@ export function batchScreens({ call, enter, action, load, text, whenFree, compla
       element('h2', title[0].toUpperCase() + title.slice(1), sending);
       if (!open) { element('p', 'Their texts were erased after 30 days. Give a table with these people again.', sending); return; }
       if (!batch.mine) { element('p', 'Only ' + (batch.ownerName ?? 'the software that sent them') + ' can send ' + (open === 1 ? 'it' : 'them') + ' again.', sending); return; }
+      // These people would get a second document, so they are left out unless somebody wants it.
+      const before = now.rows.filter(row => row.sentBefore).length, twice = before ? element('label', undefined, sending) : null, again = twice && element('input', undefined, twice);
+      if (again) { again.type = 'checkbox'; element('span', (before === open ? 'These people' : before === 1 ? 'The people of 1 of them' : 'The people of ' + before + ' of them') + ' got the same with another table since. Tick here to send it to them once more. Otherwise they are left out.', twice); }
       const label = element('label', undefined, sending), agree = element('input', undefined, label); agree.type = 'checkbox';
       element('span', confirmationMany.statement, label);
       const going = action(sending);
-      button('Send ' + (open === 1 ? 'this document' : 'these ' + open + ' documents'), actions(sending), () => going.run('Sending…', async () => {
+      const name = () => { const count = open - (again && !again.checked ? before : 0); return 'Send ' + (count === open ? open === 1 ? 'this document' : 'these ' + open + ' documents' : documentsText(count)); };
+      const go = button(name(), actions(sending), () => going.run('Sending…', async () => {
+        if (again && !again.checked && before === open) { again.focus(); throw { code: 'choice', message: 'Tick that you want to send the same once more. There is nothing else to send.' }; }
         if (!agree.checked) { agree.focus(); throw { code: 'choice', message: 'Tick the statement first.' }; }
-        return ask('continueOfficeBatch', batchId, { body: { confirmation: { version: confirmationMany.version, accepted: true } } });
+        return ask('continueOfficeBatch', batchId, { body: { confirmation: { version: confirmationMany.version, accepted: true }, evenIfSentBefore: Boolean(again?.checked) } });
       }, next => { show_(next); where.focus(); }), true);
+      again?.addEventListener('change', () => { go.textContent = name(); });
     }
     /** An open page that nobody uses must not keep the session alive, which ends after some time without use. */
     const using = () => { used = Date.now(); if (!timer && now.batch.status === 'running') timer = setTimeout(refresh, 1000); };

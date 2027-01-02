@@ -19,7 +19,7 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   getBatch(id: string): Promise<Batch>;
   listBatchRows(id: string, query?: string): Promise<Page<BatchRowView>>;
   stopBatch(id: string): Promise<Batch>;
-  continueBatch(id: string, senderConfirmation: NonNullable<CreateBatchInput['senderConfirmation']>): Promise<Batch>;
+  continueBatch(id: string, senderConfirmation: NonNullable<CreateBatchInput['senderConfirmation']>, evenIfSentBefore?: boolean): Promise<Batch>;
   createTemplate(input: Partial<CreateTemplateInput> & Pick<CreateTemplateInput, 'name' | 'documentId' | 'title' | 'roles'>, key?: string): Promise<Template>;
   listTemplates(): Promise<TemplateSummary[]>;
   getTemplate(id: string, version?: number): Promise<Template>;

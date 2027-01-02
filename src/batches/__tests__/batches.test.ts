@@ -151,7 +151,8 @@ test.skipIf(!databaseUrl)('two workers with the same row make one document', asy
 }, 60_000);
 
 test.skipIf(!databaseUrl)('a batch stops when the key or the person behind it may not send any more', async () => {
-  const f = await batchFixture();
+  let planned = 0;
+  const f = await batchFixture({ gate: async step => { if (step === 'planned') planned++; } });
   try {
     const product = realIds.next('account');
     await f.store.system.insertAccount({ id: product, name: 'Product', createdAt: f.now().toISOString() });
@@ -174,7 +175,10 @@ test.skipIf(!databaseUrl)('a batch stops when the key or the person behind it ma
       await f.work(['send_batch_row'], 1);
       expect(await f.made(batch.id)).toEqual([1]);
       await end();
+      planned = 0;
       await f.work();
+      // Not even a PDF is made any more.
+      expect(planned).toBe(0);
       const { batch: after, counts } = await f.batches.get(by, batch.id);
       expect([after.state, after.stoppedFor, counts, await f.made(batch.id)]).toEqual(['stopped', reason, { waiting: 2, sent: 1, failed: 0 }, [1]]);
     }
@@ -269,5 +273,26 @@ test.skipIf(!databaseUrl)('the same table that is open twice is only sent once, 
     const told = await f.prepare(olga, [f.row(3)]);
     expect(told.sentBefore).toHaveLength(1);
     expect((await confirm(told)).state).toBe('running');
+  } finally { await f.close(); }
+}, 60_000);
+
+test.skipIf(!databaseUrl)('a stopped batch that goes on leaves out what went out with another table since, unless somebody wants it', async () => {
+  const f = await batchFixture();
+  try {
+    const olga = f.person('olga'), first = await f.run(olga, f.rows(4)), goOn = (evenIfSentBefore = false) => f.batches.continue(olga, first.id, { confirmedBy: 'Olga Office', evenIfSentBefore }, origin);
+    await f.work(['send_batch_row'], 1);
+    await f.batches.stop(olga, first.id, origin);
+    f.advance(1000);
+    const second = await f.run(olga, [f.row(2), f.row(3)]);
+    await f.work();
+    const view = async () => (await f.batches.getForOffice(olga, first.id)).rows.map(({ status, reason, sentBefore }) => [status, reason, sentBefore !== null]);
+    expect(await view()).toEqual([['sent', null, false], ['waiting', null, true], ['waiting', null, true], ['waiting', null, false]]);
+    await goOn(); await f.work();
+    expect([await f.made(second.id), await f.made(first.id)]).toEqual([[1, 2], [1, 4]]);
+    expect(await view()).toEqual([['sent', null, false], ['failed', 'sent_before', true], ['failed', 'sent_before', true], ['sent', null, false]]);
+    await expect(goOn()).rejects.toMatchObject({ code: 'invalid_state', issues: [{ message: expect.stringContaining('went out with another table since') }] });
+    expect((await f.batches.get(olga, first.id)).batch.state).toBe('finished');
+    await goOn(true); await f.work();
+    expect(await f.made(first.id)).toEqual([1, 2, 3, 4]);
   } finally { await f.close(); }
 }, 60_000);

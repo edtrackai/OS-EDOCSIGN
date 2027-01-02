@@ -780,7 +780,8 @@ export const CreateBatchSchema = z
     if (!value.check && !value.senderConfirmation) ctx.addIssue({ code: 'custom', path: ['senderConfirmation'], message: 'Needed to send. Only a check can leave it out' });
   });
 export type CreateBatchInput = z.infer<typeof CreateBatchSchema>;
-export const ContinueBatchSchema = z.object({ senderConfirmation: SenderConfirmationManySchema }).strict();
+/** Rows that went out with another batch since this one was made are left out, unless `evenIfSentBefore` is true. */
+export const ContinueBatchSchema = z.object({ senderConfirmation: SenderConfirmationManySchema, evenIfSentBefore: z.boolean().default(false) }).strict();
 
 /** `checked` is one that somebody prepared in the office screens and did not send. It is deleted after a day. */
 const BatchStatusSchema = z.enum(['checked', 'running', 'stopped', 'finished']);
@@ -1029,7 +1030,7 @@ export const OfficeBatchSchema = z
 const ConfirmationManySchema = z.object({ version: z.literal(SENDER_CONFIRMATION_MANY.version), accepted: z.literal(true) }).strict();
 /** `contentSha256` is the fingerprint of what was checked and shown. */
 export const OfficeBatchSendSchema = z.object({ contentSha256: Sha256Schema, confirmation: ConfirmationManySchema }).strict();
-export const OfficeBatchContinueSchema = z.object({ confirmation: ConfirmationManySchema }).strict();
+export const OfficeBatchContinueSchema = z.object({ confirmation: ConfirmationManySchema, evenIfSentBefore: z.boolean() }).strict();
 export const OfficeBatchListQuerySchema = z.object({ cursor: idSchema('batch').optional() }).strict();
 export const BatchRowNumberSchema = z.string().regex(/^[1-9]\d{0,2}$/, 'The number of a row, from 1').pipe(z.coerce.number());
 

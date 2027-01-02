@@ -90,10 +90,15 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     if (issueCount) throw new EsignError('invalid_request', { issues, issueCount });
     return found;
   };
-  /** Rows that went out before with the same texts, counted from 1. A sender does not learn what a colleague sent. */
-  const findSentBefore = async (tx: AccountTx, { person }: Caller, fingerprints: readonly string[]) => {
-    const before = new Map((await tx.findSentRows(fingerprints, new Date(time() - 30 * DAY).toISOString(), person?.role === 'sender' ? person.id : undefined)).map(row => [row.fingerprint, row.at]));
-    return fingerprints.flatMap((each, index) => before.has(each) ? [{ row: index + 1, at: before.get(each)! }] : []);
+  /** Rows that went out before with the same texts. A sender does not learn what a colleague sent. */
+  const findSentBefore = async (tx: AccountTx, { person }: Caller, rows: readonly { row: number; fingerprint: string }[]) => {
+    const before = new Map((await tx.findSentRows(rows.map(({ fingerprint }) => fingerprint), new Date(time() - 30 * DAY).toISOString(), person?.role === 'sender' ? person.id : undefined)).map(row => [row.fingerprint, row.at]));
+    return rows.flatMap(({ row, fingerprint }) => before.has(fingerprint) ? [{ row, at: before.get(fingerprint)! }] : []);
+  };
+  /** Only what nobody was told when the table was checked. */
+  const findSentSince = async (tx: AccountTx, caller: Caller, { id, sentBefore, createdAt }: StoredBatch) => {
+    const known = new Set(sentBefore);
+    return (await findSentBefore(tx, caller, await tx.listFingerprints(id))).filter(({ row, at }) => !known.has(row) || at > createdAt);
   };
   /** Refuses what could never go out, or would take too long or too much room. */
   const admit = async (tx: AccountTx, caller: Caller, settings: Pick<StoredBatch, 'senderName' | 'expiresInDays' | 'remindEveryDays'>, { use, made, pdfBytes }: Loaded, { contents, fingerprints }: Checked) => {
@@ -103,7 +108,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     if (plan.refused) throw refuse(plan.refused === 'address' ? 'One address is in this row more often than it may get emails from batches in a day.' : 'This row needs more emails than batches may send in a day. Ask the operator for a larger allowance.', `rows.${plan.row}`);
     const needed = storageNeeded({ rows: contents.length, signers: made.roles.length, pdfBytes, filled: !!made.blanks?.length });
     if (accountStorageBytes && await tx.storageUsed() + needed > accountStorageBytes) throw new EsignError('storage_limit');
-    const sentBefore = await findSentBefore(tx, caller, fingerprints);
+    const sentBefore = await findSentBefore(tx, caller, fingerprints.map((fingerprint, index) => ({ row: index + 1, fingerprint })));
     const batch: StoredBatch = { id: ids.next('batch'), accountId: caller.accountId, state: 'checked', round: 0, template: use, rows: contents.length,
       contentSha256: createHash('sha256').update(canonical([use, settings, contents])).digest('hex'), ...settings, preparedBy: actorOf(caller), sentBefore: sentBefore.map(({ row }) => row), confirmed: null, waiting: null, stoppedFor: null, endedAt: null, createdAt: at, history: [] };
     return { batch, days: plan.days, sentBefore };
@@ -161,7 +166,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
       await stillThere(tx, batch.template.id);
       // The same table can be open twice. Waits for a start that is not saved yet, and then sees it.
       await tx.assertBatchStart(BATCH_LIMITS.running);
-      const seen = new Set(batch.sentBefore), newer = (await findSentBefore(tx, caller, await tx.listFingerprints(id))).filter(({ row }) => !seen.has(row)).length;
+      const newer = (await findSentSince(tx, caller, batch)).length;
       if (newer) throw refuse(`${newer === 1 ? 'One of these documents was' : newer + ' of these documents were'} sent with the same texts since you checked the table. Nothing was sent now. Go back and check it again.`, 'rows', 'invalid_state');
       return start(tx, batch, 'confirmed', caller, confirmedBy, origin);
     }),
@@ -169,12 +174,16 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
       if (batch.state === 'checked') throw new EsignError('invalid_state');
       return batch.state === 'running' ? halt(tx, batch, null, actorOf(caller)) : batch;
     }),
-    continue: (caller, id, { confirmedBy }, origin) => change(caller, id, async (tx, batch) => {
+    continue: (caller, id, { confirmedBy, evenIfSentBefore }, origin) => change(caller, id, async (tx, batch) => {
       if (!preparedIt(caller, batch)) throw new EsignError('not_found');
       if (batch.state === 'running') return batch;
       if (batch.state === 'checked') throw new EsignError('invalid_state');
+      // As in `confirm`. Somebody may have sent the rest with another table, while this one was stopped.
+      await tx.assertBatchStart(BATCH_LIMITS.running);
+      const left = evenIfSentBefore ? [] : await findSentSince(tx, caller, batch);
       await tx.retryBatchRows(id, now());
-      if (await tx.nextBatchRow(id) === null) throw refuse('Everything that can be sent was sent.', 'rows', 'invalid_state');
+      for (const { row } of left) await tx.endBatchRow(id, row, { state: 'failed', reason: 'sent_before' }, now());
+      if (await tx.nextBatchRow(id) === null) throw refuse(left.length ? 'The documents that are left went out with another table since. Nothing was sent now.' : 'Everything that can be sent was sent.', 'rows', 'invalid_state');
       return start(tx, batch, 'continued', caller, confirmedBy, origin);
     }),
     get: (caller, id) => store.forAccount(caller.accountId, async tx => ({ batch: visible(caller, await tx.getBatch(id)), counts: await tx.countBatchRows(id) })),
@@ -188,6 +197,7 @@ export function createBatchService({ store, blobs, pdf, signing, clock, ids, log
     }),
     getForOffice: (caller, id) => store.forAccount(caller.accountId, async tx => {
       const batch = visible(caller, await tx.getBatch(id)), rows = await tx.listOfficeBatchRows(id);
+      if (batch.state === 'stopped' || batch.state === 'finished') { const since = new Map((await findSentSince(tx, caller, batch)).map(({ row, at }) => [row, at])); for (const each of rows) each.sentBefore = since.get(each.row) ?? null; }
       return { batch: await forOffice(tx, caller, batch, await tx.countBatchRows(id)), rows };
     }),
     async look(caller, id, row, tx) {

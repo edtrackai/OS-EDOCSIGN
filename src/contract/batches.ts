@@ -88,8 +88,8 @@ export interface BatchTx {
   emailsUsed(day: string, addresses: readonly string[]): Promise<EmailsUsed>;
   /** Rows with one of these fingerprints that were sent since then or are in a running batch. Only in batches of this person, when one is named. */
   findSentRows(fingerprints: readonly string[], since: string, personId?: string): Promise<{ fingerprint: string; at: string }[]>;
-  /** In the order of the rows. */
-  listFingerprints(batchId: string): Promise<string[]>;
+  /** Of the rows that never went out. */
+  listFingerprints(batchId: string): Promise<{ row: number; fingerprint: string }[]>;
 }
 
 /** Addresses are in small letters. */
@@ -136,6 +136,8 @@ export interface OfficeBatchRow {
   signed: number;
   /** No mail server took the invitation, and the service does not try any more. "Send again" does. */
   undelivered: boolean;
+  /** When these people got the same texts with another table since this one was checked. Null for a row that went out, and while the batch is sending. */
+  sentBefore: string | null;
   /** Only of a row that failed, so that it can be corrected and given again. */
   content: BatchRowContent | null;
 }
@@ -158,8 +160,9 @@ export interface BatchService {
   confirm(caller: Caller, id: string, input: { contentSha256: string; confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;
   /** No further document is made once this has answered. What was sent stays valid. */
   stop(caller: Caller, id: string, origin: RequestOrigin): Promise<StoredBatch>;
-  /** Tries what did not go out again, with a new confirmation by whoever prepared it. Never makes a second document for a row. */
-  continue(caller: Caller, id: string, input: { confirmedBy: string }, origin: RequestOrigin): Promise<StoredBatch>;
+  /** Tries what did not go out again, with a new confirmation by whoever prepared it. Never makes a second document for a row. Rows that
+   * went out with another table since this one was checked are left out as `failed` with the reason `sent_before`, unless somebody wants them all the same. */
+  continue(caller: Caller, id: string, input: { confirmedBy: string; evenIfSentBefore?: boolean }, origin: RequestOrigin): Promise<StoredBatch>;
   get(caller: Caller, id: string): Promise<{ batch: StoredBatch; counts: Record<BatchRowState, number> }>;
 
   /** For the office screens. */
