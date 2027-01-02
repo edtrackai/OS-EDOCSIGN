@@ -363,7 +363,8 @@ try {
     await admin.query(`CREATE DATABASE ${database}`);
     dbCreated = true;
     servicePort = viaProxy ? 3000 : await port();
-    const receiverPort = await port();
+    let receiverPort;
+    do receiverPort = await port(); while (receiverPort === servicePort);
     receiver = createServer(async (req, res) => {
       const start=performance.now();
       const kind=req.url==='/mail'?'mail':req.url?.startsWith('/slow/')?'webhook-slow':'webhook-fast';

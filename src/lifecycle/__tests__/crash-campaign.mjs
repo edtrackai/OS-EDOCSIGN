@@ -60,7 +60,8 @@ if(process.argv[2]==='child'){
   const otherKey=(await keys.createKey({accountId:other.id,label:'Campaign',scopes:ApiScopeSchema.options,expiresAt:null})).plaintext;
   await keyStore.close();
   const port=async()=>{const s=createServer();await new Promise(r=>s.listen(0,'127.0.0.1',r));const p=s.address().port;await new Promise(r=>s.close(r));return p;};
-  const p1=await port(),p2=await port(),baseUrl='http://localhost:'+p1;
+  const p1=await port();let p2;do p2=await port();while(p2===p1);
+  const baseUrl='http://localhost:'+p1;
   const env={...process.env,DATABASE_URL:serviceUrl.toString(),BASE_URL:baseUrl,LINK_KEY:randomBytes(32).toString('base64'),WEBHOOK_ENCRYPTION_KEY:randomBytes(32).toString('base64'),SMTP_HOST:'localhost',SMTP_FROM:'sender@example.com'};
   const children=new Set(),mail=[],deliveries=[];
   let stops=0,restarts=0,dbRestarts=0;

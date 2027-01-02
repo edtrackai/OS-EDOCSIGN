@@ -10,13 +10,18 @@ import { createLogger } from '../config/logger.js';
 import { ApiScopeSchema, SENDER_CONFIRMATION, type EmailMessage } from '../contract/index.js';
 import { createClient } from '../../examples/outside-client/client.mjs';
 
+const triedPorts = new Set<number>();
 /**
  * From a range that systems do not use for outgoing connections (Linux takes those from 32768, Windows and macOS from 49152).
- * Otherwise such a connection can take the port before the test listens on it.
+ * Otherwise such a connection can take the port before the test listens on it. Nobody listens on it yet when it is given out,
+ * so every number is tried only once: two callers never get the same one.
  */
-export async function freePort(): Promise<number> {
+export async function freePort(from = 20_000, to = 32_000): Promise<number> {
   for (;;) {
-    const port = randomInt(20_000, 32_000);
+    const left = Array.from({ length: to - from }, (_, n) => from + n).filter(port => !triedPorts.has(port));
+    if (!left.length) throw new Error('There is no free port left');
+    const port = left[randomInt(left.length)]!;
+    triedPorts.add(port);
     const free = await new Promise<boolean>(resolve => {
       const socket = createServer().once('error', () => resolve(false));
       socket.listen(port, '127.0.0.1', () => socket.close(() => resolve(true)));
