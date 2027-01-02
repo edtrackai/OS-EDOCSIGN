@@ -164,6 +164,7 @@ With more than one company add `--company "Example Ltd"`. Usually the managers a
 - **To close it for everybody**, write `SIGN_IN=` into `settings/service.env` and run `sudo osedocsign apply`. It signs everybody out too, so that nobody is still signed in when you switch it on again. Nobody is deleted.
   Without the script, run `node --env-file=.env --env-file=.env.admin dist/cli/index.js end-sign-ins` after you started the service without `SIGN_IN`.
 - **The emails with codes count towards the daily limit of your mail provider**, and not towards the email allowance of an account. A stranger who knows the address of somebody can cause up to 64 of them a day for this person, two every 45 minutes.
+  If your mail server takes the connection and then does not answer, the two tries count as well: this person can ask for a new code after 45 minutes. Managers with a device can sign in all the time.
 
 ### Backups
 

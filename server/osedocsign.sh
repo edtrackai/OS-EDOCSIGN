@@ -676,7 +676,8 @@ installed_settings() {
   prefixed server "$settings/server.env"
 }
 
-people_sign_in() { grep -q '^SIGN_IN=email$' "$settings/accepted.env"; }
+# [FILE]: as Docker reads it. Spaces around and quotes do not count, and the last line wins.
+people_sign_in() { [ "$(sed -n "s/^[[:space:]]*SIGN_IN=[[:space:]]*[\"']\{0,1\}\([a-z]*\).*/\1/p" "${1:-$settings/accepted.env}" | tail -n 1)" = email ]; }
 held_note() {
   [ "$OSEDOCSIGN_OUTGOING" = hold ] || return 0
   warn 'EMAILS AND WEBHOOKS ARE HELD since the restore. When the old server is off, run: osedocsign send-waiting'
@@ -1307,7 +1308,7 @@ command_apply() {
     use_settings "$settings"
   fi
   # Otherwise everybody would be signed in again as soon as it is switched on. First this and then the settings: cut off in between, the same command does both.
-  if people_sign_in && ! grep -q '^SIGN_IN=email$' "$settings/service.env"; then
+  if people_sign_in && ! people_sign_in "$settings/service.env"; then
     say 'People no longer sign in here. Signing everybody out.'
     stop_service
     tools end-sign-ins || { start_service; die 'Nobody was signed out. The service goes on with the settings from before.'; }

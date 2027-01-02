@@ -84,7 +84,11 @@ is '201 Dee Sender' person open dee@example.com dee
 server end-sign-ins
 is '401 office_session_ended' person open dee@example.com dee
 person enter dee@example.com dee
-sed -i 's/^SIGN_IN=email$/SIGN_IN=/' "$folder/settings/service.env"
+# Docker reads the line with a space in front too, so the script has to.
+sed -i 's/^SIGN_IN=email$/ SIGN_IN=email/' "$folder/settings/service.env"
+server apply
+is '201 Dee Sender' person open dee@example.com dee
+sed -i 's/^ SIGN_IN=email$/SIGN_IN=/' "$folder/settings/service.env"
 server apply | grep 'Signing everybody out'
 # Like an address that never existed.
 is "$(person page /no-such-page)" person page
