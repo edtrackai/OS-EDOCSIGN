@@ -175,6 +175,8 @@ jobs:
           cache: pnpm
       - name: Run README local trial
         run: bash .github/ci/pull.sh postgres:16-trixie axllent/mailpit:v1.27.8 node:22-bookworm-slim && bash scripts/compose-demo.sh
+      - name: Another user of this computer cannot read its database
+        run: bash .github/ci/compose-others.sh
       - if: always()
         run: docker compose down
 
