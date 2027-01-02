@@ -161,6 +161,9 @@ html.signing-page { scroll-padding-bottom: 6rem; }
 .placing-tools { position: sticky; bottom: 0; z-index: 5; }
 .placing-tools .transcript { margin: 0; max-height: 7rem; overflow: auto; }
 .placing-tools .transcript:empty, .placing-tools > p:empty { display: none; }
+.last-box { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 4.5rem; }
+.last-box p { margin: 0; max-height: 4.5rem; overflow: auto; }
+.last-box button { flex: none; }
 @media (max-width: 59.99rem) {
   .placing-tools { margin-inline: calc(-1 * clamp(.75rem, 3vw, 2rem)); padding: .25rem clamp(.75rem, 3vw, 2rem); border-inline: 0; border-radius: 0; }
   .placing-tools h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
@@ -171,7 +174,8 @@ html.signing-page { scroll-padding-bottom: 6rem; }
 }
 @media (min-width: 60rem) {
   .placing { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto 1fr; gap: 0 1rem; align-items: start; }
-  .placing > section:first-child { grid-row: 1 / 3; position: sticky; top: 0; }
+  /* It does not follow the screen: it would move under the finger when the other column grows. */
+  .placing > section:first-child { grid-row: 1 / 3; }
   .placing .page-frame { max-height: max(20rem, calc(100vh - 20rem)); }
   .placing-tools { position: static; }
   .placing > section + section + section { margin-top: 0; }
@@ -180,4 +184,4 @@ html.signing-page { scroll-padding-bottom: 6rem; }
   .placing-tools { position: sticky; top: 0; bottom: auto; }
   .placing-tools + section :is(button, input, select) { scroll-margin-top: 32rem; }
 }
-@media (max-height: 30rem) { .placing-tools, .placing > section:first-child { position: static; } .placing .page-frame { max-height: 70vh; } }
+@media (max-height: 30rem) { .placing-tools { position: static; } .placing .page-frame { max-height: 70vh; } }
