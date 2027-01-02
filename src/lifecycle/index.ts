@@ -976,7 +976,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       try{
         await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,'Reminder: '+invitationSubject(r),
           invitationText(r).trimEnd()+`\nYou can sign it until ${spokenTime.format(new Date(r.request.expiresAt!))} UTC.\nYou do not want to sign? You can decline on the same page, then the reminders stop.`,
-          // Each try has a job of its own. After one that failed, the logo stays out, as with the other emails.
+          // Each try has a job of its own. After one that failed, the logo stays out of all later reminders to this person.
           pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal,secret(r,s).reminder!.tries-secret(r,s).reminder!.sent);
       }catch(error){
         logger.warn('reminder_not_accepted',{requestId:r.request.id,error:mailDiagnostic(error)});

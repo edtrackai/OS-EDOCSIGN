@@ -59,7 +59,7 @@ test.skipIf(!databaseUrl)('every email has the logo with the name next to it and
 }, 40_000);
 
 test.skipIf(!databaseUrl)('the second try goes without the logo, whatever the mail server did with the first', async () => {
-  const f = await integration(), sockets = new Set<Socket>(), received: { to: string; picture: boolean }[] = [];
+  const f = await integration(), sockets = new Set<Socket>(), received: { to: string; picture: boolean }[] = [], links = new Map<string, string>();
   // For every email with a picture: a "later", a "no room" or no answer at all.
   const server = createServer(socket => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {});
@@ -70,8 +70,10 @@ test.skipIf(!databaseUrl)('the second try goes without the logo, whatever the ma
       for (let end; (end = buffer.indexOf('\r\n')) >= 0;) {
         const line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
         if (body !== null) {
-          if (line !== '.') { body += line; continue; }
-          const picture = body.includes('image/png'); received.push({ to, picture }); body = null;
+          if (line !== '.') { body += line + '\n'; continue; }
+          const picture = body.includes('image/png'), link = body.replaceAll('=\n', '').replaceAll('=3D', '=').match(/http:\S+\/sign\/\S+#t=[\w-]+/)?.[0];
+          if (link) links.set(to, link);
+          received.push({ to, picture }); body = null;
           if (picture && to.includes('dropped')) { socket.destroy(); return; }
           socket.write(!picture ? '250 OK\r\n' : to.includes('full') ? '452 No room\r\n' : '451 Later\r\n');
         } else if (/^DATA/i.test(line)) { body = ''; socket.write('354 Go\r\n'); }
@@ -96,6 +98,14 @@ test.skipIf(!databaseUrl)('the second try goes without the logo, whatever the ma
       });
       expect(mine(), name).toEqual([{ to: name, picture: true }, { to: name, picture: false }]);
       await until(async () => (await client.evidence(request.id)).some(event => event.type === 'invited') || undefined);
+      if (name !== 'later') continue;
+      // The email with the finished files is no different.
+      await signFromLink(links.get(name)!);
+      await until(async () => {
+        await database.query("UPDATE esign.jobs SET due=now() WHERE due>now() AND data->>'requestId'=$1", [request.id]);
+        return mine().length > 3 || undefined;
+      });
+      expect(mine().slice(2)).toEqual([{ to: name, picture: true }, { to: name, picture: false }]);
     }
   } finally {
     await database.end();

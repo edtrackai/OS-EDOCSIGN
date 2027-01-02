@@ -158,12 +158,13 @@ test.skipIf(!databaseUrl)('migrating again keeps every look, and adds the table 
     expect(await client.getLook()).toMatchObject({ logo: null, changedByApiKeyId: second.apiKeyId });
     await client.saveLogo(picture(1));
     const look = await client.getLook(), before = await t.kept(accountId);
-    await migrate(t.admin, t.f.db.role);
+    // As the guide says: nothing else uses the database while it changes.
+    await t.f.stop(t.service); await migrate(t.admin, t.f.db.role); const again = await t.f.start();
     expect(look).toMatchObject({ accentColor: '#174a80', logo: { width: 40, height: 20 } });
     expect(await client.getLook()).toEqual(look);
     expect((await t.kept(accountId)).equals(before)).toBe(true);
-    await t.admin.query('DROP TABLE esign.looks');
-    await migrate(t.admin, t.f.db.role);
+    await t.f.stop(again); await t.admin.query('DROP TABLE esign.looks');
+    await migrate(t.admin, t.f.db.role); await t.f.start();
     expect(await client.getLook()).toEqual({ accentColor: null, logo: null, changedAt: null, changedByApiKeyId: null });
   } finally { await t.close(); }
 }, 60_000);

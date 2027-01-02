@@ -909,8 +909,8 @@ export const SignatureRequestSchema = z.object({
   expiresAt: IsoInstantSchema.nullable(),
   /**
    * Absent when reminders were never asked for, and null when they were stopped. `sent` counts all people together.
-   * `nextAt` is the earliest one that is planned, or null when none is. `undelivered` is only there when the mail server refused too
-   * many of them: the number of people who still have to sign and get no more reminders because of that.
+   * `nextAt` is the earliest one that is planned, or null when none is. `undelivered` is only there when too many tries to send them
+   * failed: the number of people who still have to sign and get no more reminders because of that. Earlier ones may have arrived.
    */
   reminders: z.object({ everyDays: z.number().int(), sent: z.number().int(), nextAt: IsoInstantSchema.nullable(), undelivered: z.number().int().min(1).optional() }).nullable().optional(),
   createdAt: IsoInstantSchema,

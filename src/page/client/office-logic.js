@@ -43,7 +43,7 @@ export const endsBefore = (days, expiresAt, now = Date.now()) => days > 0 && now
 export function describeReminders({ reminders, expiresAt, signers }, history, now) {
   if (!reminders) return 'none, reminders are off';
   const refused = reminders.undelivered;
-  const failed = refused && (refused === 1 ? 'One person gets no more' : refused + ' people get no more') + ', because the emails could not be delivered. Ask ' + (refused === 1 ? 'this person' : 'them') + ' yourself, and check the address.';
+  const failed = refused && (refused === 1 ? 'One person gets no more' : refused + ' people get no more') + ', because some of the emails could not be delivered. Ask ' + (refused === 1 ? 'this person' : 'them') + ' yourself, and check the address.';
   if (reminders.nextAt) return localTime(reminders.nextAt) + (failed ? '. ' + failed : '');
   if (failed) return 'none. ' + failed;
   if (endsBefore(reminders.everyDays, expiresAt, now)) return 'none, because the time to sign ends before that';
