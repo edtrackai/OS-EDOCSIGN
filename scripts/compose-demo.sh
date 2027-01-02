@@ -96,7 +96,7 @@ JS
   mv .env.new .env
 fi
 # In another terminal the name must be the same.
-if [ -n "${COMPOSE_PROJECT_NAME:-}" ] && [ -z "$(from_env COMPOSE_PROJECT_NAME)" ]; then printf 'COMPOSE_PROJECT_NAME=%s\n' "$COMPOSE_PROJECT_NAME" >> .env; fi
+if [ -z "$(from_env COMPOSE_PROJECT_NAME)" ]; then printf 'COMPOSE_PROJECT_NAME=%s\n' "$project" >> .env; fi
 if [ "$port" != "$(from_env TRIAL_PORT)" ] || [ "$mail_port" != "$(from_env TRIAL_MAIL_PORT)" ]; then
   # The address follows the port. Files from before 0.17.0 have it as a line of its own.
   sed -E '/^(TRIAL_PORT|TRIAL_MAIL_PORT)=/d; /^BASE_URL=http:\/\/localhost:[0-9]+\r?$/d' .env > .env.new
