@@ -275,3 +275,47 @@ check('a name that cannot be printed leads to drawing it, in every language', as
   expect([await page.locator('#drawing').isVisible(), (await signer(id)).status]).toEqual([true, 'viewed']);
   await page.context().close();
 }, /422|400/);
+
+check('after the last signature the page waits quietly until the files are ready, and the download page explains them in plain words', async () => {
+  const { link } = await invite('pl'), page = await visit(link, { width: 320 });
+  await read(page, 'ż-pl '); await fillIn(page, 'ż-pl ');
+  for (const tick of await page.locator('input[type=checkbox]:visible').all()) await tick.check();
+  // As on a busy server: the files are not ready at first.
+  let ready = false, asked = 0;
+  await page.route('**/outcome', async route => {
+    asked++;
+    const answer = await route.fetch(), now = await answer.json() as { requestStatus: string };
+    await route.fulfill({ response: answer, json: now.requestStatus === 'completed' && !ready ? { ...now, requestStatus: 'completing', endedAt: null } : now });
+  });
+  await page.getByRole('button', { name: /^ż-pl Sign document/ }).click();
+  const again = page.getByRole('button', { name: /^ż-pl Check again/ });
+  await again.waitFor();
+  expect([await page.evaluate('document.activeElement.id'), /ż-pl .*You will get an email with a link to them/.test((await page.locator('#status').textContent())!)]).toEqual(['heading', true]);
+  expect(await page.locator('#content button').allTextContents()).toEqual([expect.stringContaining('Check again'), expect.stringContaining('Save a copy')]);
+  await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
+  await page.getByText(/^ż-pl Not ready yet/).waitFor();
+  // Looking again moves nothing, also not the place of the keyboard.
+  const before = asked;
+  await until(() => asked > before || undefined);
+  expect([await sideways(page), await page.evaluate('document.activeElement.textContent')]).toEqual([0, expect.stringContaining('Check again')]);
+  await b.shot(page, 'waiting-320');
+  // Somebody who is choosing a language stays there when the page changes.
+  await page.getByRole('button', { name: 'Română', exact: true }).focus();
+  ready = true;
+  await page.getByText(/^ż-pl You signed on .*The signed files were ready on/).waitFor({ timeout: 20_000 });
+  expect([await page.locator('#content button').count(), await page.evaluate('document.activeElement.textContent')]).toEqual([0, 'Română']);
+  await page.context().close();
+
+  const files = await visit(await until(() => b.f.mail.find(mail => mail.to.email === `person-${count}@example.com` && mail.text.includes('/files/'))?.text.match(/http:\S+\/files\/\S+/)?.[0]), { width: 320 });
+  await files.getByText(/^ż-pl A small file for computers/).waitFor();
+  expect([await files.getByText('Ed25519').isVisible(), await sideways(files)]).toEqual([false, 0]);
+  expect(await files.getByRole('button', { name: /^ż-pl Download / }).count()).toBe(3);
+  await b.shot(files, 'files-320');
+  const exactly = files.locator('summary');
+  await exactly.focus(); await files.keyboard.press('Enter');
+  expect([await files.getByText('Ed25519').isVisible(), await sideways(files)]).toEqual([true, 0]);
+  const saved = files.waitForEvent('download');
+  await files.getByRole('button', { name: /^ż-pl Download ż-pl Signed document/ }).click(); await saved;
+  await files.getByText(/^ż-pl The file is complete/).waitFor();
+  await files.context().close();
+});

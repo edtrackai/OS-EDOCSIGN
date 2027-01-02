@@ -764,20 +764,32 @@ files.about
   English: Signed files for {name}, sender named in the request: {sender}
   text: Podpisane pliki, odbiorca: {name}. Nadawca podany w prośbie: {sender}
 files.times
-  English: Completion recorded {completed}. Download by {expires}.
-  text: Ukończenie zapisano: {completed}. Pobierz do: {expires}.
+  English: Finished on {completed}. You can download the files here until {expires}, so please save them.
+  text: Ukończono: {completed}. Pliki można tu pobrać do: {expires}, dlatego warto je zapisać.
 files.proof_note
   English: The separate Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact original document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.
   text: Osobny dowód Ed25519 pokazuje, że posiadacz klucza dowodowego tego serwisu podpisał odciski cyfrowe dokładnie tego oryginału, przedstawionego pliku PDF, zapieczętowanego pliku PDF i certyfikatu razem z czasem ukończenia zapisanym przez serwis. Nie pokazuje, kiedy ani czy pliki zostały komukolwiek wysłane.
 files.sealed
   English: Signed document (PDF)
   text: Podpisany dokument (PDF)
+files.about_sealed
+  English: The document with all signatures. This is the file that you need.
+  text: Dokument ze wszystkimi podpisami. To jest plik, którego potrzebujesz.
 files.certificate
   English: Certificate (PDF)
   text: Certyfikat (PDF)
+files.about_certificate
+  English: Shows who signed and when. Please keep it with the document.
+  text: Pokazuje, kto i kiedy podpisał. Przechowuj go razem z dokumentem.
 files.proof
   English: Proof (JSON)
   text: Dowód (JSON)
+files.about_proof
+  English: A small file for computers. With it, a specialist can check later that nobody has changed the document or the certificate. You do not have to open it.
+  text: Mały plik dla komputerów. Dzięki niemu specjalista może później sprawdzić, czy nikt nie zmienił dokumentu ani certyfikatu. Nie musisz go otwierać.
+files.proof_more
+  English: What the proof shows exactly
+  text: Co dokładnie pokazuje dowód
 files.size
   English: {size} KiB
   text: {size} KiB
@@ -785,8 +797,8 @@ files.download
   English: Download {file}
   text: Pobierz: {file}
 files.matches
-  English: File matches the recorded hash. Download requested.
-  text: Plik zgadza się z zapisanym odciskiem cyfrowym. Rozpoczęto pobieranie.
+  English: The file is complete and was not changed on the way. Your browser is saving it.
+  text: Plik jest kompletny i nie został zmieniony po drodze. Przeglądarka go zapisuje.
 
 # --- Emails -----------------------------------------------------------------
 
