@@ -62,7 +62,7 @@ const ui = vi.hoisted(() => {
     toDataURL() { return imagePng; }
   }
   const content = new Node('main');
-  return { Node, controls, buttons, elements, imagePng, content, screen: vi.fn(), redraw:()=>{}, surface: new Node('div'), windowEvents:new Map<string,()=>void>() };
+  return { Node, controls, buttons, elements, imagePng, content, screen: vi.fn(), redraw:(_rendered?:boolean)=>{}, surface: new Node('div'), windowEvents:new Map<string,()=>void>() };
 });
 
 vi.mock('../client/dom.js', () => ({
@@ -86,7 +86,7 @@ vi.mock('../client/dom.js', () => ({
 vi.mock('../client/document.js', () => ({
   verifiedDocument: async () => ({ numPages: 1, incomplete: false, destroy: async () => {} }),
   viewer: (_parent: unknown, _pdf: unknown, _pages: unknown, _boxes: unknown, onPage: (page: number, missing: number, rendered: boolean) => void) => {
-    ui.redraw=()=>onPage(1,0,true);
+    ui.redraw=(rendered=true)=>onPage(1,0,rendered);
     return {
     page: ui.surface=new ui.Node('div'), frame: new ui.Node('div'), current: 1, select() {}, overlay(){}, dispose(){}, visible(){return {x:0,y:0,width:400,height:300};},
     async show() { ui.redraw(); return true; },
@@ -168,6 +168,31 @@ it('parses the body the placement Save boxes action sends', async () => {
     ] },
   });
   expect(ui.screen).toHaveBeenLastCalledWith('Boxes saved', expect.any(String));
+});
+
+it('does not let anybody sign while the page is still being drawn', async () => {
+  const { call, sent } = fakeLink();
+  await signing(call);
+  control('Your name').value = 'Signer'; await control('Your name').fire('input');
+  await consent();
+  const sign = ui.buttons.get('Sign document')!, needs = () => ui.elements.some(node => node.textContent === 'Wait for the page to display.');
+  expect(sign.disabled).toBe(false);
+  ui.redraw(false);
+  expect(sign.disabled).toBe(true);
+  expect(needs()).toBe(true);
+  await sign.fire('click');
+  expect(sent).toEqual([]);
+  ui.redraw();
+  expect(sign.disabled).toBe(false);
+  await click('Sign document');
+  expect(sent.map(each => each.name)).toEqual(['submitSignature']);
+});
+
+it('says who wrote the message', async () => {
+  const { call } = fakeLink();
+  await signing(async (name: LinkRouteName, body?: unknown) => name === 'openSigning' ? { ...view, message: 'Please sign today.' } : call(name, body));
+  const texts = ui.elements.map(node => node.textContent), at = texts.indexOf('Please sign today.');
+  expect(texts[at - 1]).toBe('Message from the sender:');
 });
 
 const coordinateEdits=[['Left','x',54],['Top','y',63],['Width','width',150],['Height','height',48]] as const;

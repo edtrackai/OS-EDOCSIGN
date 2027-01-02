@@ -54,6 +54,8 @@ button:disabled, button[aria-disabled=true] { color: var(--muted); background: v
 .box-handle { overflow: visible; }
 .box-label { background: #fff; color: #102c4b; padding: 0 .15rem; white-space: nowrap; }
 .transcript, .sender-message { white-space: pre-wrap; }
+.sender-says { margin-bottom: 0; }
+.sender-says + .sender-message { margin-top: .25rem; }
 .actions label { flex: 1 1 8rem; min-width: 0; }
 .actions input[type=number] { max-width: 8rem; }
 fieldset { max-width: 100%; }

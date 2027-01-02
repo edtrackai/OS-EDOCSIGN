@@ -7,6 +7,8 @@ test('API key and link request limits', async () => {
     for (let i = 0; i < 121; i++) {
       const response = await f.call('/v1/documents/doc_' + 'a'.repeat(26));
       expect(response.status).toBe(i === 120 ? 429 : 200);
+      // Each of these limits counts for one minute.
+      expect(response.headers.get('retry-after')).toBe(i === 120 ? '60' : null);
       await response.text();
     }
     for (let i = 0; i < 61; i++) {

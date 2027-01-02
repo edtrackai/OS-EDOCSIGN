@@ -23,7 +23,7 @@ test('OpenAPI operations describe every contract route', async () => {
     }
     for (const route of [API_ROUTES.uploadDocument, API_ROUTES.readFile, LINK_ROUTES.readSigningDocument, LINK_ROUTES.readPlacementDocument]) {
       const operation = document.paths[route.path.replace(/:(\w+)/g, '{$1}')][route.method.toLowerCase()];
-      expect(operation.responses[503].headers['Retry-After'].schema.type).toBe('integer');
+      for (const status of [429, 503]) expect(operation.responses[status].headers['Retry-After'].schema.type).toBe('integer');
     }
     const release = document.paths[LINK_ROUTES.readSigningDocument.path.replace(/:(\w+)/g, '{$1}')].get.description;
     expect(release).toContain('immediately before yielding the last piece');

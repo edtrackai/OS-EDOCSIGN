@@ -136,8 +136,8 @@ export function openapi() {
     ];
     for(const status of new Set(errors.map(code=>c.ERROR_DEFINITIONS[code].status)))
       responses[status]=errorResponse(status,errors);
-    for(const status of [503,...(errors.includes('email_limit')?[429]:[])]) {
-      responses[status]={...errorResponse(status,errors),headers:{'Retry-After':{description:'Seconds before retrying a busy service or email limit response',schema:{type:'integer',minimum:1}}}};
+    for(const status of [503,429]) {
+      responses[status]={...errorResponse(status,errors),headers:{'Retry-After':{description:'Seconds before retrying when the service is busy or a limit is reached',schema:{type:'integer',minimum:1}}}};
     }
     if(['readFile','readSigningDocument','readPlacementDocument','readSignedFile'].includes(name)){
       responses[route.status]={description:'File contents',content,headers:{'Content-Length':{schema:{type:'integer'}}}};
@@ -177,7 +177,7 @@ export function openapi() {
         ? {type:'object',description:'OpenAPI 3.1 description of this service.'}
         : schema(z.object({status:z.literal('ok')}))}}},
       400:errorResponse(400,['invalid_request']),500:errorResponse(500,['internal_error']),
-      ...(name==='openapi'?{304:{description:'Not changed since the answer with this ETag.'},429:errorResponse(429,['rate_limited'])}:{}),
+      ...(name==='openapi'?{304:{description:'Not changed since the answer with this ETag.'},429:{...errorResponse(429,['rate_limited']),headers:{'Retry-After':{schema:{type:'integer',minimum:1}}}}}:{}),
       ...(name==='ready'||name==='openapi'?{503:{...errorResponse(503,['unavailable']),headers:{'Retry-After':{schema:{type:'integer',minimum:1}}}}}:{}),
     } } };
   }

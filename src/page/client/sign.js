@@ -60,7 +60,8 @@ export async function signing(call) {
   if(storedDraft&&!draft)writeTab(draftKey,null);
   screen(view.title,'Sender named on the invitation: '+view.senderName);
   if(hadAttempt)element('p','The service reports that you have not signed yet.',content).setAttribute('role','status');
-  if(view.message)element('p',view.message,content).className='sender-message';
+  // Said before it, so that the words of a sender never look like ours.
+  if(view.message){element('p','Message from the sender:',content).className='sender-says';element('p',view.message,content).className='sender-message';}
   element('p','Sign by '+printableTime(view.expiresAt)+'. Read every page before signing.',content);
   function copy(parent) {
     button('Save a copy (unsigned PDF)',parent,()=>saveBytes(bytes,'unsigned-document.pdf'));

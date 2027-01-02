@@ -1018,7 +1018,8 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
     }
     if (res.destroyed) return;
     if (res.headersSent) return next(new c.EsignError('internal_error'));
-    if(problem.code==='unavailable'||problem.code==='email_limit')res.set('Retry-After',problem.code==='email_limit'?'60':'5');
+    // Every limit for calls counts for one minute, so after that the next call goes through.
+    if(problem.status===429||problem.code==='unavailable')res.set('Retry-After',problem.code==='unavailable'?'5':'60');
     res.status(problem.status).json(problem.toBody(requestId));
   });
   return app;
