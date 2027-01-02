@@ -108,6 +108,9 @@ test.skipIf(!databaseUrl)('sessions and batches end at once and do not go on whe
     const { token } = await office.start(await session()), unused = await session();
     const batch = await f.run(f.caller, f.rows(3));
     expect(await office.authenticate(token)).not.toBeNull();
+    // What is left of a closure does not stop a table in an account that is open again.
+    await f.batches.stopAccount(f.accountId);
+    expect((await f.batches.view(f.caller, batch.id)).status).toBe('running');
     // Only the row of the closure, as when the service stops right after it.
     await f.store.forAccount(f.accountId, tx => tx.closeAccount('finish', 'operator'));
     expect(await office.authenticate(token)).toBeNull();
@@ -424,8 +427,10 @@ test.skipIf(!databaseUrl)('the operator sees what will go before the name is ask
     await f.accounts.work();
     lines.length = 0;
     await f.query('UPDATE esign.jobs SET due=now()');
-    await f.store.forAccount(id, async () => f.query("INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,'told',$2,now())", [id, JSON.stringify({ kind: 'notify_outcome', accountId: id })]));
-    await expect(run(['erase-account', id, '0'], 'Other')).rejects.toThrow('not the name');
+    const waits = (job: string) => f.store.forAccount(id, async () => f.query('INSERT INTO esign.jobs(account_id,id,data,due) VALUES($1,$2,$3,now())', [id, job, JSON.stringify({ kind: 'notify_outcome', accountId: id })]));
+    await waits('told');
+    await expect(runAccountCommand(['erase-account', id, '0', '--end-file-links'], { store: f.store, adminUrl: f.db.adminUrl, clock: f.clock, eraseAfterDays: 30, write: line => lines.push(line), ask: async () => { lines.push('ASKED'); await waits('later'); return 'Lettings'; } })).rejects.toThrow('More emails');
+    expect((await f.accounts.forOperator.find(id)).status).toBe('closed');
     const told = lines.findIndex(line => line.includes('about the end of a document did not go out yet'));
     expect([told >= 0, told < lines.indexOf('ASKED')]).toEqual([true, true]);
     lines.length = 0;
