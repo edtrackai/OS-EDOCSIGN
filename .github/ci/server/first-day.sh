@@ -159,7 +159,7 @@ wait $!
 sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today" || wrong 'half a file took the name of a copy'
 touch -d '3 days ago' ~/signing-copies/arriving.1
 ~/signing-copies/fetch.sh
-if ls ~/signing-copies/arriving.* 2>/dev/null | grep -x "$HOME/signing-copies/arriving.1"; then wrong 'what was cut off stays for ever'; fi
+if [ -e ~/signing-copies/arriving.1 ]; then wrong 'what was cut off stays for ever'; fi
 rm -f ~/signing-copies/arriving.*
 (cd ~/signing-copies && sha256sum signing-*) >"$space/copies"
 sudo mkdir "/srv/signing-exports/aside"
