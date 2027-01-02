@@ -152,6 +152,14 @@ printf 'Password of the backup\t%s\n' "$password" >"$space/typed"
 python3 -I "$here/type.py" "$space/typed" bash -e "$space/try" | tee "$space/said"
 grep -q 'The backup is good' "$space/said" || wrong 'the copy cannot be used'
 
+step 'The key that fetches was stolen'
+mkdir "$space/stolen"
+mv ~/.ssh/signing-fetch ~/.ssh/signing-fetch.pub "$space/stolen/"
+bash -e <(block "$guide" "$off" 'ssh-keygen')
+bash -e <(block "$guide" "$off" 'PUBLIC_KEY' | grep '^echo' | sed "s#PUBLIC_KEY#$(cat ~/.ssh/signing-fetch.pub)#")
+may 'ls' >/dev/null || wrong 'the new key does not work'
+if sftp -q -b - -i "$space/stolen/signing-fetch" -o IdentitiesOnly=yes "$there" <<<ls; then wrong 'the old key still works'; fi
+
 step 'Remove an installation: what belongs to the backup in another place'
 parts() { sudo find /etc /usr/local /srv /root /var/spool/cron /home -xdev \( -name '*signing-export*' -o -name '*signing-fetch*' \) -not -path "$HOME/*"; getent passwd signing-fetch; getent group signing-fetch; sudo sshd -T -C user=signing-fetch,host=x,addr=127.0.0.1 | grep signing-; }
 [ "$(parts | wc -l)" -ge 11 ] || { parts; wrong 'too few parts, so this shows nothing'; }

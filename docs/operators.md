@@ -18,12 +18,14 @@ For a server made with [the script](../README.md#put-it-on-a-server). Read this 
 ### Which server is enough
 
 - **4 GB of memory and 10 GB of free disk space to begin with.** That is what we advise, and not a limit that we measured: the automatic checks run on computers with more memory.
-  With less, the build during the installation is the first thing that can fail. Documents stay in the database, and the daily backups of 14 days are on the same disk, so plan
-  about sixteen times the space of your documents.
+  With less, the build during the installation is the first thing that can fail. Documents stay in the database, and the daily backups of 14 days are on the same disk, so count: the database once,
+  14 daily backups, four nightly exports if you follow [the example below](#a-backup-in-another-place), and about two and a half times to make one. Together that is **about 22 times the space of your documents**.
 - **Linux with a normal (x86-64, "Intel or AMD") processor.** Every version is installed by the checks on Ubuntu 24.04. Other Linux systems should work when they have Docker with Compose 2.30 or newer, but nobody tried them.
 - **ARM was never tried.** Everything that the service is built from exists for ARM too, so it may work. We do not know. Take the normal processor if you can choose.
-- **Look after the server itself:** let it install security updates by itself, sign in with a key and not with a password, and close every port except 22, 80 and 443.
-  Give nobody else an account on it, for the reasons under [Whom you trust](#whom-you-trust).
+- **Look after the server itself:** let it install security updates by itself, and sign in with a key and not with a password.
+- **Close the other ports, but only on a server with nothing else on it.** It needs 80, 443 and the port of SSH. Look first which one that is, with `sudo sshd -T | grep '^port '`: it is not always 22, and with the wrong one you lock
+  yourself out. Stay signed in while you change the firewall, and try a second sign-in from another window before you leave.
+- **Give nobody else an account on it,** for the reasons under [Whom you trust](#whom-you-trust).
 
 ### Emails that arrive
 
@@ -117,6 +119,8 @@ END
 sudo sshd -t && sudo systemctl reload ssh
 ```
 
+If `sudo sshd -T | grep -i '^allow'` shows a list of users or groups, only these may sign in: add `signing-fetch` to that list, or it is refused.
+
 And on the other computer again. The first time it asks whether it is the right server. Answer `yes`, look around with `ls`, and leave with `bye`:
 
 ```sh
@@ -157,7 +161,11 @@ When this works, let it run by itself. Type `crontab -e` and add this line, whic
 Look there once a week whether the newest file has a date of today or yesterday. The server keeps four days, so a computer that was off for a night misses nothing. Each copy needs as much space as all your documents together,
 and it keeps them for 60 days. Somebody who has broken into the server cannot change or delete these copies. But everything that comes after that can be wrong, so do not wait long with looking.
 
-**Try one of these copies now. A backup that nobody has tried is none.** On a computer with Docker, which must not be the server, [download the program](../README.md#put-it-on-a-server) without installing it, and run:
+**When the key that fetches is lost or stolen:** whoever has it can read the exports, but cannot open them without the password. Delete the two files `~/.ssh/signing-fetch` and `~/.ssh/signing-fetch.pub`, make a new key as above, and run the line
+with `PUBLIC_KEY` again: the new key takes the place of the old one. `sudo pkill -u signing-fetch` ends connections that are still open. With no new computer yet, `sudo rm /etc/ssh/signing-fetch.keys` keeps everybody out.
+If somebody may have the password too, they can read all documents and keys: put another password into `/root/signing-export-password`, delete the files in `/srv/signing-exports`, and go on with [When somebody may have read the keys](#when-somebody-may-have-read-the-keys).
+
+**Try one of these copies now. A backup that nobody has tried is none.** On a Linux computer with Docker, which must not be the server (the program does not run on a Mac or on Windows itself; a virtual machine with Linux is enough), [download the program](../README.md#put-it-on-a-server) without installing it, and run:
 
 ```sh
 sudo bash osedocsign-download/server/osedocsign.sh check-backup signing-DATE.backup
@@ -370,7 +378,7 @@ password, the end of the line does not. Without a file name the export goes to `
 computer, for example by running `scp you@signing.example.com:signing.backup .` there, and keep the password somewhere else. [Your first day](#a-backup-in-another-place) has an example that does this every night.
 **Nobody can open it without the password.** `--plain` leaves the
 password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
-its proof, and writes to nobody. On another computer that has Docker and the downloaded program it is
+its proof, and writes to nobody. On another Linux computer that has Docker and the downloaded program it is
 `sudo bash osedocsign-download/server/osedocsign.sh check-backup signing.backup`.
 
 Making an export needs free space for about two and a half times the size of the database.
