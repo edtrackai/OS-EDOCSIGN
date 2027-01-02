@@ -7,6 +7,7 @@ import { createProofSigner } from './keys/proof.js';
 import { createApiKeyService } from './keys/index.js';
 import { createTemplateService } from './templates/index.js';
 import { createOfficeSessionService } from './office/index.js';
+import { createMemberService } from './sign-in/members.js';
 import { createLookService } from './look/index.js';
 import { createWebhookService, retryDelaySeconds } from './webhooks/index.js';
 import { createHttpApp } from './http/index.js';
@@ -18,7 +19,7 @@ import { createMailer } from './mail/index.js';
 import { startPdfSigner } from './pdf-signature/start.js';
 import { createWorker } from './worker/index.js';
 import { serve } from './server.js';
-import { CommandError, retryFailed, runKeyCommand, usage, validateCommand } from './cli/index.js';
+import { CommandError, retryFailed, runKeyCommand, runPersonCommand, usage, validateCommand } from './cli/index.js';
 
 export * from './contract/index.js';
 
@@ -75,13 +76,14 @@ export async function startService(config: Config, options: {
     const keys = createApiKeyService({ store, clock, ids });
     const webhooks = createWebhookService({ store, clock, ids, logger, encryptionKey: config.encryptionKey, ...options.webhook });
     const looks = createLookService({ store, pdf, logger });
-    const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart, looks });
+    const office = createOfficeSessionService({ store, clock, ids, baseUrl: config.baseUrl, checkStart: signing.checkStart, looks, signIn: config.signIn });
+    const members = createMemberService({ store, clock, ids, linkKey: config.linkKey });
     const templates = createTemplateService({ store, blobs, pdf, clock, ids });
     const app = createHttpApp({ signing, keys, office, templates, looks, webhooks, store, clock, logger, proofSigner, pages: createPageRouter({ officeFrameOrigins: config.officeFrameOrigins }), trustProxy: config.trustProxy, proxySecret: config.proxySecret });
     const worker = createWorker({ system: store.system, signing, webhooks, clock, logger, retryDelaySeconds });
     const service = await serve(app, config.port, { ping: () => store.ping(), close },
       { start: () => { if (options.runWorker !== false) worker.start(); }, stop: () => worker.stop(), pending: worker.pending }, logger, undefined, undefined, config.listenHost);
-    return { ...service, keys, store };
+    return { ...service, keys, store, office, members };
   } catch (error) {
     await close();
     throw error;
@@ -128,7 +130,8 @@ async function main(args: string[]) {
   } else {
     const store = await connectStore(config, logger);
     try {
-      if (command === 'retry-failed') await retryFailed(store.system, console.log);
+      if (command === 'person') await runPersonCommand(args, createMemberService({ store, clock: realClock, ids: realIds, linkKey: config.linkKey }), config.signIn, console.log);
+      else if (command === 'retry-failed') await retryFailed(store.system, console.log);
       else await runKeyCommand(args, createApiKeyService({ store, clock: realClock, ids: realIds }), console.log);
     } finally { await store.close(); }
   }

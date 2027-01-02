@@ -18,6 +18,7 @@ import type {
   EvidenceEvent,
   IdKind,
   ListRequestsQuery,
+  MemberInput,
   Look,
   SaveLookInput,
   ConfirmOfficeSessionsInput,
@@ -118,7 +119,10 @@ export interface Mailer {
 /** Built only by the API-key check or the office-session check. Every account-owned read or write takes `accountId` from here. */
 export interface Caller {
   accountId: string;
-  apiKeyId: string;
+  /** Null for a person who signed in to the service itself. */
+  apiKeyId: string | null;
+  /** How that person signed in. */
+  signedInWith?: SignInMethod;
   scopes: readonly ApiScope[];
   /** The account the key itself belongs to, when a product's key acts in a customer's account. */
   keyAccountId?: string;
@@ -240,7 +244,7 @@ export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version'
   accountId: string;
   templateId: string;
   /** Who saved it. Only the id of an office user, because a version can never be erased. */
-  apiKeyId: string;
+  apiKeyId: string | null;
   personId?: string;
 }
 
@@ -451,8 +455,8 @@ export interface AccountTx extends MemberTx {
   renameAccount(name: string): Promise<void>;
   /** Without the picture, which is only read when somebody asks for it. */
   getLook(): Promise<StoredLook | null>;
-  saveAccentColor(accentColor: string | null, apiKeyId: string): Promise<void>;
-  saveLogo(logo: RedrawnLogo | null, apiKeyId: string): Promise<void>;
+  saveAccentColor(accentColor: string | null, apiKeyId: string | null): Promise<void>;
+  saveLogo(logo: RedrawnLogo | null, apiKeyId: string | null): Promise<void>;
   readLogo(): Promise<Uint8Array | null>;
   /** The id of the customer's account this account's software calls `reference`. */
   findCustomer(reference: string): Promise<string | null>;
@@ -870,12 +874,28 @@ export interface LookService {
   dress<T extends object>(account: string | (() => Promise<string | null>), view: T): Promise<T & { look?: Look }>;
 }
 
+/** Who changes people. `memberId` is null for a command on the server. */
+export interface MemberActor extends RequestOrigin { memberId: string | null }
+/** The people who can sign in to the service itself. A setup code is returned once and cannot be read again. */
+export interface MemberService {
+  list(accountId: string): Promise<(Pick<StoredMember, 'id' | 'name' | 'email' | 'role' | 'addedAt'> & { devices: number })[]>;
+  /** Throws `member_exists` or `member_limit`. Only a manager gets a setup code. */
+  add(accountId: string, input: MemberInput, by: MemberActor): Promise<{ memberId: string; setupCode: string | null }>;
+  /** Ends everything that is open. Throws `last_manager`. */
+  remove(accountId: string, memberId: string, by: MemberActor): Promise<void>;
+  changeRole(accountId: string, memberId: string, role: OfficeRole, by: MemberActor): Promise<{ setupCode: string | null }>;
+  /** Takes the devices of a manager away and gives a new setup code. */
+  newDevice(accountId: string, memberId: string, by: MemberActor): Promise<{ setupCode: string }>;
+}
+
 export interface OfficeSessionService {
   /** A manager needs a key that also holds `sessions:create_manager`. */
   create(caller: Caller, input: CreateOfficeSessionInput): Promise<OfficeSessionLink>;
   endForPerson(caller: Caller, personId: string): Promise<number>;
   /** The connecting software says that the person may go on. It never brings back a session that ended or ran out. */
   confirmForPerson(caller: Caller, input: ConfirmOfficeSessionsInput): Promise<number>;
+  /** Opens the screens for somebody who signed in here. Throws `office_session_ended` when that sign-in cannot be used. */
+  openFor(signIn: Whereabouts): Promise<{ token: string; view: OfficeView }>;
   /** Swaps the code from the link for a token. Throws `office_session_ended` for a code that is wrong, used or too old. */
   start(code: string): Promise<{ token: string; view: OfficeView }>;
   /** Null for a token that is wrong, idle for too long or ended, or whose key no longer works. */

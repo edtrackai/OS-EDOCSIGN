@@ -11,8 +11,8 @@ export const people = {
 };
 
 /** A running service, one account, and people who open the office screens the way a browser does. */
-export async function officeFixture() {
-  const f = await integration();
+export async function officeFixture(overrides: NodeJS.ProcessEnv = {}) {
+  const f = await integration(overrides);
   const service = await f.start();
   const account = await f.account(service);
   const base = f.config.baseUrl;

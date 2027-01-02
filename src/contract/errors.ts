@@ -63,6 +63,9 @@ export const ERROR_DEFINITIONS = {
   template_archived: { status: 409, message: 'This template was put away. It has to be taken back before it can be used or changed.' },
   template_reference_used: { status: 409, message: 'This account already has a template with this reference. Change that one, or choose another reference.' },
   template_limit: { status: 409, message: 'This account already has the largest allowed number of templates, with the ones that were put away. Take back one that is no longer needed and change it.' },
+  member_exists: { status: 409, message: 'Somebody with this email address can already sign in here.' },
+  member_limit: { status: 409, message: 'This account already has the largest allowed number of people.' },
+  last_manager: { status: 409, message: 'This is the last manager with a device that works. Add another manager first, and wait until that person has set up a device.' },
   webhook_endpoint_limit: { status: 409, message: 'This account already has the largest allowed number of webhook endpoints.' },
   webhook_url_not_allowed: { status: 422, message: 'This webhook address is not allowed.' },
 

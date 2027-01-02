@@ -3,13 +3,15 @@ import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { databaseConnection } from '../config/index.js';
-import { ApiScopeSchema, EsignError, idSchema, VoidRequestSchema, SaveAccountSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
+import { showCode } from '../sign-in/codes.js';
+import { ApiScopeSchema, EsignError, idSchema, LIMITS, MemberInputSchema, OfficeRoleSchema, VoidRequestSchema, SaveAccountSchema, type ApiKeyService, type Clock, type MemberService, type OfficeRole, type SystemStore } from '../contract/index.js';
 
-export const usage = 'Usage: osedocsign [serve [--outgoing-work=send|hold] | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
+export const usage = 'Usage: osedocsign [serve [--outgoing-work=send|hold] | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID | person list ACCOUNT_ID | person add ACCOUNT_ID EMAIL NAME sender|manager | person remove ACCOUNT_ID EMAIL | person new-device ACCOUNT_ID EMAIL]';
 export class CommandError extends Error {}
 
 export function validateCommand(args: string[]) {
   const [command = 'serve', ...values] = args;
+  if (command === 'person') { validatePerson(values); return command; }
   const counts: Record<string, number> = { serve: 0, migrate: 0, 'retry-failed': 0, '--help': 0, '-h': 0, 'create-account': 1, 'create-key': 3, 'revoke-key': 2 };
   if (command === 'serve' && values.length === 1 && /^--outgoing-work=(?:send|hold)$/.test(values[0]!)) return command;
   if (!Object.hasOwn(counts, command) || (values.length !== counts[command] && !(command === 'create-key' && values.length === 4))) throw new CommandError(usage);
@@ -26,6 +28,54 @@ export function validateCommand(args: string[]) {
   }
   if (command === 'revoke-key' && !idSchema('apiKey').safeParse(values[1]).success) throw new CommandError('Invalid API key ID');
   return command;
+}
+
+function validatePerson([action, accountId, email, name, role, ...rest]: string[]) {
+  const counts: Record<string, number> = { list: 2, add: 5, remove: 3, 'new-device': 3 };
+  const given = [action, accountId, email, name, role].filter(value => value !== undefined).length + rest.length;
+  if (action === undefined || !Object.hasOwn(counts, action) || given !== counts[action]) throw new CommandError(usage);
+  if (!idSchema('account').safeParse(accountId).success) throw new CommandError('Invalid account ID');
+  if (action !== 'list' && !MemberInputSchema.shape.email.safeParse(email).success) throw new CommandError('Invalid email address');
+  if (action !== 'add') return;
+  if (!MemberInputSchema.shape.name.safeParse(name).success) throw new CommandError('The name must contain 1 to 200 characters on one line, and at least one that can be seen');
+  if (!OfficeRoleSchema.safeParse(role).success) throw new CommandError('Use sender or manager. A manager sees all documents and can add and remove people.');
+}
+
+/** People who sign in to the service itself. A setup code is printed here once and is not in any log or email. */
+export async function runPersonCommand(args: string[], members: MemberService, signIn: boolean, write: (line: string) => void) {
+  validateCommand(args);
+  const [, action, accountId, address, name, role] = args as [string, string, string, string, string, OfficeRole], by = { memberId: null, ip: null, userAgent: null };
+  const showSetup = (code: string) => {
+    write('Setup code: ' + showCode(code));
+    write(`It is shown only once and works for ${LIMITS.setupCodeHours} hours. Give it to this person directly or by phone, not by email. They need it once, to set up the device they sign in with.`);
+  };
+  try {
+    const people = await members.list(accountId);
+    if (action === 'list') {
+      if (!people.length) write('Nobody can sign in to this account.');
+      for (const person of people) write([person.email, person.name, person.role, ...(person.role === 'manager' ? [person.devices ? `devices: ${person.devices}` : 'no device yet'] : [])].join('\t'));
+    } else if (action === 'add') {
+      const { setupCode } = await members.add(accountId, { email: address, name, role }, by);
+      write(`Added as ${role}.`);
+      if (setupCode) showSetup(setupCode);
+    } else {
+      const person = people.find(({ email }) => email === MemberInputSchema.shape.email.parse(address));
+      if (!person) throw new CommandError('Nobody with this email address can sign in to this account');
+      if (action === 'remove') {
+        await members.remove(accountId, person.id, by);
+        write('Removed and signed out. The documents stay, and managers can see them.');
+      } else {
+        if (person.role !== 'manager') throw new CommandError('A sender signs in with a code by email and has no device to replace');
+        showSetup((await members.newDevice(accountId, person.id, by)).setupCode);
+        write('The earlier devices of this person no longer work.');
+      }
+    }
+  } catch (error) {
+    if (error instanceof EsignError && error.code === 'not_found') throw new CommandError('There is no account with this ID');
+    if (error instanceof EsignError && ['member_exists', 'member_limit', 'last_manager'].includes(error.code)) throw new CommandError(error.message);
+    throw error;
+  }
+  if (!signIn) write('Nobody can sign in yet, because SIGN_IN is not set to email.');
 }
 
 export async function runKeyCommand(args: string[], keys: ApiKeyService, write: (line: string) => void) {
