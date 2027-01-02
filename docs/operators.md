@@ -526,6 +526,19 @@ name=$(sudo sed -n 's/^OSEDOCSIGN_PROJECT=//p' "$folder/settings/server.env")
 sudo "$folder/osedocsign" status
 ```
 
+Did you set up [a backup in another place](#a-backup-in-another-place)? Then remove its parts on this server first, with the exports and their password.
+The copies on the other computer stay until you delete them there, and nobody can open them without the password that you wrote down:
+
+```sh
+sudo systemctl disable --now signing-export.timer
+sudo rm /etc/systemd/system/signing-export.timer /etc/systemd/system/signing-export.service /usr/local/sbin/signing-export
+sudo systemctl daemon-reload
+sudo rm /etc/ssh/sshd_config.d/signing-fetch.conf /etc/ssh/signing-fetch.keys
+sudo sshd -t && sudo systemctl reload ssh
+sudo userdel signing-fetch
+sudo rm -r /srv/signing-exports /root/signing-export-password
+```
+
 Make a last export if you may ever need the documents. It goes into the folder that you are in, which must not be the one that you delete:
 
 ```sh
