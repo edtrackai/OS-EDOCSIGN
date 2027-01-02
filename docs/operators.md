@@ -150,8 +150,15 @@ open this address every five minutes, and write to you when the answer is not 20
 curl --fail --silent --show-error --max-time 20 --output /dev/null https://signing.example.com/readyz
 ```
 
-It fails when the server, the service, the database or the certificate does not work. It knows nothing about emails that fail, a full disk or a missing backup.
-For these look at `sudo osedocsign status` once a week.
+| What goes wrong | Does this notice it? |
+|---|---|
+| The server is off or cannot be reached, or the certificate has ended | Yes |
+| The service or its database does not run | Yes. The service asks its database, at most once in a second |
+| **Emails cannot be sent** | **No** |
+| **The disk is full** | **Not by itself.** Reading can go on while nothing new can be stored. Only when the database stops because of it, the answer is not 200 any more |
+| **No backup was made, or none was fetched** | **No** |
+
+For the last three, look at `sudo osedocsign status` once a week: it shows the emails that wait, the ones that failed, the free space and the last good backup.
 
 ### How a good installation looks
 

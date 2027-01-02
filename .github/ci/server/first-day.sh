@@ -54,10 +54,15 @@ block "$guide" 'How you hear that the service is down' readyz | sed "s#^curl #cu
 sudo cat "$folder/local-authority.crt" | cat >"$space/authority.crt"
 bash -e "$space/ask"
 sudo docker stop osedocsign-db-1 >/dev/null
+# The service uses one answer of its database for a second.
+sleep 3
 if bash -e "$space/ask"; then wrong 'it does not notice that the database is off'; fi
 sudo osedocsign stop
 if bash -e "$space/ask"; then wrong 'it does not notice that the service is off'; fi
 sudo osedocsign start
+docker stop test-mail >/dev/null
+bash -e "$space/ask" || wrong 'the guide says that it does not notice emails that cannot be sent'
+docker start test-mail >/dev/null
 
 step 'A backup in another place: the server'
 off='A backup in another place'
