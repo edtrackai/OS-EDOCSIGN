@@ -88,6 +88,15 @@ switch (command) {
     console.log(`${name}: ${more}`);
     break;
   }
+  // Whether the finished PDFs have a digital signature inside, and which certificate the evidence names.
+  case 'certificate': {
+    const { id } = JSON.parse(await readFile(file, 'utf8'));
+    const named = (await client.evidence(id)).find(record => record.type === 'completed').signingCertificate;
+    assert.equal(named?.subject.includes('CN=Example Ltd documents') ?? 'none', more === 'none' ? 'none' : true);
+    for (const kind of ['sealed', 'certificate']) assert.equal(Buffer.from(await client.download(id, kind)).includes('ETSI.CAdES.detached'), more !== 'none');
+    console.log(`${name}: ${more === 'none' ? 'no digital signature' : 'signed with the certificate'}`);
+    break;
+  }
   case 'address': {
     const { id } = JSON.parse(await readFile(file, 'utf8'));
     const signed = (await client.evidence(id)).find(record => record.type === 'signed') ?? assert.fail('no signature in the evidence');

@@ -29,7 +29,7 @@ cut_off() { # before|after TEXT COMMAND...
 
 case $what in
   install)
-    for at in 'new-settings' 'check-mail' '--wait-timeout 300 db' 'prepare-database' 'migrate-database' 'up -d db app' ' product '; do
+    for at in 'new-settings' 'check-mail' '--wait-timeout 300 db' 'prepare-database' 'migrate-database' 'up --detach' ' product '; do
       lose_server osedocsign with-folder
       override "$folder"
       cut_off "$when" "$at" "$repository/server/osedocsign.sh" install --folder "$folder" --answers "$space/answers" --local
@@ -48,7 +48,7 @@ case $what in
     server backup
     backup=$(ls "$folder"/backups/manual-*.backup)
     client sign after
-    for at in 'prepare-database osedocsign_incoming' 'pg_restore' 'check-database osedocsign_incoming' 'stop app backup' 'swap-database' 'up -d db app'; do
+    for at in 'prepare-database osedocsign_incoming' 'pg_restore' 'check-database osedocsign_incoming' 'stop app backup' 'swap-database' 'up --detach'; do
       cut_off "$when" "$at" "$folder/osedocsign" restore "$backup" --confirm "$address"
       # Any command ends what was begun. If the swap had not begun, the state from before is still in use.
       server start
@@ -69,7 +69,7 @@ case $what in
     ;;
   restore-empty)
     server export --plain "$space/export.backup"
-    for at in 'restored-settings' '--wait-timeout 300 db' 'prepare-database osedocsign_incoming' 'pg_restore' 'swap-database' 'delete-database' 'up -d db app'; do
+    for at in 'restored-settings' '--wait-timeout 300 db' 'prepare-database osedocsign_incoming' 'pg_restore' 'swap-database' 'delete-database' 'up --detach'; do
       lose_server osedocsign with-folder
       override "$folder"
       cut_off "$when" "$at" "$repository/server/osedocsign.sh" restore "$space/export.backup" --folder "$folder" --local
@@ -81,7 +81,7 @@ case $what in
     ;;
   upgrade)
     number=98
-    for at in 'build --tag' 'check-settings' 'stop app backup' 'backup make before' 'migrate-database' 'up -d db app'; do
+    for at in 'build --tag' 'check-settings' 'stop app backup' 'backup make before' 'migrate-database' 'up --detach'; do
       number=$((number + 1))
       next=$space/source
       rm -rf "$next"

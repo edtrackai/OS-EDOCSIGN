@@ -541,7 +541,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [install, questions, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, faults,
+        scenario: [install, questions, certificate, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, faults,
           cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
           cut-off restore-empty before, cut-off restore-empty after, cut-off upgrade before, cut-off upgrade after]
     env:

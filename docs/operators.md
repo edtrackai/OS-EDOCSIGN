@@ -65,6 +65,11 @@ osedocsign apply                                 # after you changed settings/se
 change, because it is in every link that was sent. Do not change the keys here, except as described in
 [Proof verification and key changes](#proof-verification-and-key-changes).
 
+To put a [digital signature into the finished PDFs](#a-digital-signature-inside-the-finished-pdfs), write the settings that are described
+there into `settings/service.env` instead of `.env`, one `KEY=value` on a line, and run `osedocsign apply`. They are in every
+backup, and so is the key when it is in `PDF_SIGNING_KEY`. An adapter for an outside signer goes into `compose.override.yaml`, as described [below](#several-installations-and-additions-of-your-own).
+If the certificate has ended when you restore an old backup, put in a new one as described there.
+
 ### Backups
 
 A backup holds the whole database, the settings and the keys. It is made in one moment while the service runs, and read again before it gets
@@ -153,6 +158,21 @@ Give each one a name and a folder: `install --name second --folder /opt/second -
 A file `compose.override.yaml` in the folder is added to the [Compose](https://docs.docker.com/compose/) files of the script, for example for a mail server with a certificate of your
 own authority. Put such settings on the services `app` and `tools`. To use the ports
 of one address only, give the service `caddy` other `ports` there, for example `ports: !override ["192.0.2.10:80:80", "192.0.2.10:443:443"]`. The script does not check this file.
+
+It can also add a container. This one is an adapter to an outside signer, which the service reaches at `PDF_SIGNING_URL=http://127.0.0.1:8790/`:
+
+```yaml
+services:
+  signer:
+    image: node:22-bookworm-slim
+    restart: unless-stopped
+    network_mode: "service:app"
+    command: ["node", "/adapter.mjs"]
+    env_file: [{ path: /opt/osedocsign/signer.env, format: raw }]
+    volumes: ["/opt/osedocsign/adapter.mjs:/adapter.mjs:ro"]
+```
+
+These files of your own are not in the backups of the service. Keep copies of them.
 
 ### When something does not work
 

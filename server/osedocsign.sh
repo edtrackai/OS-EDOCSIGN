@@ -233,12 +233,10 @@ wait_app() {
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
-  local services=(db app backup) front=app port=3000
-  if [ "$OSEDOCSIGN_WAY" = https ]; then
-    services+=(caddy)
-    front=caddy port=443
-  fi
-  if ! compose up -d "${services[@]}" || [[ ! $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
+  local front=app port=3000
+  if [ "$OSEDOCSIGN_WAY" = https ]; then front=caddy port=443; fi
+  # Everything, with the services that compose.override.yaml adds.
+  if ! compose up --detach || [[ ! $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
     # When the port was taken, Docker keeps a container that the next start would run without any port.
     compose rm --force --stop "$front" >/dev/null 2>&1 || true
     return 1
