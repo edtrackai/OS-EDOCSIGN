@@ -151,3 +151,12 @@ block "$guide" "$off" check-backup | sed "s/signing-DATE.backup/$today/" >"$spac
 printf 'Password of the backup\t%s\n' "$password" >"$space/typed"
 python3 -I "$here/type.py" "$space/typed" bash -e "$space/try" | tee "$space/said"
 grep -q 'The backup is good' "$space/said" || wrong 'the copy cannot be used'
+
+step 'Remove an installation: what belongs to the backup in another place'
+parts() { sudo find /etc /usr/local /srv /root /var/spool/cron /home -xdev \( -name '*signing-export*' -o -name '*signing-fetch*' \) -not -path "$HOME/*"; getent passwd signing-fetch; getent group signing-fetch; sudo sshd -T -C user=signing-fetch,host=x,addr=127.0.0.1 | grep signing-; }
+[ "$(parts | wc -l)" -ge 11 ] || { parts; wrong 'too few parts, so this shows nothing'; }
+bash -e <(block "$guide" 'Remove an installation' signing-export.timer)
+left=$(parts || true)
+[ -z "$left" ] || wrong "this is left: $left"
+systemctl list-timers --all --no-pager | grep signing-export && wrong 'the timer is left'
+sudo osedocsign status >/dev/null
