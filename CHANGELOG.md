@@ -7,7 +7,7 @@
 - Senders sign in with a code from an email and see only the documents they made. Managers sign in with the finger, face or PIN of their own device. To set it up they need a code from an email and a setup code that somebody gives them in person or by phone, so a mailbox alone never opens all documents of a company.
 - Managers add and remove people under **People**, and give somebody a new setup code when a device is lost. Each of these needs their device again after ten minutes, and all managers get an email about a new manager or a new device.
 - One browser has one sign-in. It ends after 2 hours without use and after 8 hours in any case, and at once when the person is removed.
-- On a server made with the script, the installation asks whether people sign in here, and there are the commands `company` and `person`. A restore signs everybody out, and nobody can sign in until `send-waiting`, which shows who is back.
+- On a server made with the script, the installation asks whether people sign in here, and there are the commands `company`, `person` and `end-sign-ins`, which signs everybody out at once. Switching sign-in off does that too. A restore signs everybody out, and nobody can sign in until `send-waiting`, which shows who is back.
 - Without the script: `person add`, `person list`, `person remove` and `person new-device`, and after a restore by hand `end-sign-ins`.
 - The evidence and the certificate say when a person signed in here and how, by email code or by device. For connected software they say the same as before.
 - Connected software cannot use an id for a person that looks like the ones of these people: `mem_` and 26 letters or figures.
