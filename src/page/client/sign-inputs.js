@@ -157,7 +157,7 @@ export function inputForm(view, call, draft, changed) {
       if (half) add('Complete the date for ' + brief(half.input.label) + ', or empty it', half.node);
       const wrong = rows.find(row => row.issue.textContent);
       if (wrong) add('Correct what you filled in', wrong.node);
-      else if (rows.length && typed() !== checkedAs) add('Wait until what you filled in is checked', retry.hidden ? state : retry);
+      else if (rows.length && typed() !== checkedAs) messages.push({ message: 'Wait until what you filled in is checked', go() { if (retry.hidden) leave(); goTo(retry.hidden ? state : retry); } });
       return messages;
     },
     /** The last check before signing. False when something has to be looked at again. */

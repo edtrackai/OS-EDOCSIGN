@@ -13,13 +13,20 @@ export function nextBar(parent) {
   const go = button('Next', bar, () => { step?.go(); led = document.activeElement; moved = performance.now(); }, true); go.setAttribute('aria-describedby', text.id);
   function place() { bar.classList.toggle('away', Boolean(busy || seen.get('always') || (ready && seen.get('ready')))); }
   const watches = [];
-  // The time of the press counts, not the time when a busy page gets to it.
+  // The time of the press counts, not the time when a busy page gets to it or when the key is let go.
+  let early = false;
   function tooSoon(event) {
-    const pressed = event.target.closest?.('button.primary, input[type=checkbox]');
-    if (!pressed || bar.contains(pressed)) return;
-    if (event.type === 'keydown' ? event.repeat && event.key === 'Enter' : pressed === led && event.timeStamp - moved < STILL_MS) { event.preventDefault(); event.stopImmediatePropagation(); }
+    const at = event.target.closest?.('button.primary, input[type=checkbox]') ?? event.target.closest?.('label')?.control;
+    if (!at?.matches('button.primary, input[type=checkbox]') || bar.contains(at)) return;
+    const soon = at === led && event.timeStamp - moved < STILL_MS;
+    if (event.type !== 'click' && !event.repeat) { early = soon; return; }
+    if (event.type === 'click' ? !soon && !early : event.key !== 'Enter') return;
+    // Whoever goes on pressing fast waits again. A short pause is enough.
+    if (event.type === 'click') { early = false; moved = event.timeStamp; }
+    event.preventDefault(); event.stopImmediatePropagation();
   }
-  for (const type of ['click', 'keydown']) document.addEventListener(type, tooSoon, true);
+  const presses = ['click', 'keydown', 'pointerdown'];
+  for (const type of presses) document.addEventListener(type, tooSoon, true);
   return {
     /** The first step that is still missing, or the last one when nothing is. While something is sent there is no step. */
     show(next, isReady, isBusy) { step = next; ready = isReady; busy = isBusy; if (text.textContent !== next.message) text.textContent = next.message; place(); },
@@ -30,7 +37,7 @@ export function nextBar(parent) {
       watch.observe(node); watches.push(watch);
     },
     remove() {
-      for (const type of ['click', 'keydown']) document.removeEventListener(type, tooSoon, true);
+      for (const type of presses) document.removeEventListener(type, tooSoon, true);
       for (const watch of watches) watch.disconnect();
       bar.remove();
     },

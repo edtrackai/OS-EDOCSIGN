@@ -168,6 +168,10 @@ check('a second press after Next neither ticks nor signs', async () => {
   await until(async () => (await step(page))!.startsWith('Tick the box') || undefined);
   await twice('Space');
   expect(await focused(page)).toMatch(/^I confirm that I am/); expect(await agree.isChecked()).toBe(false);
+  // The press begins early and ends late.
+  await toNext(); await page.keyboard.press('Space'); await page.waitForTimeout(300);
+  await page.keyboard.down('Space'); await moment(page); await page.keyboard.up('Space');
+  expect(await agree.isChecked()).toBe(false);
   await moment(page); await page.keyboard.press('Space');
   expect(await agree.isChecked()).toBe(true);
   let sent = 0;
@@ -175,6 +179,7 @@ check('a second press after Next neither ticks nor signs', async () => {
   expect(await step(page)).toBe('Ready to sign');
   await twice('Enter');
   expect(await page.evaluate('document.activeElement.textContent')).toBe('Sign document');
+  for (let n = 0; n < 5; n++) { await page.waitForTimeout(200); await page.keyboard.press('Enter'); }
   // A key that is held down goes on for as long as somebody likes.
   await toNext(); await page.keyboard.down('Enter'); await moment(page);
   for (let n = 0; n < 5; n++) await page.keyboard.down('Enter');
@@ -214,6 +219,12 @@ check('the same answer typed again is checked again', async () => {
   expect(await page.locator('#sign-requirements').textContent()).toContain('Wait until what you filled in is checked');
   await page.keyboard.press('Tab');
   await until(async () => (await onPage()).includes('10') || undefined);
+  // Voice control presses Next without leaving the field.
+  await page.getByRole('checkbox', { name: 'I have read the house rules' }).check();
+  await field.fill('25');
+  await until(async () => await step(page) === 'Wait until what you filled in is checked' || undefined);
+  await page.evaluate('document.querySelector(".next-bar button").click()');
+  await until(async () => (await onPage()).includes('25') || undefined);
 });
 
 // The other browsers have another field for dates, or none.
