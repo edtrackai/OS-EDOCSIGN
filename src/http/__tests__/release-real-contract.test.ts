@@ -43,7 +43,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const document=await call('uploadDocument',{},f.bytes);
     await call('saveLook',{},{accentColor:'#FFD400'});
     await call('saveLogo',{},drawPng(50,20,x=>[x,0,0,255]));
-    expect(await call('getLook')).toEqual({accentColor:'#ffd400',logo:{width:50,height:20}});
+    expect(await call('getLook')).toEqual({accentColor:'#ffd400',logo:{width:50,height:20},changedAt:expect.any(String),changedByApiKeyId:expect.any(String)});
     await call('getDocument',{documentId:document.id});
     const content={name:'Lease',documentId:document.id,title:'Lease',roles:[{key:'tenant',label:'Tenant',order:1}],
       placement:{mode:'fields',fields:[{signer:'tenant',type:'signature',page:1,x:40,y:60,width:160,height:50}]}};

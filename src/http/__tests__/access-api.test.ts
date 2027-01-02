@@ -110,7 +110,7 @@ test.skipIf(!databaseUrl)('every API route enforces account and scope boundaries
         if(kind==='getRequest')expect(answer.id).toBe(mine.finished.id);
         if(kind==='listRequests')expect(answer.data.every((r:{title:string})=>r.title.startsWith(mine===a?'alpha':'beta'))).toBe(true);
         if(kind==='listWebhookEndpoints')expect(answer.every((e:{id:string})=>e.id!==(mine===a?b:a).endpoint.id)).toBe(true);
-        if(['getLook','saveLook','saveLogo'].includes(kind))expect(answer).toEqual({accentColor:mine.accentColor,logo:mine.logoSize});
+        if(['getLook','saveLook','saveLogo'].includes(kind))expect(answer).toEqual({accentColor:mine.accentColor,logo:mine.logoSize,changedAt:expect.any(String),changedByApiKeyId:expect.any(String)});
         if(kind==='listEvidence')expect(answer.every((e:{documentSha256:string})=>e.documentSha256===mine.document.presentedSha256)).toBe(true);
         if(c.idempotent){
           answers.push(answer);
