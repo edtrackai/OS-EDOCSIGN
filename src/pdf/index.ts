@@ -3,7 +3,8 @@ import { boxFits, boxIssue } from './placement-check.mjs';
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
-import { EsignError, LIMITS, type PdfEngine, type PageInfo, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+import { assertBlanks, formatValue, layoutValues } from './blanks.js';
+import { EsignError, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
 const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
@@ -29,11 +30,12 @@ export function formatName(name: string): string {
   return printable(name, nameCharacters ??= new Set(fontCharacters()), true);
 }
 
-function run<T>(operation: 'inspect' | 'seal' | 'signature_image', bytes: Uint8Array, input?: SealInput): Promise<T> {
+type WorkerInput = SealInput | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
+function run<T>(operation: 'inspect' | 'seal' | 'signature_image' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
   const image = operation === 'signature_image';
   const queue = image ? imageQueue : pdfQueue;
   if (queue.waiting.length >= queue.capacity) return Promise.reject(new EsignError('unavailable'));
-  const maximum = image ? LIMITS.signatureImageChars : operation === 'seal' ? LIMITS.presentedBytes : LIMITS.documentBytes;
+  const maximum = image ? LIMITS.signatureImageChars : operation === 'inspect' ? LIMITS.documentBytes : LIMITS.presentedBytes;
   if (!(bytes instanceof Uint8Array)) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_unreadable', image ? {issues:[{path:'signature.imagePng',message:'Submit a PNG image or draw your signature again.'}]} : undefined));
   if (bytes.byteLength > maximum) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_too_large', image ? {issues:[{path:'signature.imagePng',message:'Draw a smaller signature image and try again.'}]} : undefined));
   const resourceError = () => new EsignError('unavailable');
@@ -44,20 +46,20 @@ function run<T>(operation: 'inspect' | 'seal' | 'signature_image', bytes: Uint8A
       const epoch = contentionEpoch;
       const enoughMemory = process.availableMemory() >= inspectionHeadroom;
       const isolated = () => operation === 'inspect' && enoughMemory && activeJobs === 1 && epoch === contentionEpoch && process.availableMemory() >= inspectionHeadroom;
-      const sealing = operation === 'seal';
+      const sealing = operation === 'seal', heavy = sealing || operation === 'fill';
       let worker: Worker;
       try {
         worker = new Worker(existsSync(workerUrl) ? workerUrl : sourceUrl, {
           workerData: { operation, bytes, input, limits: LIMITS, supportedCharacters: sealing ? fontCharacters() : undefined },
           // A combined 20 MB, 200-page, 100,000-object job used under 125 MiB of live heap.
-          resourceLimits: { maxOldGenerationSizeMb: sealing ? 384 : 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
+          resourceLimits: { maxOldGenerationSizeMb: heavy ? 384 : 192, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
         });
       } catch {
         release(queue); reject(resourceError()); return;
       }
       let finished = false;
       // The combined load took under 7 seconds to inspect and 18 seconds to seal.
-      const deadline = sealing ? 45000 : 15000;
+      const deadline = heavy ? 45000 : 15000;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -146,7 +148,16 @@ export function createPdfEngine(): PdfEngine {
       if (!typedSignatureSupported(name, supported)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'Type a name using supported letters without symbols, or draw your signature.'}]});
       for(const box of boxes.length ? boxes : [signaturePageMarkBox]) if(!layoutText(name.normalize('NFC'),box)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'The typed name is too long to print clearly. Use a shorter name, draw your signature, or ask the sender for a larger box.'}]});
     },
-    formatName, canPrintName, formatDate,
+    formatName, canPrintName, formatDate, formatValue, assertBlanks, layoutValues,
+    async assertNoWordsCovered(presented, presentedSha256, pages, blanks) {
+      const places = blanks.flatMap(({ label, boxes }, index) => boxes.map((box, place) => ({ label, box, path: `blanks.${index}.boxes.${place}` })));
+      const found = await run<{ box: BlankBox; words: string }[]>('words', presented, { presentedSha256, pages, boxes: places.map(({ box }) => box) });
+      if (found.length) throw new EsignError('invalid_request', { issues: found.map(({ box, words }) => {
+        const { path, label } = places.find(({ box: { page, x, y } }) => page === box.page && x === box.x && y === box.y)!;
+        return { path, message: `The box for ${label} covers words on page ${box.page}: “${words}”. Move it or make it smaller` };
+      }) });
+    },
+    fill: (presented, presentedSha256, lines) => run<FilledPdf>('fill', presented, { presentedSha256, lines }),
     async seal(input) {
       return run<SealedFiles>('seal', input.presented, input);
     },

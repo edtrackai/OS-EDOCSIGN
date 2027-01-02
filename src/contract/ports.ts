@@ -15,6 +15,7 @@ import type {
   ListRequestsQuery,
   CreateOfficeSessionInput,
   CustomerAccount,
+  Blank,
   OfficeDraftInput,
   OfficePerson,
   OfficePlacementView,
@@ -45,7 +46,9 @@ import type {
   SubmitSignatureInput,
   Template,
   TemplateSummary,
+  TemplateRecord,
   TemplateUse,
+  Values,
   WebhookEndpoint,
   WebhookEvent,
 } from './model.js';
@@ -147,6 +150,8 @@ export interface StoredDocument extends Document {
   presentedBlobKey: string;
   /** The office user who uploaded it. Absent when other software did. */
   ownerId?: string;
+  /** The service made this PDF by filling in a template. Both blob keys are then the same. */
+  filled?: TemplateRecord;
 }
 
 export interface StoredSignature {
@@ -203,7 +208,7 @@ export interface StoredTemplate extends TemplateSummary {
 }
 
 /** Permanent: the database refuses to change or delete it. */
-export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'roles' | 'placement'> {
+export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version' | 'savedAt' | 'documentId' | 'title' | 'message' | 'expiresInDays' | 'roles' | 'placement' | 'blanks'> {
   accountId: string;
   templateId: string;
   /** Who saved it. Only the id of an office user, because a version can never be erased. */
@@ -325,6 +330,8 @@ export interface AccountTx {
   revokeApiKey(apiKeyId: string, revokedAt: string): Promise<boolean>;
 
   insertDocument(document: StoredDocument): Promise<void>;
+  /** With its file, in this transaction. Counts against the storage of the account; zero disables that limit. Lock a request before this, never after. */
+  insertFilledDocument(filled: FilledDocument, limitBytes: number): Promise<void>;
   getDocument(documentId: string): Promise<StoredDocument | null>;
 
   /** Checks stored bytes and reservations for sent, unfinished requests, plus this presented file and 1 MiB. Holds the account's admission lock until commit. Zero disables the limit. */
@@ -464,6 +471,10 @@ export interface SealedFiles {
   certificateSha256: string;
 }
 
+/** One line of filled-in text. `x` and `y` are where its letters start and stand, from the top-left corner of the page. */
+export interface PrintedLine { page: number; x: number; y: number; size: number; text: string }
+export interface FilledPdf { pages: PageInfo[]; presented: Uint8Array; presentedSha256: string }
+
 export interface PdfEngine {
   /** Inspect the upload and return a single canonical presented copy and both hashes.
    * Throws `document_unreadable`, `document_encrypted`, `document_already_signed`, `document_active_content`, `document_hidden_content`, `document_incomplete_appearance`, `document_too_large` or `document_too_many_pages` or `document_page_too_large`. */
@@ -480,6 +491,16 @@ export interface PdfEngine {
   canPrintName(name: string): boolean;
   /** Exact UTC date label printed in a date box. */
   formatDate(instant: string): string;
+  /** Exact text printed in a blank, including substitutions for unsupported glyphs. */
+  formatValue(text: string): string;
+  /** Throws `invalid_request` when a box is off its page or too small for any text, or a symbol cannot be printed. */
+  assertBlanks(pages: PageInfo[], blanks: readonly Blank[]): void;
+  /** Throws `invalid_request` when a box covers words of this presented PDF. Lines of dots and underscores are there to be covered. */
+  assertNoWordsCovered(presented: Uint8Array, presentedSha256: string, pages: PageInfo[], blanks: readonly Blank[]): Promise<void>;
+  /** Throws `invalid_request` with the path `values.<key>` for what is missing, wrong or too long. The result has the texts without the empty ones. */
+  layoutValues(blanks: readonly Blank[], values: Values): { values: Values; lines: PrintedLine[] };
+  /** Prints the lines on a presented PDF. The result is a new presented PDF. */
+  fill(presented: Uint8Array, presentedSha256: string, lines: PrintedLine[]): Promise<FilledPdf>;
   /** The same input must give identical bytes, so a retry after a crash is safe. */
   seal(input: SealInput): Promise<SealedFiles>;
 }
@@ -500,14 +521,26 @@ export interface ProofSigner {
   keys(): ProofKey[];
 }
 
+/** A PDF that was filled in and is not stored yet. */
+export interface FilledDocument { document: StoredDocument; bytes: Uint8Array }
+/**
+ * Work that the PDF queue has to do before a change can be saved. It never runs inside a transaction:
+ * plan it in one, run it, and give the result to the call that saves the change. Null when there is none.
+ */
+export type PdfWork<T> = (() => Promise<T>) | null;
+
 export interface SigningService {
   uploadDocument(caller: Caller, input: { filename: string; bytes: Uint8Array }, answer?: UploadAnswer): Promise<Document>;
   getDocument(caller: Caller, documentId: string): Promise<Document>;
 
   /** With `tx`, the caller's own transaction is used, so the request and the idempotency record are saved together or not at all. */
   createRequest(caller: Caller, input: CreateSignatureRequestInput, origin: RequestOrigin, tx?: AccountTx): Promise<SignatureRequest>;
-  /** Uses the template's own PDF, without a copy. The result is an ordinary request. */
-  createRequestFromTemplate(caller: Caller, input: CreateRequestFromTemplateInput, origin: RequestOrigin, tx?: AccountTx): Promise<SignatureRequest>;
+  /** Without blanks it uses the template's own PDF, without a copy. With blanks and `tx` it needs the filled-in PDF. The result is an ordinary request. */
+  createRequestFromTemplate(caller: Caller, input: CreateRequestFromTemplateInput, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<SignatureRequest>;
+  /** For both ways of using a template. Checks everything that can be checked before the PDF is made. */
+  planFilling(caller: Caller, input: Pick<CreateRequestFromTemplateInput, 'template' | 'people' | 'extraPeople' | 'signaturePage' | 'values'>, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
+  /** For the correction of a filled-in draft. */
+  planCorrection(caller: Caller, input: OfficeDraftInput, tx: AccountTx): Promise<PdfWork<FilledDocument>>;
   getRequest(caller: Caller, requestId: string): Promise<SignatureRequest>;
   listRequests(caller: Caller, query: ListRequestsQuery): Promise<Page<SignatureRequest>>;
   replacePlacement(caller: Caller, requestId: string, placement: PlacementInput): Promise<SignatureRequest>;
@@ -521,8 +554,8 @@ export interface SigningService {
   createPlacementSession(caller: Caller, requestId: string): Promise<PlacementSession>;
 
   /** Office screens. Each needs `caller.person`, and a sender can only reach their own records. */
-  createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx): Promise<OfficeRequest>;
-  createOfficeDraftFromTemplate(caller: Caller, input: OfficeTemplateDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx): Promise<OfficeRequest>;
+  createOfficeDraft(caller: Caller, input: OfficeDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
+  createOfficeDraftFromTemplate(caller: Caller, input: OfficeTemplateDraftInput, metadata: Record<string, string>, origin: RequestOrigin, tx?: AccountTx, filled?: FilledDocument): Promise<OfficeRequest>;
   /** The presented PDF of a document, for a manager who places the boxes of a template. */
   readOfficeDocument(caller: Caller, documentId: string): Promise<FileDownload>;
   getOfficeRequest(caller: Caller, requestId: string): Promise<OfficeRequest>;
@@ -596,13 +629,17 @@ export interface OfficeSessionService {
 }
 
 /** In the office screens only a manager can make, change or put away a template. Everybody can read them. */
+export type TemplateInput = CreateTemplateInput | SaveTemplateInput;
 export interface TemplateService {
   /** A sender does not see what was put away. */
   list(caller: Caller): Promise<TemplateSummary[]>;
   get(caller: Caller, templateId: string, version?: number): Promise<Template>;
   getForOffice(caller: Caller, templateId: string): Promise<OfficeTemplate>;
-  create(caller: Caller, input: CreateTemplateInput, tx?: AccountTx): Promise<Template>;
-  save(caller: Caller, templateId: string, input: SaveTemplateInput, tx?: AccountTx): Promise<Template>;
+  /** With blanks and `tx`, needs the answer of `planCheck` for the same input. */
+  create(caller: Caller, input: CreateTemplateInput, tx?: AccountTx, checked?: TemplateInput): Promise<Template>;
+  save(caller: Caller, templateId: string, input: SaveTemplateInput, tx?: AccountTx, checked?: TemplateInput): Promise<Template>;
+  /** Looks whether the blanks cover words of the PDF. */
+  planCheck(caller: Caller, input: TemplateInput, tx: AccountTx): Promise<PdfWork<TemplateInput>>;
   setArchived(caller: Caller, templateId: string, archived: boolean): Promise<TemplateSummary>;
 }
 

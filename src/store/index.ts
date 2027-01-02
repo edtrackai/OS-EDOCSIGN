@@ -366,6 +366,18 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       return !!(await q("UPDATE esign.keys SET data=jsonb_set(data,'{revokedAt}',to_jsonb($2::text)) WHERE id=$1", [id,at])).rowCount;
     },
     insertDocument: d => insert('documents',d.id,d),
+    async insertFilledDocument({document,bytes},limitBytes) {
+      // As long as for an upload, because the file can be as large.
+      const timeout=35_000;
+      await query(client,"SET LOCAL statement_timeout='30s'");
+      await query(client,storageLockSql,[account],timeout);
+      if(limitBytes){
+        const used=BigInt((await query(client,storageUsageSql,[account],timeout)).rows[0].used);
+        if(used+BigInt(bytes.byteLength)>BigInt(limitBytes))throw new EsignError('storage_limit');
+      }
+      await query(client,'INSERT INTO esign.blobs VALUES($1,$2,$3)',[account,document.presentedBlobKey,Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength)],timeout);
+      await insert('documents',document.id,document);
+    },
     getDocument: id => get('documents',id),
     async assertRequestCapacity(presentedBlobKey, limitBytes) {
       // Take blob admission before reservation and document locks. Uploads hold blob
@@ -751,6 +763,15 @@ export async function deleteRecord(connection:AdminConnection,accountId:string,k
       await admin.query('DELETE FROM esign.evidence WHERE account_id=$1 AND request_id=$2',[accountId,id]);
       await admin.query("DELETE FROM esign.rate_limits WHERE starts_with(id,'link-pair:') AND right(id,length($1)+1)=':'||$1",[id]);
       await admin.query('DELETE FROM esign.requests WHERE account_id=$1 AND id=$2',[accountId,id]);
+      // A PDF that was filled in for this request holds the same personal details, and nobody uploaded it.
+      const {documentId}=record.request;
+      await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,documentId]);
+      const made=(await admin.query(`SELECT data FROM esign.documents d WHERE account_id=$1 AND id=$2 AND data ? 'filled'
+        AND NOT EXISTS(SELECT 1 FROM esign.requests r WHERE r.account_id=$1 AND r.data->'request'->>'documentId'=$2)`,[accountId,documentId])).rows[0]?.data as StoredDocument|undefined;
+      if(made){
+        await admin.query('DELETE FROM esign.blobs WHERE account_id=$1 AND id=$2',[accountId,made.presentedBlobKey]);
+        await admin.query('DELETE FROM esign.documents WHERE account_id=$1 AND id=$2',[accountId,documentId]);
+      }
     }else{
       await admin.query("SELECT pg_advisory_xact_lock(hashtextextended('esign.document:' || $1 || '.' || $2,0))",[accountId,id]);
       const document=(await admin.query('SELECT data FROM esign.documents WHERE account_id=$1 AND id=$2 FOR UPDATE',[accountId,id])).rows[0]?.data as StoredDocument|undefined;

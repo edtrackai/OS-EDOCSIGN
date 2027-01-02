@@ -44,6 +44,42 @@ export function textWidth(text, size) {
   return font.layout(text).glyphs.reduce((sum,glyph)=>sum+glyph.advanceWidth,0)*size/font.unitsPerEm;
 }
 
+/** How much room one line needs, and where its letters stand, as parts of the text size. */
+export const lineHeight = 1.2, lineAscent = 0.95, lineDescent = 0.25;
+
+/**
+ * The lines of a filled-in text at exactly this size, or nothing when it does not fit. Without `several`
+ * it stays on one line. Only a word that is wider than the whole box is broken.
+ */
+export function fixedLines(text, size, box, several, widths = new Map()) {
+  const width = part => {
+    if (!widths.has(part)) widths.set(part, textWidth(part, 1));
+    return widths.get(part) * size;
+  };
+  const room = box.width - 2, most = Math.floor((box.height + 0.01) / (size * lineHeight));
+  if (!several) return most >= 1 && width(text) <= room ? [text] : undefined;
+  const lines = [];
+  for (const paragraph of text.split('\n')) {
+    let line = '', used = 0;
+    for (const word of paragraph.split(' ')) {
+      const space = line ? width(' ') : 0;
+      if (used + space + width(word) <= room) { line += (line ? ' ' : '') + word; used += space + width(word); continue; }
+      if (line) lines.push(line);
+      line = word; used = width(word);
+      if (used <= room) continue;
+      line = ''; used = 0;
+      for (const part of word.match(/\[U\+[0-9A-F]+\]|./gu) ?? []) {
+        if (width(part) > room) return;
+        if (used + width(part) > room) { lines.push(line); line = ''; used = 0; }
+        line += part; used += width(part);
+      }
+    }
+    lines.push(line);
+    if (lines.length > most) return;
+  }
+  return lines;
+}
+
 // Validate and stamp using the same glyph widths and two-line layout.
 export function layoutText(text, box, measure = textWidth) {
   const size = Math.min(18,box.height*0.65,box.width/Math.max(measure(text,1),1));

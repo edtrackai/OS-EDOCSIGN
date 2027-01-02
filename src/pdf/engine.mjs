@@ -13,8 +13,8 @@ import { flattenAnnotations, stripUnpresented } from './presented-content.mjs';
 import { complexForm } from './appearance-text.mjs';
 
 const { operation, bytes, input, limits, supportedCharacters } = workerData;
-// Inspection and image checks do not lay out printed signatures. Avoid loading
-// the font library in workers which will never use it.
+// Only sealing lays out text here. Avoid loading the font library in workers
+// which will never use it.
 const { printable:formatText, typedSignatureSupported, formatDate, layoutText } = operation==='seal' ? await import('./font-text.mjs') : {};
 const supported = new Set(supportedCharacters);
 const name = PDFName.of;
@@ -593,10 +593,10 @@ function point(g, x, y) {
   }
 }
 
-async function fontFor(pdf) {
+async function fontFor(pdf, customName) {
   const { default: fontkit } = await import('@pdf-lib/fontkit');
   pdf.registerFontkit(fontkit);
-  return pdf.embedFont(await readFile(new URL('./DejaVuSans.ttf', import.meta.url)), { subset: true });
+  return pdf.embedFont(await readFile(new URL('./DejaVuSans.ttf', import.meta.url)), { subset: true, customName });
 }
 
 const printable = (_font, text) => formatText(text, supported);
@@ -613,6 +613,31 @@ function textMark(page, g, box, font, value) {
   const {size,lines} = layout;
   const first = lines.length===1 ? box.height*0.75 : (box.height-size*2.5)/2+size;
   for(const [index,line] of lines.entries()) page.drawText(line,{...point(g,box.x,box.y+first+index*size*1.2),font,size:size/g.unit,rotate:degrees(g.rotation)});
+}
+
+/** Prints the lines that the service laid out for the blanks of a template. Nothing else on the pages changes. */
+async function fill(pdf, geometries) {
+  // Sealing adds the same font with other letters to this file, so the two need different names.
+  const font = await fontFor(pdf, 'BLANKS+DejaVuSans');
+  for (const { page, x, y, size, text } of input.lines) {
+    const g = geometries[page - 1];
+    pdf.getPage(page - 1).drawText(text, { ...point(g, x, y), font, size: size / g.unit, rotate: degrees(g.rotation) });
+  }
+}
+
+/** Saves the PDF that people will read and sign, and reads it again before anybody relies on it. */
+async function present(pdf, geometries) {
+  const pages = geometries.map(({ widthPt, heightPt }) => ({ widthPt, heightPt }));
+  const presented = await pdf.save({ updateFieldAppearances: false, useObjectStreams: true });
+  if (presented.length > limits.presentedBytes) refuse('document_too_large');
+  const clean = await PDFDocument.load(presented, { updateMetadata: false, throwOnInvalidObject: true });
+  checkPageTree(clean);
+  const checked = clean.getPages().map(page => {
+    const { widthPt, heightPt } = geometry(page);
+    return { widthPt, heightPt };
+  });
+  if (JSON.stringify(checked) !== JSON.stringify(pages)) unreadable();
+  return { pages, presented, presentedSha256: hash(presented) };
 }
 
 const invalidImage = () => refuse(operation === 'signature_image' ? 'invalid_request' : 'document_unreadable');
@@ -879,10 +904,12 @@ async function seal(pdf, geometries) {
   write('The service records signing-link use, submitted signatures and statements. The service has not verified the identities of the people using the links.');
   write(input.title); write(`Request: ${input.requestId}`); write(`Last signature recorded by the service: ${input.allSignedAt} UTC`);
   write(`Account recorded by the service: ${certificateName(input.account.name)} (${input.account.id})`);
-  write('Uploaded original SHA-256'); write(input.originalSha256);
+  // A filled-in PDF was never uploaded. The service made it from a template, and that is what people signed.
+  const made = input.evidence.find(event => event.type === 'created')?.template, filled = made?.values && made;
+  write(filled ? `SHA-256 of the document that the service made from template ${filled.id}, version ${filled.version}, and the texts filled in` : 'Uploaded original SHA-256'); write(input.originalSha256);
   write('Presented document SHA-256'); write(input.presentedSha256);
   write('Sealed SHA-256'); write(sealedSha256);
-  write('The detached Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact original document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.');
+  write('The detached Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact ' + (filled ? 'filled-in document' : 'original document') + ', presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.');
   write(`Sender name supplied with the request: ${certificateName(input.senderName)}`); write(`Statement accepted with the supplied name ${certificateName(statement.agreedBy)}`);
   write(statement.version); write(statement.text);
   for (const signer of input.signers) {
@@ -917,6 +944,7 @@ async function seal(pdf, geometries) {
     }
     if (event.files) { write('Sealed SHA-256'); write(event.files.sealedSha256); write('Certificate SHA-256'); write(event.files.certificateSha256); }
     if (event.template) write(`Made from template: ${event.template.id}, version ${event.template.version}`);
+    for (const [blank, value] of Object.entries(event.template?.values ?? {})) write(`Filled in for ${blank}: ${value}`);
     if (event.reason) write(`Reason: ${event.reason}`);
     if (event.userAgent) write(`User-agent reported by the client: ${event.userAgent}`);
     if (event.statement) {
@@ -932,23 +960,20 @@ try {
   if (operation === 'signature_image') {
     await embedSignatureImage(await PDFDocument.create({ updateMetadata: false }), bytes);
     parentPort.postMessage({ value: undefined });
+  } else if (operation === 'words') {
+    if (hash(bytes) !== input.presentedSha256) unreadable();
+    const { coveredWords } = await import('./page-words.mjs');
+    parentPort.postMessage({ value: await coveredWords(bytes, input.pages, input.boxes) });
   } else {
     const originalSha256 = hash(bytes);
-    if (operation === 'seal' && originalSha256 !== input.presentedSha256) unreadable();
+    if (operation !== 'inspect' && originalSha256 !== input.presentedSha256) unreadable();
     const { pdf, geometry: geometries } = await open();
     let value;
     if (operation === 'inspect') {
-      const pages = geometries.map(({ widthPt, heightPt }) => ({ widthPt, heightPt }));
-      const presented = await pdf.save({ updateFieldAppearances: false, useObjectStreams: true });
-      if (presented.length > limits.presentedBytes) refuse('document_too_large');
-      const clean = await PDFDocument.load(presented, { updateMetadata: false, throwOnInvalidObject: true });
-      checkPageTree(clean);
-      const checked = clean.getPages().map(page => {
-        const { widthPt, heightPt } = geometry(page);
-        return { widthPt, heightPt };
-      });
-      if (JSON.stringify(checked) !== JSON.stringify(pages)) unreadable();
-      value = { sha256: originalSha256, pages, presented, presentedSha256: hash(presented) };
+      value = { sha256: originalSha256, ...await present(pdf, geometries) };
+    } else if (operation === 'fill') {
+      await fill(pdf, geometries);
+      value = await present(pdf, geometries);
     } else value = await seal(pdf, geometries);
     parentPort.postMessage({ value });
   }

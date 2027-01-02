@@ -396,16 +396,43 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
   }
 
   async function createIdempotent(caller: c.Caller, key: string, fingerprint: string, status: number,
-    create: (account: c.AccountTx) => Promise<unknown>) {
-    return store.forAccount(caller.accountId, async account => {
-      const previous = await begin(account, key, fingerprint);
-      if (previous) return previous;
-      const body = await create(account);
-      const response = { status, body };
-      await account.finishIdempotent(key, response);
+    { create, plan, slot }: Creation) {
+    const owner = plan && randomUUID();
+    const save = async (account: c.AccountTx, made?: unknown) => {
+      const response = { status, body: await create(account, made) };
+      await account.finishIdempotent(key, response, owner);
       return response;
+    };
+    const first = await store.forAccount(caller.accountId, async account => {
+      const previous = await begin(account, key, fingerprint, owner);
+      if (previous) return { response: previous };
+      const work = await plan?.(account);
+      return work ? { work } : { response: await save(account) };
     });
+    if (first.response) return first.response;
+    // The key stays reserved while the PDF queue works. Then everything is saved together with the answer.
+    try {
+      const made = await slot!(first.work!);
+      return await store.forAccount(caller.accountId, account => save(account, made));
+    } catch (error) {
+      await store.forAccount(caller.accountId, account => account.abandonIdempotent(key, owner));
+      throw error;
+    }
   }
+  /** What makes a new record. With `plan`, a PDF may have to be worked on first, which takes an upload place. */
+  interface Creation {
+    create: (account: c.AccountTx, made?: any) => Promise<unknown>;
+    plan?: (account: c.AccountTx) => Promise<c.PdfWork<unknown>>;
+    slot?: (work: () => Promise<unknown>) => Promise<unknown>;
+  }
+  const slotFor = (req: Request, res: Response, caller: c.Caller) => async (work: () => Promise<unknown>) => {
+    let made: unknown;
+    let done = false;
+    await withUploadSlot(req, res, caller, officeUploadLimits, async () => { made = await work(); done = true; });
+    // Nobody waits for the answer any more, so nothing was made.
+    if (!done) throw new c.EsignError('unavailable');
+    return made;
+  };
 
   async function uploadIdempotent(caller: c.Caller, key: string, fingerprint: string, status: number, input:{filename:string;bytes:Uint8Array}) {
     const owner=randomUUID();
@@ -531,12 +558,13 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           case 'rotateWebhookSecret': return webhooks.rotateSecret(caller, endpointId, parse(c.RotateWebhookSecretSchema,body));
         }
       };
-      const creating = (): ((account: c.AccountTx) => Promise<unknown>) | undefined => {
+      const slot = slotFor(req, res, caller);
+      const creating = (): Creation | undefined => {
         switch (name) {
-          case 'createRequest': { const input = parse(c.CreateSignatureRequestSchema, body); return account => signing.createRequest(caller, input, network, account); }
-          case 'createRequestFromTemplate': { const input = parse(c.CreateRequestFromTemplateSchema, body); return account => signing.createRequestFromTemplate(caller, input, network, account); }
-          case 'createTemplate': { const input = parse(c.CreateTemplateSchema, body); return account => templates.create(caller, input, account); }
-          case 'saveTemplate': { const input = parse(c.SaveTemplateSchema, body); return account => templates.save(caller, templateId, input, account); }
+          case 'createRequest': { const input = parse(c.CreateSignatureRequestSchema, body); return { create: account => signing.createRequest(caller, input, network, account) }; }
+          case 'createRequestFromTemplate': { const input = parse(c.CreateRequestFromTemplateSchema, body); return { slot, plan: account => signing.planFilling(caller, input, account), create: (account, filled) => signing.createRequestFromTemplate(caller, input, network, account, filled) }; }
+          case 'createTemplate': { const input = parse(c.CreateTemplateSchema, body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.create(caller, input, account, checked) }; }
+          case 'saveTemplate': { const input = parse(c.SaveTemplateSchema, body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.save(caller, templateId, input, account, checked) }; }
           default: return undefined;
         }
       };
@@ -601,12 +629,13 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
           downloadTimeouts, () => signing.readOfficeDocument(caller, String(req.params.documentId)), trackTask);
         return;
       }
-      const creating = (): ((account: c.AccountTx) => Promise<unknown>) | undefined => {
+      const slot = slotFor(req, res, caller);
+      const creating = (): Creation | undefined => {
         switch (name) {
-          case 'createOfficeDraft': { const input = parse(c.OfficeDraftSchema, req.body); return account => signing.createOfficeDraft(caller, input, caller.metadata, network, account); }
-          case 'createOfficeDraftFromTemplate': { const input = parse(c.OfficeTemplateDraftSchema, req.body); return account => signing.createOfficeDraftFromTemplate(caller, input, caller.metadata, network, account); }
-          case 'createOfficeTemplate': { const input = parse(c.OfficeTemplateSchema, req.body); return account => templates.create(caller, input, account); }
-          case 'saveOfficeTemplate': { const input = parse(c.SaveTemplateSchema, req.body); return account => templates.save(caller, templateId, input, account); }
+          case 'createOfficeDraft': { const input = parse(c.OfficeDraftSchema, req.body); return { slot, plan: account => signing.planCorrection(caller, input, account), create: (account, filled) => signing.createOfficeDraft(caller, input, caller.metadata, network, account, filled) }; }
+          case 'createOfficeDraftFromTemplate': { const input = parse(c.OfficeTemplateDraftSchema, req.body); return { slot, plan: account => signing.planFilling(caller, input, account), create: (account, filled) => signing.createOfficeDraftFromTemplate(caller, input, caller.metadata, network, account, filled) }; }
+          case 'createOfficeTemplate': { const input = parse(c.OfficeTemplateSchema, req.body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.create(caller, input, account, checked) }; }
+          case 'saveOfficeTemplate': { const input = parse(c.SaveTemplateSchema, req.body); return { slot, plan: account => templates.planCheck(caller, input, account), create: (account, checked) => templates.save(caller, templateId, input, account, checked) }; }
           default: return undefined;
         }
       };

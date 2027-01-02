@@ -58,6 +58,8 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
     assertTypedSignature(){},
     formatName(name){return namePrinter(name);},
     canPrintName(name){return namePrinter(name)===name.normalize('NFC');},
+    formatValue:text=>text,assertBlanks(){},async assertNoWordsCovered(){},layoutValues:(_blanks,values)=>({values,lines:[]}),
+    async fill(){throw new Error('Not used with this PDF engine');},
     formatDate(instant){return new Date(instant).toISOString().slice(0,10)+' UTC';},
     async assertSignatureImage(){if(blockedImage)await blockedImage();if(imageFailure)throw new EsignError('invalid_request');},
     async seal(input){

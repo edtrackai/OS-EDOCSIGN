@@ -34,6 +34,14 @@ export const LIMITS = {
   signatureBoxMinPt: { width: 60, height: 18 },
   textBoxMinPt: { width: 40, height: 10 },
   textBoxPt: { width: 300, height: 40 },
+  /** Blanks on a template. A blank can hold several lines, so its boxes may be larger than those for signing. */
+  blanks: 50,
+  blankBoxes: 100,
+  blankBoxPt: { width: 800, height: 800 },
+  blankBoxMinPt: { width: 20, height: 8 },
+  blankTextPt: { min: 6, max: 24, default: 11 },
+  /** All filled-in texts of one document together, because they stay in its evidence. */
+  valueChars: 10_000,
   webhookEndpoints: 20,
   /** For each account, with the ones that were put away. */
   templates: 200,
@@ -292,12 +300,14 @@ const metadataRecord = z
     message: `At most ${LIMITS.metadataKeys} metadata entries are allowed`,
   });
 
+const RESERVED_KEYS = ['__proto__','constructor','prototype'];
 /** Check the original keys before the record parser can discard a reserved property. */
-export const MetadataSchema = z.preprocess((value,ctx)=>{
+const withoutReservedKeys=<T extends z.ZodType>(schema:T,kind:string)=>z.preprocess((value,ctx)=>{
   if(value&&typeof value==='object'&&!Array.isArray(value))for(const key of Object.keys(value))
-    if(['__proto__','constructor','prototype'].includes(key))ctx.addIssue({code:'custom',path:[key],message:'Metadata key '+key+' is reserved. Choose another key.'});
+    if(RESERVED_KEYS.includes(key))ctx.addIssue({code:'custom',path:[key],message:kind+' '+key+' is reserved. Choose another key.'});
   return value;
-},metadataRecord);
+},schema);
+export const MetadataSchema = withoutReservedKeys(metadataRecord,'Metadata key');
 
 function duplicateIndexes(values: string[]): number[] {
   const seen = new Set<string>();
@@ -386,6 +396,41 @@ export const TemplateRoleSchema = z
   .strict();
 export type TemplateRole = z.infer<typeof TemplateRoleSchema>;
 
+/** `text` is one line and `lines` can have more. A `date` is filled in as 2027-01-31 and a `money` amount as 1250.50. */
+export const BlankKindSchema = z.enum(['text', 'lines', 'date', 'money']);
+export type BlankKind = z.infer<typeof BlankKindSchema>;
+const BlankKeySchema = SignerKeySchema.refine((key) => !RESERVED_KEYS.includes(key), 'This key is reserved. Choose another key');
+/** As with the boxes for signing: points from the top-left corner of the page as a reader sees it. */
+const blankSide = (side: 'width' | 'height') => z.number()
+  .min(LIMITS.blankBoxMinPt[side], `Box ${side} must be at least ${LIMITS.blankBoxMinPt[side]} points`)
+  .max(LIMITS.blankBoxPt[side], `Box ${side} must be at most ${LIMITS.blankBoxPt[side]} points`);
+export const BlankBoxSchema = z
+  .object({ page: z.number().int().min(1), x: z.number().min(0), y: z.number().min(0), width: blankSide('width'), height: blankSide('height') })
+  .strict();
+export type BlankBox = z.infer<typeof BlankBoxSchema>;
+/** A place in the PDF of a template that gets its text when somebody uses the template. */
+export const BlankSchema = z
+  .object({
+    key: BlankKeySchema,
+    label: lineSchema(200).min(1),
+    kind: BlankKindSchema,
+    required: z.boolean().default(true),
+    /** The text is printed at exactly this size. What does not fit is refused, never made smaller. */
+    size: z.number().min(LIMITS.blankTextPt.min).max(LIMITS.blankTextPt.max).default(LIMITS.blankTextPt.default),
+    /** Printed in front of an amount, for example £. */
+    symbol: lineSchema(5).min(1).optional(),
+    /** The same text is printed in every box. */
+    boxes: z.array(BlankBoxSchema).min(1).max(LIMITS.blankBoxes),
+  })
+  .strict();
+export type Blank = z.infer<typeof BlankSchema>;
+/** What was filled in, by the key of the blank. An empty text is the same as leaving it out. */
+export const ValuesSchema = withoutReservedKeys(z.record(SignerKeySchema, z.string().max(LIMITS.valueChars)), 'The key')
+  .refine((values) => Object.values(values).reduce((sum, value) => sum + value.length, 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`);
+export type Values = z.infer<typeof ValuesSchema>;
+/** The same rules for plain text as everywhere else, for one value. */
+export const ValueTextSchema = { line: lineSchema(LIMITS.valueChars), lines: textSchema(LIMITS.valueChars) } as const;
+
 const TemplateContentShape = {
   name: lineSchema(200).min(1),
   documentId: idSchema('document'),
@@ -397,8 +442,32 @@ const TemplateContentShape = {
   roles: z.array(TemplateRoleSchema).min(1).max(LIMITS.signers),
   /** `signer` of a box is the key of a role. */
   placement: PlacementInputSchema.default({ mode: 'signature_page' }),
+  /** What is filled in before anybody signs. Leaving it out is the same as none. */
+  blanks: z.array(BlankSchema).max(LIMITS.blanks).optional(),
 };
-function checkTemplate(value: { roles: TemplateRole[]; placement: PlacementInput }, ctx: z.RefinementCtx) {
+const overlaps = (a: BlankBox, b: BlankBox) =>
+  a.page === b.page && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+function checkBlanks(blanks: Blank[], placement: PlacementInput, ctx: z.RefinementCtx) {
+  for (const index of duplicateIndexes(blanks.map((blank) => blank.key)))
+    ctx.addIssue({ code: 'custom', path: ['blanks', index, 'key'], message: 'Each blank needs a different key' });
+  if (blanks.reduce((sum, blank) => sum + blank.boxes.length, 0) > LIMITS.blankBoxes) {
+    ctx.addIssue({ code: 'custom', path: ['blanks'], message: `All blanks together can have at most ${LIMITS.blankBoxes} boxes` });
+    return;
+  }
+  const taken: { box: BlankBox; what: string }[] = placement.mode === 'fields'
+    ? placement.fields.map((box, index) => ({ box, what: `signature box ${index + 1}` })) : [];
+  for (const [index, blank] of blanks.entries()) {
+    if (blank.symbol !== undefined && blank.kind !== 'money')
+      ctx.addIssue({ code: 'custom', path: ['blanks', index, 'symbol'], message: 'Only an amount of money has a symbol' });
+    for (const [place, box] of blank.boxes.entries()) {
+      const other = taken.find((each) => overlaps(box, each.box));
+      if (other) ctx.addIssue({ code: 'custom', path: ['blanks', index, 'boxes', place], message: `The blank ${blank.label} overlaps ${other.what} on page ${box.page}` });
+      taken.push({ box, what: `the blank ${blank.label}` });
+    }
+  }
+}
+function checkTemplate(value: { roles: TemplateRole[]; placement: PlacementInput; blanks?: Blank[] | undefined }, ctx: z.RefinementCtx) {
+  if (value.blanks) checkBlanks(value.blanks, value.placement, ctx);
   for (const index of duplicateIndexes(value.roles.map((role) => role.key)))
     ctx.addIssue({ code: 'custom', path: ['roles', index, 'key'], message: 'Each role needs a different key' });
   checkBoxes(value.placement, value.roles.map(({ key, label }) => ({ key, name: label })), 'roles', true, ctx);
@@ -432,6 +501,8 @@ export const TemplateSchema = TemplateSummarySchema.extend({
   expiresInDays: z.number().int(),
   roles: z.array(TemplateRoleSchema),
   placement: PlacementInputSchema,
+  /** Absent when the template has none. */
+  blanks: z.array(BlankSchema).optional(),
 });
 export type Template = z.infer<typeof TemplateSchema>;
 /** A template as the office screens see it, with what the box editor needs. */
@@ -442,6 +513,9 @@ export const TemplateQuerySchema = z.object({ version: z.coerce.number().pipe(Te
 /** The exact version a request was made from. */
 export const TemplateUseSchema = z.object({ id: idSchema('template'), version: TemplateVersionSchema });
 export type TemplateUse = z.infer<typeof TemplateUseSchema>;
+/** With what was filled in, when the template has blanks. */
+export const TemplateRecordSchema = TemplateUseSchema.extend({ values: z.record(z.string(), z.string()).optional() });
+export type TemplateRecord = z.infer<typeof TemplateRecordSchema>;
 
 const FromTemplateShape = {
   /** Exactly one person for each role. */
@@ -450,6 +524,8 @@ const FromTemplateShape = {
   extraPeople: z.array(SignerInputSchema).max(LIMITS.signers).default([]),
   /** True leaves the boxes of the template out. Everybody then signs on a page added at the end. */
   signaturePage: z.boolean().default(false),
+  /** The texts for the blanks of the template, by key. */
+  values: ValuesSchema.optional(),
   senderName: lineSchema(200).min(1),
 };
 function checkPeople(value: { people: { role: string }[]; extraPeople: { key: string }[] }, ctx: z.RefinementCtx) {
@@ -553,9 +629,13 @@ export const OfficeDraftSchema = z
      * a template stays one. Refused when the old one is no longer a draft.
      */
     replaces: idSchema('request').optional(),
+    /** Only to correct a draft whose PDF was filled in: fills in the same version of the template again. Without it the PDF stays as it is. */
+    values: ValuesSchema.optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
+    if (value.values && !value.replaces)
+      ctx.addIssue({ code: 'custom', path: ['values'], message: 'Only the correction of a filled-in draft can have values' });
     for (const index of duplicateIndexes(value.signers.map((signer) => signer.key)))
       ctx.addIssue({ code: 'custom', path: ['signers', index, 'key'], message: 'Each signer needs a different key' });
   });
@@ -587,7 +667,7 @@ export const SignatureRequestSchema = z.object({
   placement: PlacementSchema,
   metadata: MetadataSchema,
   /** The template this was made from. Absent for everything else. */
-  template: TemplateUseSchema.optional(),
+  template: TemplateRecordSchema.optional(),
   expiresAt: IsoInstantSchema.nullable(),
   createdAt: IsoInstantSchema,
   sentAt: IsoInstantSchema.nullable(),
@@ -595,8 +675,11 @@ export const SignatureRequestSchema = z.object({
   completedAt: IsoInstantSchema.nullable(),
   /** A request with a failed finalisation stays completing and may be retried. */
   problem: z.literal('completion_failed').nullable(),
-  /** Names that will be printed using character codes where the font lacks glyphs. */
-  warnings: z.array(z.object({code:z.literal('name_printed_as_codes'),signerId:idSchema('signer'),printed:z.string()})),
+  /** Names and filled-in texts that will be printed using character codes where the font lacks glyphs. `blank` is the key of the blank. */
+  warnings: z.array(z.discriminatedUnion('code',[
+    z.object({code:z.literal('name_printed_as_codes'),signerId:idSchema('signer'),printed:z.string()}),
+    z.object({code:z.literal('value_printed_as_codes'),blank:z.string(),printed:z.string()}),
+  ])),
   /** SHA-256 of each file, so a caller can check what it downloads. */
   hashes: z.object({
     original: Sha256Schema,
@@ -652,6 +735,8 @@ export type OfficeRequest = SignatureRequest & {
   ownerName: string | null;
   /** Whether the person in this session made it. */
   mine: boolean;
+  /** For a draft that was filled in from a template: what can be filled in, to correct it. Only when one request is asked for. */
+  blanks?: Blank[];
 };
 
 // --- detached proof and signed files ---------------------------------------
@@ -748,7 +833,7 @@ export const EvidenceEventSchema = z.object({
   files: z.object({sealedSha256:Sha256Schema,certificateSha256:Sha256Schema}).nullable(),
   reason: z.string().nullable(),
   /** Only for `created`, and only when the request was made from a template. */
-  template: TemplateUseSchema.optional(),
+  template: TemplateRecordSchema.optional(),
 }).superRefine((event,ctx)=>{
   if((event.type==='signed')!==(event.signature!==null))ctx.addIssue({code:'custom',path:['signature'],message:'Only a signed event records a signature'});
   if((event.type==='completed')!==(event.files!==null))ctx.addIssue({code:'custom',path:['files'],message:'Only a completed event records the finished file hashes'});
