@@ -79,14 +79,21 @@ is '401 office_session_ended' person open ben@example.com ben
 server person list | grep 'dee@example.com'
 
 step 'Switched off, and on again'
+person enter dee@example.com dee
+is '201 Dee Sender' person open dee@example.com dee
+server end-sign-ins
+is '401 office_session_ended' person open dee@example.com dee
+person enter dee@example.com dee
 sed -i 's/^SIGN_IN=email$/SIGN_IN=/' "$folder/settings/service.env"
-server apply
+server apply | grep 'Signing everybody out'
 # Like an address that never existed.
 is "$(person page /no-such-page)" person page
 is '404 DENY' person page
 server person list | grep 'SIGN_IN is not set'
 sed -i 's/^SIGN_IN=$/SIGN_IN=email/' "$folder/settings/service.env"
 server apply
+# The browser still has its cookie.
+is '401 office_session_ended' person open dee@example.com dee
 person enter dee@example.com dee
 is '201 Dee Sender' person open dee@example.com dee
 server company 'Second Ltd' eve@example.com 'Eve Boss' | grep 'Setup code: '

@@ -146,6 +146,7 @@ sudo osedocsign person list                                          # who can s
 sudo osedocsign person add ben@example.com "Ben Example" sender      # or manager
 sudo osedocsign person remove ben@example.com                        # signed out at once; the documents stay
 sudo osedocsign person new-device ada@example.com                    # a new setup code; the devices from before no longer work
+sudo osedocsign end-sign-ins                                         # everybody is signed out at once
 ```
 
 With more than one company add `--company "Example Ltd"`. Usually the managers add and remove people themselves, under **People**.
@@ -157,8 +158,12 @@ With more than one company add `--company "Example Ltd"`. Usually the managers a
 - **A lost device:** another manager chooses "New device" under People, or you use `person new-device`. Encourage every manager to set up a second device, and every company to have a second manager.
 - **The last manager with a device cannot be removed**, so that nobody is locked out. If they have to go, use `person new-device`, then `person remove`, and add another manager.
 - **A name or an address cannot be changed.** Remove the person and add them again. They then start without the earlier documents, which the managers still see.
-- Whoever signs in stays signed in for 8 hours at most, and for 2 hours without using it. Changing `LINK_KEY` ends all codes that were given out.
-- `SIGN_IN=` and `apply` close it for everybody at once. Nobody is deleted.
+- Whoever signs in stays signed in for 8 hours at most, and for 2 hours without using it.
+- **When somebody may have the cookie of another person**, for example from a stolen computer: `sudo osedocsign end-sign-ins`. Everybody signs in again. Devices stay, and setup codes that were not used yet no longer work.
+  It also closes the screens that are open in your software; people open them there again. A new `LINK_KEY` does not do this. It only ends the codes that were given out.
+- **To close it for everybody**, write `SIGN_IN=` into `settings/service.env` and run `sudo osedocsign apply`. It signs everybody out too, so that nobody is still signed in when you switch it on again. Nobody is deleted.
+  Without the script, run `node --env-file=.env --env-file=.env.admin dist/cli/index.js end-sign-ins` after you started the service without `SIGN_IN`.
+- **The emails with codes count towards the daily limit of your mail provider**, and not towards the email allowance of an account. A stranger who knows the address of somebody can cause up to 64 of them a day for this person, two every 45 minutes.
 
 ### Backups
 

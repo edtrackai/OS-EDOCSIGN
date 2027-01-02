@@ -17,6 +17,7 @@ Use: osedocsign COMMAND
   company NAME EMAIL PERSON   when people sign in here (SIGN_IN=email): a company with its first manager
   person list             who can sign in here (--company NAME when there are several)
   person add EMAIL NAME sender|manager, person remove EMAIL, person new-device EMAIL
+  end-sign-ins            sign everybody out at once, for example when somebody may have a cookie of another person
   allow ADDRESS           let a website show the signing screens, for example https://app.example.com
   apply                   check settings/service.env after you changed it, and use it
   new-passwords           give the database new passwords, when somebody may have seen the ones from before
@@ -1305,6 +1306,12 @@ command_apply() {
     tools check-database || die 'These keys do not fit to the documents. The service goes on with the settings from before.'
     use_settings "$settings"
   fi
+  # Otherwise everybody would be signed in again as soon as it is switched on. First this and then the settings: cut off in between, the same command does both.
+  if people_sign_in && ! grep -q '^SIGN_IN=email$' "$settings/service.env"; then
+    say 'People no longer sign in here. Signing everybody out.'
+    stop_service
+    tools end-sign-ins || { start_service; die 'Nobody was signed out. The service goes on with the settings from before.'; }
+  fi
   cp "$settings/accepted.env" "$settings/accepted.env.before"
   accept_settings
   if ! start_service; then
@@ -1384,7 +1391,7 @@ simple_tool() { open_installation; guard; start_database; tools "$command" "${ar
 case $command in
   install) command_install ;;
   status) command_status ;;
-  product | products | new-key | revoke | company) simple_tool ;;
+  product | products | new-key | revoke | company | end-sign-ins) simple_tool ;;
   # The program has a command of the same name for people who know the ids.
   person) command=server-person; simple_tool ;;
   allow) command_allow ;;
