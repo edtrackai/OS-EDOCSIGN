@@ -4,6 +4,7 @@ others.py TARGET STOP NUMBER...: one process for each number, with no other grou
 A number with a "b" behind it has the right to open ports below 1024, as web servers of a system often do."""
 import ctypes
 import glob
+import mmap
 import os
 import re
 import struct
@@ -11,6 +12,9 @@ import sys
 import time
 
 target, stop, numbers = sys.argv[1], sys.argv[2], sys.argv[3:]
+# The caller reads these files, and the other users cannot see the one that says stop. They share this byte instead.
+os.umask(0o022)
+ended = mmap.mmap(-1, 1)
 out = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 container = re.compile(r"docker[-/]([0-9a-f]{64})")
 
@@ -52,7 +56,7 @@ def look(name):
             raise OSError(ctypes.get_errno(), "capset")
     known = set()
     while True:
-        last = os.path.exists(stop)
+        last = ended[0] == 1
         for place in glob.glob("/proc/[0-9]*"):
             try:
                 with open(place + "/cgroup") as file:
@@ -86,6 +90,9 @@ for number in numbers:
     if child == 0:
         look(number)
     children.append(child)
+while not os.path.exists(stop):
+    time.sleep(0.1)
+ended[0] = 1
 broken = any(os.waitpid(child, 0)[1] for child in children)
 with open(target + ".complete", "w") as file:
     file.write("broken" if broken else "good")

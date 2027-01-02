@@ -63,9 +63,9 @@ async function send(asks, more = {}, large = false) {
   page.drawText('Document ' + name);
   if (large) {
     // Noise, which nothing can make smaller.
-    const lines = randomBytes(1700 * (1 + 1700 * 3));
-    for (let line = 0; line < 1700; line++) lines[line * (1 + 1700 * 3)] = 0;
-    page.drawImage(await pdf.embedPng(picture(1700, 1700, lines)), { x: 50, y: 50, width: 400, height: 400 });
+    const lines = randomBytes(2300 * (1 + 2300 * 3));
+    for (let line = 0; line < 2300; line++) lines[line * (1 + 2300 * 3)] = 0;
+    page.drawImage(await pdf.embedPng(picture(2300, 2300, lines)), { x: 50, y: 50, width: 400, height: 400 });
   }
   const document = await client.uploadPdf(await pdf.save(), name + '.pdf');
   return client.createRequest({ documentId: document.id, title: 'Document ' + name, senderName: 'Sender',
@@ -200,7 +200,8 @@ switch (command) {
     for (let attempt = 0; attempt < 3; attempt++) await new Promise((resolve, reject) => {
       https.get(`${baseUrl}/v1/signature-requests/${id}/files/sealed`, { agent: false, headers: { authorization: 'Bearer ' + apiKey, 'x-signing-account': 'customer-1' } }, answer => {
         answer.on('error', () => {});
-        answer.once('readable', () => setTimeout(() => { answer.destroy(); resolve(); }, 1500));
+        // At the first piece, because this computer could take all of it into its buffers.
+        answer.once('readable', () => { answer.destroy(); resolve(); });
         if (answer.statusCode !== 200) reject(new Error('The download was refused: ' + answer.statusCode));
       }).on('error', reject);
     });
