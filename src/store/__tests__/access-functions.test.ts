@@ -37,7 +37,7 @@ test.skipIf(!databaseUrl)('catalogue functions have explicit account or trusted 
     for(const account of accounts)for(const kind of ['code','token']){
       const found=(await result(`SELECT esign.find_office_${kind}($1) AS value`,[account+'-'+kind]))[0].value;
       expect(found.session.accountId).toBe(account);
-      expect(Object.keys(found).sort()).toEqual(['keyExpiresAt','keyRevokedAt','session']);
+      expect(Object.keys(found).sort()).toEqual(['key','session']);
       expect((await result(`SELECT esign.find_office_${kind==='code'?'token':'code'}($1) AS value`,[account+'-'+kind]))[0].value).toBeNull();
     }
     expect((await result("SELECT esign.find_key('absent') AS value"))[0].value).toBeNull();

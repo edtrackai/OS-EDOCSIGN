@@ -92,6 +92,7 @@ export const ID_PREFIX = {
   delivery: 'dlv',
   officeSession: 'ofs',
   template: 'tpl',
+  member: 'mem',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 
@@ -753,6 +754,13 @@ export const OfficePersonSchema = z
   .strict();
 export type OfficePerson = z.infer<typeof OfficePersonSchema>;
 
+/**
+ * The same for the calls of connected software, which may never name a person who signs in here by an own account: documents
+ * belong to the id, so that software could otherwise see them and send in this person's name. Only ids of exactly that form are refused.
+ */
+const SoftwarePersonIdSchema = PersonIdSchema.refine((id) => !idSchema('member').safeParse(id).success, 'Ids of this form belong to people who sign in to the service itself');
+const SoftwarePersonSchema = OfficePersonSchema.extend({ id: SoftwarePersonIdSchema }).strict();
+
 /** A sender sees and changes only what they made. A manager sees everything in the account. */
 export const OfficeRoleSchema = z.enum(['sender', 'manager']);
 export type OfficeRole = z.infer<typeof OfficeRoleSchema>;
@@ -808,7 +816,7 @@ export type StoredOfficeStart = z.infer<typeof DocumentStartSchema> | (Omit<z.in
 export const CreateOfficeSessionSchema = z
   .object({
     /** An email address of `null` is the same as none. */
-    person: OfficePersonSchema.extend({ email: OfficePersonSchema.shape.email.nullable() }).strict(),
+    person: SoftwarePersonSchema.extend({ email: OfficePersonSchema.shape.email.nullable() }).strict(),
     role: OfficeRoleSchema.default('sender'),
     /** Saved with every request made in this session, and sent back in webhooks. */
     metadata: MetadataSchema.default({}),
@@ -824,9 +832,9 @@ export type CreateOfficeSessionInput = z.infer<typeof CreateOfficeSessionSchema>
 export const OfficeSessionLinkSchema = z.object({ url: z.url(), expiresAt: IsoInstantSchema });
 export type OfficeSessionLink = z.infer<typeof OfficeSessionLinkSchema>;
 
-export const EndOfficeSessionsSchema = z.object({ personId: PersonIdSchema }).strict();
+export const EndOfficeSessionsSchema = z.object({ personId: SoftwarePersonIdSchema }).strict();
 /** With `role`, a session in another role is left out, so it ends when a manager became a sender in the meantime. */
-export const ConfirmOfficeSessionsSchema = z.object({ personId: PersonIdSchema, role: OfficeRoleSchema.optional() }).strict();
+export const ConfirmOfficeSessionsSchema = z.object({ personId: SoftwarePersonIdSchema, role: OfficeRoleSchema.optional() }).strict();
 export type ConfirmOfficeSessionsInput = z.infer<typeof ConfirmOfficeSessionsSchema>;
 export const ConfirmedOfficeSessionsSchema = z.object({ confirmed: z.number().int().min(0) });
 export const EndedOfficeSessionsSchema = z.object({ ended: z.number().int().min(0) });

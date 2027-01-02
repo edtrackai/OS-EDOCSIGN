@@ -154,10 +154,14 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env) {
     if(!url||url.origin!==value||!/^https?:\/\/[a-z0-9.-]+(?::\d+)?$/.test(value)||(url.protocol!=='https:'&&!isLoopback(url.hostname)))
       throw new Error('OFFICE_FRAME_ORIGINS must list exact https addresses separated by commas, for example https://app.example.com (http is allowed on localhost)');
   }
+  const signIn=env.SIGN_IN||undefined;
+  if(signIn!==undefined&&signIn!=='email')throw new Error('SIGN_IN must be email, or not set when other software opens the office screens');
+  // Devices keep the keys for signing in under a host name, and refuse to do so for a bare IP address.
+  if(signIn&&isIP(base.hostname.replace(/^\[|\]$/g,'')))throw new Error('SIGN_IN needs a host name in BASE_URL, not an IP address');
   const pdfSigning=readPdfSigning({certificate:env.PDF_SIGNING_CERTIFICATE,key:env.PDF_SIGNING_KEY,url:env.PDF_SIGNING_URL,
     token:env.PDF_SIGNING_TOKEN,timestampUrl:env.PDF_TIMESTAMP_URL},isLoopback);
   return {
-    pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
+    signIn:signIn==='email',pdfSigning,officeFrameOrigins:[...new Set(officeFrameOrigins)],
     listenHost,proofSigningKey,proofRetiredPublicKeys,accountStorageBytes,accountEmailsPerDay, databaseUrl, baseUrl: base.origin, linkKey, encryptionKey,
     smtp: { host, port: number('SMTP_PORT', 587), from, user, pass },
     trustProxy, proxySecret, port: number('PORT', 3000),

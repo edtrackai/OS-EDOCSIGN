@@ -112,8 +112,9 @@ export async function migrate(connection: AdminConnection, serviceRole: string):
       ['insert_account', 'a text, d jsonb', 'void', 'INSERT INTO esign.accounts VALUES (a,a,d)'],
       ['find_key', 'h text', 'jsonb', "SELECT data FROM esign.keys WHERE data->>'keyHash'=h LIMIT 1"],
       // Only what is needed to refuse a session whose key stopped working. The key's own hash stays out.
-      ...(['code','token'] as const).map(kind=>['find_office_'+kind, 'h text', 'jsonb', `SELECT jsonb_build_object('session',s.data,'keyRevokedAt',k.data->'revokedAt','keyExpiresAt',k.data->'expiresAt')
-        FROM esign.office_sessions s JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
+      ...(['code','token'] as const).map(kind=>['find_office_'+kind, 'h text', 'jsonb', `SELECT jsonb_build_object('session',s.data,
+          'key',CASE WHEN k.data ?& ARRAY['revokedAt','expiresAt'] THEN jsonb_build_object('revokedAt',k.data->'revokedAt','expiresAt',k.data->'expiresAt') END)
+        FROM esign.office_sessions s LEFT JOIN esign.keys k ON k.account_id=coalesce(s.data->>'keyAccountId',s.account_id) AND k.id=s.data->>'apiKeyId' WHERE s.data->>'${kind}Hash'=h LIMIT 1`]),
       ['find_account', 'r text', 'text', 'SELECT account_id FROM esign.requests WHERE id=r LIMIT 1'],
       ['expired', 'n text, l integer', 'TABLE(account_id text,request_id text)', "SELECT account_id,id FROM esign.requests WHERE data->'request'->>'status'='in_progress' AND data->'request'->>'expiresAt' <= n ORDER BY data->'request'->>'expiresAt' LIMIT l"],
       ['reminders_due', 'n text, l integer', 'TABLE(account_id text,request_id text)', `SELECT q.account_id,q.id FROM esign.requests q WHERE q.data->>'remindAt'<=n

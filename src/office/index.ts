@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { canonical } from '../canonical.js';
 import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
-import type { Clock, FoundOfficeSession, IdGenerator, LookService, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
+import type { Clock, FoundOfficeSession, IdGenerator, KeyOfficeSession, LookService, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const TOKEN = /^ost_[A-Za-z0-9_-]{43}$/;
@@ -17,8 +17,12 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
     if (stored === null || !/^[0-9a-f]{64}$/.test(stored)) return false;
     return timingSafeEqual(Buffer.from(stored), Buffer.from(expected));
   };
-  const keyWorks = (found: FoundOfficeSession) => found.keyRevokedAt === null &&
-    (found.keyExpiresAt === null || Date.parse(found.keyExpiresAt) > clock.now().getTime());
+  /** What the session depends on, or null when it may not be used. A row that is missing or says too little never reads as "still allowed". */
+  const standing = ({ session, key }: FoundOfficeSession): { session: KeyOfficeSession; expiresAt: string | null } | null => {
+    if (typeof session.apiKeyId !== 'string' || session.signInId !== undefined) return null;
+    if (key === null || key.revokedAt !== null || (key.expiresAt !== null && !(Date.parse(key.expiresAt) > clock.now().getTime()))) return null;
+    return { session, expiresAt: key.expiresAt };
+  };
   const lastMoment = (session: StoredOfficeSession, keyExpiresAt: string | null) => {
     const ends = [after(session.startedAt!, LIMITS.officeMaxHours * 3_600_000)];
     if (keyExpiresAt !== null) ends.push(keyExpiresAt);
@@ -58,24 +62,24 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
     async start(code) {
       const digest = hash(code);
       const found = await store.system.findOfficeSessionByCode(digest);
-      const session = found?.session;
-      if (!found || !session || !matches(session.codeHash, digest) || session.tokenHash !== null || session.endedAt !== null ||
-          Date.parse(session.codeExpiresAt) <= clock.now().getTime() || !keyWorks(found)) throw new EsignError('office_session_ended');
+      const allowed = found && standing(found), session = allowed?.session;
+      if (!allowed || !session || !matches(session.codeHash, digest) || session.tokenHash !== null || session.endedAt !== null ||
+          Date.parse(session.codeExpiresAt) <= clock.now().getTime()) throw new EsignError('office_session_ended');
       const token = 'ost_' + randomBytes(32).toString('base64url');
       const startedAt = now();
       if (!await store.forAccount(session.accountId, tx => tx.startOfficeSession(session.id, hash(token), startedAt)))
         throw new EsignError('office_session_ended');
-      return { token, view: { ...await describe(session, lastMoment({ ...session, startedAt }, found.keyExpiresAt)), ...(session.startKey ? { start: true as const } : {}) } };
+      return { token, view: { ...await describe(session, lastMoment({ ...session, startedAt }, allowed.expiresAt)), ...(session.startKey ? { start: true as const } : {}) } };
     },
     async authenticate(token) {
       if (!TOKEN.test(token)) return null;
       const digest = hash(token);
       const found = await store.system.findOfficeSessionByToken(digest);
-      const session = found?.session;
-      if (!found || !session || !matches(session.tokenHash, digest) || session.endedAt !== null || !keyWorks(found)) return null;
+      const allowed = found && standing(found), session = allowed?.session;
+      if (!allowed || !session || !matches(session.tokenHash, digest) || session.endedAt !== null) return null;
       const instant = clock.now().getTime();
       const used = Date.parse(session.lastUsedAt!);
-      if (Date.parse(lastMoment(session, found.keyExpiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) {
+      if (Date.parse(lastMoment(session, allowed.expiresAt)) <= instant || used + LIMITS.officeIdleMinutes * 60_000 <= instant) {
         // It ran out, which is the same as ended. This also erases what the connecting software had filled in.
         await store.forAccount(session.accountId, tx => tx.endOfficeSession(session.id, now()));
         return null;
@@ -83,7 +87,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
       if (instant - used >= TOUCH_MS) await store.forAccount(session.accountId, tx => tx.touchOfficeSession(session.id, now()));
       return { accountId: session.accountId, apiKeyId: session.apiKeyId, scopes: [], sessionId: session.id,
         person: { ...session.person, role: session.role }, metadata: session.metadata, ...(session.startKey ? { startKey: session.startKey } : {}),
-        expiresAt: lastMoment(session, found.keyExpiresAt) };
+        expiresAt: lastMoment(session, allowed.expiresAt) };
     },
     async view(caller) {
       const { role, ...person } = caller.person;

@@ -1,0 +1,44 @@
+import { request } from 'node:http';
+import { expect, test } from 'vitest';
+import { integration } from '../../__tests__/integration-fixture.js';
+import { readConfig } from '../../config/index.js';
+import { databaseUrl } from '../../store/__tests__/database.js';
+
+/** As it is on the line, because `fetch` may not send every method and tidies addresses up. */
+const ask = (base: string, method: string, path: string, body?: string) => new Promise<unknown>((resolve, reject) => {
+  const call = request(base + path, { method, headers: { 'sec-fetch-site': 'same-origin', origin: base, cookie: '__Host-sign-in=sit_' + 'a'.repeat(43), ...(body ? { 'content-type': 'application/json' } : {}) } }, response => {
+    let text = '';
+    response.on('data', chunk => { text += chunk; }).on('end', () => {
+      const { date: _date, 'x-request-id': _id, ...headers } = response.headers;
+      resolve([response.statusCode, headers, text.replace(/"requestId":"[^"]+"/, '')]);
+    });
+  });
+  call.on('error', reject).end(body);
+});
+
+test.skipIf(!databaseUrl)('without SIGN_IN there is no address for it: everything there answers like any unknown address', async () => {
+  const f = await integration();
+  try {
+    await f.start();
+    const base = f.config.baseUrl;
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS']) {
+      const body = ['POST', 'PUT'].includes(method) ? '{"email":"ada@example.com","code":"K7QPM-3MXDR"}' : undefined;
+      const unknown = await ask(base, method, '/no-such-address', body);
+      expect((unknown as unknown[])[0]).toBe(404);
+      for (const path of ['/', '/sign-in', '/sign-in/', '/sign-in/code', '/sign-in/enter', '/sign-in/open', '/sign-in/out', '/sign-in/passkey', '/sign-in/device', '/office/people', '/office/members'])
+        expect(await ask(base, method, path, body), method + ' ' + path).toEqual(unknown);
+    }
+  } finally { await f.close(); }
+}, 30_000);
+
+test('SIGN_IN is email or not set, and needs a host name', () => {
+  const key = (n: number) => Buffer.from(Array.from({ length: 32 }, (_, i) => (i * 7 + n) % 256)).toString('base64');
+  const read = (values: Record<string, string>) => readConfig({ DATABASE_URL: 'postgres://service@localhost/test', BASE_URL: 'https://signing.example.com', TRUST_PROXY: '1', LINK_KEY: key(1), WEBHOOK_ENCRYPTION_KEY: key(2),
+    PROOF_SIGNING_KEY: key(3), SMTP_HOST: 'localhost', SMTP_FROM: 'sender@example.com', ...values }).signIn;
+  expect([read({}), read({ SIGN_IN: '' }), read({ SIGN_IN: 'email' }), read({ SIGN_IN: 'email', BASE_URL: 'http://localhost:3000' })]).toEqual([false, false, true, true]);
+  for (const wrong of ['true', 'Email', 'email ', 'passkey', 'off']) expect(() => read({ SIGN_IN: wrong })).toThrow('SIGN_IN must be email');
+  for (const address of ['https://192.0.2.1', 'https://[2001:db8::1]', 'http://127.0.0.1:3000']) {
+    expect(() => read({ SIGN_IN: 'email', BASE_URL: address })).toThrow('SIGN_IN needs a host name');
+    expect(read({ BASE_URL: address })).toBe(false);
+  }
+});

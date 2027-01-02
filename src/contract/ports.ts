@@ -245,13 +245,9 @@ export interface StoredTemplateVersion extends Pick<Template, 'name' | 'version'
 }
 
 /** One opening of the office screens by one person. Neither the code nor the token is stored, only their SHA-256. */
-export interface StoredOfficeSession {
+interface OfficeSessionRecord {
   id: string;
   accountId: string;
-  /** The key that vouched for the person. Revoking it ends the session. */
-  apiKeyId: string;
-  /** Where that key is kept, when it is not in this account: a product's key acting for a customer. */
-  keyAccountId?: string;
   person: OfficePerson;
   role: OfficeRole;
   metadata: Record<string, string>;
@@ -271,12 +267,28 @@ export interface StoredOfficeSession {
   confirmEveryMinutes?: number;
   confirmedAt?: string;
 }
+/** Opened by connected software. */
+export interface KeyOfficeSession extends OfficeSessionRecord {
+  /** The key that vouched for the person. Revoking it ends the session. */
+  apiKeyId: string;
+  /** Where that key is kept, when it is not in this account: a product's key acting for a customer. */
+  keyAccountId?: string;
+  signInId?: undefined;
+}
+/** Opened by a person who signed in to the service itself. */
+export interface MemberOfficeSession extends OfficeSessionRecord {
+  apiKeyId?: undefined;
+  keyAccountId?: undefined;
+  /** The sign-in that it belongs to. The session ends with it. */
+  signInId: string;
+}
+/** Every session comes from a key or from a member, and is refused when it is not clear from which. */
+export type StoredOfficeSession = KeyOfficeSession | MemberOfficeSession;
 
-/** A session together with the state of the key that made it. */
+/** A session with the state of what it depends on. `null` means that it was not found, and then the session is refused. */
 export interface FoundOfficeSession {
   session: StoredOfficeSession;
-  keyRevokedAt: string | null;
-  keyExpiresAt: string | null;
+  key: { revokedAt: string | null; expiresAt: string | null } | null;
 }
 
 export interface StoredWebhookEndpoint extends WebhookEndpoint {
