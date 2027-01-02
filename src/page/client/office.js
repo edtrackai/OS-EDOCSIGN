@@ -105,15 +105,18 @@ function text(parent, label, value) {
   line.append(value);
   return line;
 }
-/** Puts a message beside the field it belongs to. */
+/** Puts a message below the field it belongs to, until somebody changes that field. */
 function complaints() {
   let clear = () => {};
   return { clear: () => clear(), show(field, words) {
     clear();
     const note = element('p', words); note.id = 'problem'; note.className = 'transcript'; note.setAttribute('role', 'alert');
-    field.closest('label').after(note);
+    // Inside a row of fields it would squeeze the others.
+    (field.closest('.grid') ?? field.closest('label')).after(note);
     field.setAttribute('aria-invalid', 'true'); field.setAttribute('aria-describedby', note.id);
-    clear = () => { note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); clear = () => {}; };
+    const gone = () => clear();
+    clear = () => { field.removeEventListener('input', gone); note.remove(); field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); clear = () => {}; };
+    field.addEventListener('input', gone);
     field.focus();
   } };
 }

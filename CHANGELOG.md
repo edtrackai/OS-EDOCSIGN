@@ -8,6 +8,7 @@
 - New API calls for templates with the new scopes `templates:read` and `templates:write`, and `POST /v1/signature-requests/from-template` with the scope `requests:write`. No existing key gets a new scope.
 - `delete-document` refuses a PDF that a template uses, and says why.
 - "Change the details" keeps an order in which some people sign at the same time and others after them.
+- In the office screens, a message about a field goes away when the field is changed, and no longer squeezes the fields beside it.
 
 ## 0.3.0
 
