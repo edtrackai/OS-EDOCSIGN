@@ -4,6 +4,7 @@ import { LIMITS, type EmailMessage, type Logger } from '../../contract/index.js'
 import { createLogger } from '../../config/logger.js';
 import { integration, until } from '../../__tests__/integration-fixture.js';
 import { realIds } from '../../lifecycle/index.js';
+import { MailDeliveryError } from '../../mail/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { createSignInService } from '../index.js';
 import { boundedQueue } from '../queue.js';
@@ -81,11 +82,19 @@ test.skipIf(!databaseUrl)('two requests at once send two codes at most, and what
       expect(f.mail.splice(0)).toHaveLength(2);
       f.advance(46 * MINUTE);
     }
-    f.mailer(async () => { throw new Error('refused for ada@example.com'); });
+    f.mailer(async () => { throw new MailDeliveryError('EENVELOPE', 550); });
     for (let n = 0; n < 5; n++) expect(await f.ask()).toEqual([]);
     expect(f.lines.filter(line => line.includes('sign_in_email_not_accepted'))).toHaveLength(5);
     f.mailer(async () => {});
     expect(await f.ask()).toHaveLength(1);
+    // The mail server took it, and then the connection broke. Nobody can cause more than two of these.
+    await f.db.store.forAccount(f.a, async tx => { const [member] = await tx.listMembers(); await tx.endSignInCodes(member!.id, f.clock.now().toISOString()); });
+    const taken: string[] = [];
+    f.mailer(async message => { taken.push(codeIn(message)); throw new MailDeliveryError('ECONNECTION'); });
+    for (let n = 0; n < 20; n++) await f.ask();
+    expect(taken).toHaveLength(2);
+    expect((await f.service.enter(email, taken[0]!)).stage).toBe('signed_in');
+    f.mailer(async () => {});
     // While one is on its way it counts, and when the service stopped in the middle it counts for two minutes only.
     await f.db.store.forAccount(f.a, async tx => { const [member] = await tx.listMembers(); await tx.endSignInCodes(member!.id, f.clock.now().toISOString()); });
     let release!: () => void;

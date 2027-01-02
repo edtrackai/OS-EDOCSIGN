@@ -34,28 +34,37 @@ export function mailOptions(from: string, message: EmailMessage) {
 
 const smtpCodes=new Set(['EAUTH','ECONNECTION','ETIMEDOUT','ESOCKET','EENVELOPE','EMESSAGE','EDNS','EPROTOCOL','ECONNREFUSED','ECONNRESET','EPIPE','EHOSTUNREACH','ENETUNREACH','EAI_AGAIN','ENOTFOUND','ETLS','ESTREAM','EMAXLIMIT','EMAXMESSAGE']);
 
+/** The steps before the text of an email, and a refusal. `ESOCKET` and `ECONNECTION` can also come after the last line of it. */
+const beforeSending=new Set(['EAUTH','EDNS','ETLS','EENVELOPE','EMESSAGE','ECONNREFUSED','EHOSTUNREACH','ENETUNREACH','EAI_AGAIN','ENOTFOUND']);
+/** Nobody answered at the address. With several addresses there is one error for each. */
+const neverConnected=(error:unknown):boolean=>error instanceof AggregateError?error.errors.length>0&&error.errors.every(neverConnected):error instanceof Error&&(error as {syscall?:unknown}).syscall==='connect';
+
 export class MailDeliveryError extends Error {
   readonly code?:string;
   readonly responseCode?:number;
-  constructor(code?:string,responseCode?:number){
+  /** True only when it is certain that the mail server did not take the email. After a timeout or a lost connection it may still arrive. */
+  readonly notTaken:boolean;
+  constructor(code?:string,responseCode?:number,notTaken=false){
     super('Mail delivery failed');
     this.name='MailDeliveryError';
     this.code=code;
     this.responseCode=responseCode;
+    this.notTaken=notTaken||responseCode!==undefined||(code!==undefined&&beforeSending.has(code));
   }
 }
 
 /** Preserve only recognised transport codes and numeric SMTP replies, never raw SMTP text or addresses. */
 export function mailDiagnostic(error:unknown):MailDeliveryError {
-  let code:string|undefined,responseCode:number|undefined;
+  let code:string|undefined,responseCode:number|undefined,notTaken=false;
   let current=error;
   for(let i=0;i<4&&current instanceof Error;i++){
     const candidate=current as Error & {code?:unknown;responseCode?:unknown};
     if(!code&&typeof candidate.code==='string'&&smtpCodes.has(candidate.code))code=candidate.code;
     if(responseCode===undefined&&typeof candidate.responseCode==='number'&&Number.isInteger(candidate.responseCode)&&/^[245][0-9]{2}$/.test(String(candidate.responseCode)))responseCode=candidate.responseCode;
+    if(neverConnected(candidate)||(candidate instanceof MailDeliveryError&&candidate.notTaken))notTaken=true;
     current=candidate.cause;
   }
-  return new MailDeliveryError(code,responseCode);
+  return new MailDeliveryError(code,responseCode,notTaken);
 }
 
 export interface CancellableMailer extends Mailer {
@@ -77,7 +86,7 @@ export function createMailer(config: Config['smtp'],timeoutMs=60_000): Cancellab
           throw mailDiagnostic(cause);
         });
         // Acceptance is final even if cancellation has arrived in the meantime.
-        if (!result.accepted.length) throw new MailDeliveryError();
+        if (!result.accepted.length) throw new MailDeliveryError(undefined,undefined,true);
       }finally{clearTimeout(timer);}
     },
   };

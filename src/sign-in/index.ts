@@ -48,9 +48,11 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
     const record = async (delivery: StoredSignInCode['delivery']) => { if (codeId) await store.forAccount(accountId, tx => tx.recordSignInDelivery(codeId, delivery)); };
     try { await mailer.send(message, AbortSignal.timeout(SEND_MS)); }
     catch (error) {
-      // One try only. Whoever waits for the code asks again, and this one does not count.
-      logger.warn('sign_in_email_not_accepted', { accountId, error: mailDiagnostic(error) });
-      await record('refused');
+      // One try only, and whoever waits for the code asks again. It counts unless the mail server certainly did not take it. Otherwise a server
+      // that takes every email and then breaks the connection would send as many as a stranger asks for.
+      const problem = mailDiagnostic(error);
+      logger.warn('sign_in_email_not_accepted', { accountId, error: problem });
+      await record(problem.notTaken ? 'refused' : 'accepted');
       return;
     }
     await record('accepted');
