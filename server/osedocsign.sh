@@ -16,6 +16,7 @@ Use: osedocsign COMMAND
   revoke KEY_ID           end a key
   allow ADDRESS           let a website show the signing screens, for example https://app.example.com
   apply                   check settings/service.env after you changed it, and use it
+  new-passwords           give the database new passwords, when somebody may have seen the ones from before
   backup                  make a backup now (one is made every day by itself)
   export [FILE]           make a backup with a password, for another computer (--plain without a password)
   check-backup FILE       restore a backup into a throwaway database and check every document in it
@@ -184,6 +185,8 @@ work_folder() {
 # --- containers -------------------------------------------------------------------------------------------------------
 
 image=''
+# A number that nobody has on the server: see the Dockerfile.
+number=61071:61071
 use_version() { image=$1:$version; }
 
 # Reads only names that it knows, and only plain values, because these become part of commands.
@@ -232,7 +235,7 @@ compose() { docker compose --progress quiet --project-name "$OSEDOCSIGN_PROJECT"
 # A command of the service with its settings. The second form passes the input on.
 tools() { compose run --rm -T --no-deps tools "$@" </dev/null; }
 # A command that needs no settings, no database and no network.
-plain_tool() { docker run --rm -i --network none --log-driver none --entrypoint node "$image" dist/cli/index.js "$@"; }
+plain_tool() { docker run --rm -i --ulimit core=0 --user "$number" --network none --log-driver none --entrypoint node "$image" dist/cli/index.js "$@"; }
 
 build_image() {
   say "Building version $version. This takes some minutes the first time."
@@ -289,7 +292,7 @@ wait_app() {
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
-  local front=app port=3000
+  local front=app port=3000 problem
   if [ "$OSEDOCSIGN_WAY" = https ]; then front=caddy port=443; fi
   # Everything, with the services that compose.override.yaml adds.
   if ! compose up --detach || [[ ! $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
@@ -297,7 +300,15 @@ start_service() {
     compose rm --force --stop "$front" >/dev/null 2>&1 || true
     return 1
   fi
-  wait_app
+  wait_app || return 1
+  if [ "$OSEDOCSIGN_WAY" = https ]; then
+    # Caddy needs a moment. Anything else that is wrong there is for "status", because this can also run before there is a certificate.
+    for _ in 1 2 3 4 5; do
+      if problem=$(reach 2>&1); then break; fi
+      if [[ $problem == *'DOES NOT KNOW ITS CADDY'* ]]; then warn "$problem"; break; fi
+      sleep 1
+    done
+  fi
 }
 
 # Everything but the database. A container that shares the network of the app, such as an adapter, has to start again with it.
@@ -323,6 +334,18 @@ front_address() { # SERVICE PORT
   front=$place:${found##*:}
 }
 
+# Asks whether the service is ready. When it does not know its Caddy, it answers 421 to what comes through there.
+ask_ready() {
+  local code
+  if code=$(curl "${options[@]}" --write-out '%{http_code}' "$@"); then return 0; fi
+  if [ "$code" = 421 ]; then
+    echo 'THE SERVICE DOES NOT KNOW ITS CADDY. Every signature is recorded with the address of Caddy, and all visitors together share the limits of one.
+Run: osedocsign start
+If that does not help, compose.override.yaml gives Caddy another configuration: see "Whom you trust" in docs/operators.md.'
+  fi
+  return 1
+}
+
 reach() {
   local front options=(--silent --show-error --fail --noproxy '*' --max-time 10 --output /dev/null)
   if [ "$OSEDOCSIGN_WAY" = https ]; then
@@ -331,10 +354,10 @@ reach() {
       options+=(--cacert "$folder/local-authority.crt")
     fi
     front_address caddy 443 || return 1
-    curl "${options[@]}" --connect-to "$OSEDOCSIGN_HOST:443:$front" "$OSEDOCSIGN_ADDRESS/readyz"
+    ask_ready --connect-to "$OSEDOCSIGN_HOST:443:$front" "$OSEDOCSIGN_ADDRESS/readyz"
   else
     front_address app 3000 || return 1
-    curl "${options[@]}" "http://$front/readyz"
+    ask_ready "http://$front/readyz"
   fi
 }
 
@@ -860,8 +883,8 @@ try_out() {
   db=$network-db
   docker network create --internal --label "$label" "$network" >/dev/null
   containers+=("$db")
-  docker run -d --rm --name "$db" --network "$network" --network-alias db --label "$label" --log-driver none \
-    --env-file "$work/settings/admin.env" postgres:16-trixie >/dev/null
+  docker run -d --rm --ulimit core=0 --name "$db" --network "$network" --network-alias db --label "$label" --log-driver none \
+    --volume "$source/server/database.sh:/database.sh:ro,z" --entrypoint bash --env-file "$work/settings/admin.env" postgres:16-trixie /database.sh postgres >/dev/null
   end=$((SECONDS + 120))
   until docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres 2>/dev/null; do
     ((SECONDS < end)) || die 'The database for the check did not start.'
@@ -875,7 +898,7 @@ try_out() {
   check_tool check-database || die 'THIS BACKUP IS NOT GOOD. Nothing was changed.'
 }
 check_tool() {
-  docker run --rm --network "$network" --log-driver none --env-file "$work/settings/service.env" --env-file "$work/settings/admin.env" \
+  docker run --rm --ulimit core=0 --user "$number" --network "$network" --log-driver none --env-file "$work/settings/service.env" --env-file "$work/settings/admin.env" \
     --entrypoint node "$image" dist/cli/index.js "$@" </dev/null
 }
 end_try_out() {
@@ -1237,6 +1260,44 @@ command_operator() {
   exit "$status"
 }
 
+new_password() {
+  new=$(head -c 24 /dev/urandom | od -An -vtx1 | tr -d ' \n')
+  [ ${#new} = 48 ] || die 'No password could be made. Nothing was changed.'
+}
+
+# First into the files, one after the other, and then into the database. Cut off anywhere, the same command makes everything fit again:
+# it does not need the passwords from before, because the administrator can come in from inside the container.
+command_new_passwords() {
+  local file line new service owner admin
+  open_installation
+  guard
+  new_password; service=$new
+  new_password; owner=$new
+  new_password; admin=$new
+  for file in service accepted admin; do
+    while IFS= read -r line || [ -n "$line" ]; do
+      if [[ $line =~ ^(DATABASE_URL=postgres://[a-z_]+:)[A-Za-z0-9]+(@.*)$ ]]; then line=${BASH_REMATCH[1]}$service${BASH_REMATCH[2]}
+      elif [[ $line =~ ^(ADMIN_DATABASE_URL=postgres://[a-z_]+:)[A-Za-z0-9]+(@.*)$ ]]; then line=${BASH_REMATCH[1]}$owner${BASH_REMATCH[2]}
+      elif [[ $line == POSTGRES_PASSWORD=* ]]; then line=POSTGRES_PASSWORD=$admin; fi
+      printf '%s\n' "$line"
+    done <"$settings/$file.env" >"$settings/$file.env.new"
+  done
+  grep -q -F "$service" "$settings/service.env.new" && grep -q -F "$service" "$settings/accepted.env.new" && [ "$(grep -c -F -e "$owner" -e "$admin" "$settings/admin.env.new")" = 2 ] ||
+    { rm -f "$settings"/*.env.new; die 'The settings of this server have no complete database connection. Nothing was changed.'; }
+  printf 'PGUSER=osedocsign_migrator\nPGPASSWORD=%s\n' "$owner" >"$settings/owner.env.new"
+  sync "$settings"/*.env.new
+  warn 'If this is cut off, run the same command again.'
+  stop_service
+  for file in service accepted admin owner; do mv "$settings/$file.env.new" "$settings/$file.env"; done
+  use_settings "$settings"
+  start_database
+  printf "SET log_min_error_statement='panic';\nSET log_statement='none';\nALTER ROLE postgres PASSWORD '%s';\n" "$admin" |
+    compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres || die 'The database did not take the new password. Run the same command again.'
+  tools prepare-database || die 'The database did not take the new passwords. Run the same command again.'
+  start_service || die 'The service did not start. Run the same command again, or see: osedocsign logs app'
+  say 'The database has new passwords, and the service uses them. The ones from before no longer work.'
+}
+
 simple_tool() { open_installation; guard; start_database; tools "$command" "${args[@]}"; }
 
 case $command in
@@ -1245,6 +1306,7 @@ case $command in
   product | products | new-key | revoke) simple_tool ;;
   allow) command_allow ;;
   apply) command_apply ;;
+  new-passwords) command_new_passwords ;;
   backup) command_backup ;;
   export) command_export ;;
   check-backup) command_check_backup ;;

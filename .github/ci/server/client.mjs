@@ -1,6 +1,8 @@
 // The product and the people who sign, for the checks of the server script.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
+import https from 'node:https';
+import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { crc32, deflateSync } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
@@ -44,20 +46,27 @@ async function invitation(id) {
   }
 }
 /** A picture with one colour. */
-function png(red) {
+const png = red => picture(120, 40, Buffer.from(Array(40).fill([0, ...Array(120).fill([red, 74, 128]).flat()]).flat()));
+function picture(width, height, lines) {
   const part = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]), whole = Buffer.alloc(body.length + 8);
     whole.writeUInt32BE(data.length); body.copy(whole, 4); whole.writeUInt32BE(crc32(body), body.length + 4);
     return whole;
   };
-  const size = Buffer.alloc(13); size.writeUInt32BE(120, 0); size.writeUInt32BE(40, 4); size.set([8, 2], 8);
-  const line = Buffer.concat([Buffer.alloc(1), Buffer.alloc(360, Buffer.from([red, 74, 128]))]);
-  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), part('IHDR', size), part('IDAT', deflateSync(Buffer.concat(Array(40).fill(line)))), part('IEND', Buffer.alloc(0))]);
+  const size = Buffer.alloc(13); size.writeUInt32BE(width, 0); size.writeUInt32BE(height, 4); size.set([8, 2], 8);
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), part('IHDR', size), part('IDAT', deflateSync(lines)), part('IEND', Buffer.alloc(0))]);
 }
-async function send(asks, more = {}) {
+async function send(asks, more = {}, large = false) {
   await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
   const pdf = await PDFDocument.create();
-  pdf.addPage().drawText('Document ' + name);
+  const page = pdf.addPage();
+  page.drawText('Document ' + name);
+  if (large) {
+    // Noise, which nothing can make smaller.
+    const lines = randomBytes(1700 * (1 + 1700 * 3));
+    for (let line = 0; line < 1700; line++) lines[line * (1 + 1700 * 3)] = 0;
+    page.drawImage(await pdf.embedPng(picture(1700, 1700, lines)), { x: 50, y: 50, width: 400, height: 400 });
+  }
   const document = await client.uploadPdf(await pdf.save(), name + '.pdf');
   return client.createRequest({ documentId: document.id, title: 'Document ' + name, senderName: 'Sender',
     signers: [{ key: 'one', name: 'Signer', email: `${name}@example.com` }], senderConfirmation: { version: '2026-12-31.v1', accepted: true, confirmedBy: 'Sender' },
@@ -177,10 +186,25 @@ switch (command) {
     const { id } = await send();
     const link = await until('the invitation', () => invitation(id));
     const through = globalThis.fetch;
-    globalThis.fetch = (url, options) => through(url, { ...options, headers: { ...options?.headers, 'x-forwarded-for': '203.0.113.9', 'x-osedocsign-proxy': 'a guess' } });
+    globalThis.fetch = (url, options) => through(url, { ...options, headers: { ...options?.headers, 'x-forwarded-for': '203.0.113.9', 'proxy-authorization': 'Bearer a guess' } });
     await signFromLink(link.replace(baseUrl, more));
     globalThis.fetch = through;
     await writeFile(file, JSON.stringify({ id }));
+    break;
+  }
+  // A visitor whose connection ends in the middle of a large file.
+  case 'cut-download': {
+    const { id } = await send(false, {}, true);
+    await signFromLink(await until('the invitation', () => invitation(id)));
+    await until('the finished files', async () => (await client.getRequest(id)).status === 'completed');
+    for (let attempt = 0; attempt < 3; attempt++) await new Promise((resolve, reject) => {
+      https.get(`${baseUrl}/v1/signature-requests/${id}/files/sealed`, { agent: false, headers: { authorization: 'Bearer ' + apiKey, 'x-signing-account': 'customer-1' } }, answer => {
+        answer.on('error', () => {});
+        answer.once('readable', () => setTimeout(() => { answer.destroy(); resolve(); }, 1500));
+        if (answer.statusCode !== 200) reject(new Error('The download was refused: ' + answer.statusCode));
+      }).on('error', reject);
+    });
+    console.log('cut three downloads off');
     break;
   }
   case 'address': {

@@ -13,9 +13,13 @@ it('takes the address of a person only from the proxy that knows the secret', as
   ] as const) {
     const f = await fixture(undefined, undefined, options);
     try {
-      const answer = await f.call('/v1/signature-requests', { headers: { authorization: 'Bearer bad', 'x-forwarded-for': '203.0.113.9', ...(sent && { 'x-osedocsign-proxy': sent }) } });
+      const answer = await f.call('/v1/signature-requests', { headers: { authorization: 'Bearer bad', 'x-forwarded-for': '203.0.113.9', ...(sent && { 'proxy-authorization': 'Bearer ' + sent }) } });
       expect(answer.status).toBe(401);
       expect([...f.counters.keys()].filter(key => key.startsWith('auth-ip:'))).toEqual(['auth-ip:' + counted]);
+      // The check of the server script comes through the proxy, and the one of the container does not.
+      const through = await f.call('/readyz', { headers: { 'x-forwarded-for': '203.0.113.9', ...(sent && { 'proxy-authorization': 'Bearer ' + sent }) } });
+      expect(through.status).toBe(counted === '127.0.0.1' ? 421 : 200);
+      expect((await f.call('/readyz')).status).toBe(200);
     } finally { await f.close(); }
   }
 });

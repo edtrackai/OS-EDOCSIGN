@@ -31,8 +31,8 @@ interface Dependencies {
   proxySecret?: string;
 }
 
-/** The web server in front of the service sends `PROXY_SECRET` in it. */
-const PROXY_HEADER = 'x-osedocsign-proxy';
+/** The web server in front of the service sends `Bearer` and `PROXY_SECRET` in it. Caddy writes other headers into its log, and hides this one. */
+const PROXY_HEADER = 'proxy-authorization';
 
 export interface LinkBodyLimits { readonly total: number; readonly perAddress: number; readonly ms: number }
 export interface OfficeLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
@@ -391,13 +391,22 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
   app.disable('x-powered-by');
   app.disable('etag');
   app.set('trust proxy', trustProxy);
-  const proxyHash = proxySecret && createHash('sha256').update(proxySecret).digest();
-  app.use((req, _res, next) => {
+  const proxyHash = proxySecret && createHash('sha256').update('Bearer ' + proxySecret).digest();
+  let proxyWarning = 0;
+  app.use((req, res, next) => {
     const given = req.headers[PROXY_HEADER];
     delete req.headers[PROXY_HEADER];
     // Somebody who reaches the service past the proxy could write any address into the evidence. Then the address of the connection counts.
-    if (proxyHash && !timingSafeEqual(createHash('sha256').update(String(given)).digest(), proxyHash))
+    if (proxyHash && !timingSafeEqual(createHash('sha256').update(String(given)).digest(), proxyHash)) {
+      const forwarded = req.headers['x-forwarded-for'] !== undefined;
       for (const name of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto']) delete req.headers[name];
+      // It can also be the proxy itself, with another secret. Then everybody has its address, in the evidence and in the limits, so somebody must see it.
+      if (forwarded && clock.now().getTime() >= proxyWarning) {
+        proxyWarning = clock.now().getTime() + 60_000;
+        logger.warn('proxy_secret_wrong', { address: req.socket.remoteAddress });
+      }
+      if (forwarded && req.path === c.SYSTEM_ROUTES.ready) return void res.status(421).type('text/plain').send('This came through a proxy that does not send PROXY_SECRET.\n');
+    }
     next();
   });
   // Requests can queue on one connection. When it ends, Node only tells the answer whose turn it was. Tell the

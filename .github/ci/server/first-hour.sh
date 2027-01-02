@@ -98,6 +98,17 @@ enter
 tr -d '\r' <"$space/said" | sed -n 's/^Key: //p' >"$space/shown-key"
 [ -s "$space/shown-key" ] || wrong 'no key was shown'
 
+step 'The first user of this server, and another one, cannot read the keys without sudo'
+docker exec "$on" useradd --create-home colleague
+docker exec "$on" useradd --system --shell /bin/bash program
+keys='cat /proc/[0-9]*/environ 2>/dev/null | tr "\\0" "\\n" | grep -a -c -E "^(LINK_KEY|PROOF_SIGNING_KEY|DATABASE_URL|SMTP_PASSWORD|PROXY_SECRET|POSTGRES_PASSWORD|PGPASSWORD)="'
+for person in person colleague program 1000:1000 999:999; do
+  docker exec -u "$person" "$on" id
+  [ "$(docker exec -u "$person" "$on" bash -c "$keys")" = 0 ] || wrong "$person can read keys out of a process"
+  docker exec -u "$person" "$on" ls /opt/osedocsign/settings && wrong "$person can look into the folder"
+done
+[ "$(docker exec "$on" bash -c "$keys")" -ge 7 ] || wrong 'not even the administrator can read them, so this shows nothing'
+
 step 'README: one command for everything'
 block README.md 'Put it on a server' 'osedocsign status' | grep -v ' upgrade ' >"$space/block"
 grep -v ' export ' "$space/block" | each
@@ -106,6 +117,7 @@ Password of the backup|a password for the export
 The same again|a password for the export
 TEXT
 docker exec -u person -w /home/person "$on" cat signing.backup >"$space/signing.backup" || wrong 'the person cannot copy the file'
+[ "$(docker exec "$on" stat -c '%U %a' /home/person/signing.backup)" = 'person 600' ] || wrong 'others can read the export'
 
 step 'docs/connect.md: the key that was shown opens the screens'
 [ "$(NODE_EXTRA_CA_CERTS=$authority node --dns-result-order=ipv4first -e "

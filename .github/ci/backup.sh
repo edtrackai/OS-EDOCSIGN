@@ -60,6 +60,15 @@ succeeds "$address?sslmode=disable" -e DATABASE_ALLOW_INSECURE=true
 "${compose[@]}" run --rm -T --entrypoint sh backup -c 'cat /backups/*.dump' | "${compose[@]}" exec -T database pg_restore --exit-on-error -U postgres -d again
 [ "$("${compose[@]}" exec -T database psql -U postgres -d again -Atc 'SELECT id FROM backup_probe')" = 7 ]
 
+# Everybody on the computer can see the words of a command. The password must not be one of them.
+cat > "$folder/pg_dump" <<'SH'
+#!/bin/sh
+printf '%s|' "$PGPASSWORD" "$@"
+SH
+chmod 755 "$folder/pg_dump"
+said=$(job 'postgres://backup:p%40 s%5cx%2541\n@database/postgres?sslmode=disable' -e DATABASE_ALLOW_INSECURE=true -v "$folder/pg_dump:/usr/local/bin/pg_dump:ro")
+[[ $said == 'p@ s\x%41\n|--format=custom|'*'|postgres://backup@database/postgres?sslmode=disable|' ]] || { echo "the password is not where it should be: $said" >&2; exit 1; }
+
 for query in '' '?sslmode=disable' '?sslmode=require' '?sslmode=verify-full&sslmode=disable' '?sslmode=verify-full&ssl=true' \
   '?sslmode=verify-full&requiressl=1' '?sslmode=verify-full&requiressl=0' '?sslmode=verify-full&ssl%6Dode=disable' '&sslmode=verify-full'; do
   refuses 'certificate verify failed' "$address$query"

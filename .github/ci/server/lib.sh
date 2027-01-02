@@ -113,6 +113,44 @@ end_watch() {
   if grep -E 'esk_[A-Za-z0-9_-]{20}' "$output.rest" "$folder/build.log"; then wrong 'a product key was shown where it should not be'; fi
   echo 'No secret was seen in a process list, a log or the output'
 }
+
+# --- other users of this computer ---
+# The first person of a server, what "useradd --system" gives first (PostgreSQL has it in its image), nobody, two more that images use, and the
+# number of the service itself. That one can read the service, which shows that looking works and why nobody may have it.
+service_number=61071
+other_numbers=(1000 999 65534 101 70 "$service_number")
+start_others() {
+  local number
+  # Each of them must be able to read a container of its own number, or else finding nothing would mean nothing.
+  for number in "${other_numbers[@]}"; do docker run -d --name "test-user-$number" --user "$number:$number" caddy:2 sleep 86400 >/dev/null; done
+  # shellcheck disable=SC2024
+  sudo -b python3 -I "$here/others.py" "$space/others" "$space/stop-others" "${other_numbers[@]}" >"$space/others.log" 2>&1
+  timeout 10 bash -c "until [ -s '$space/others' ]; do sleep 0.1; done"
+}
+end_others() { # [WORDS of a command that it must have seen]...
+  local number id words
+  sleep 1
+  touch "$space/stop-others"
+  timeout 60 bash -c "until [ -e '$space/others.complete' ]; do sleep 0.2; done" || { cat "$space/others.log"; wrong 'looking as other users stopped'; }
+  [ "$(<"$space/others.complete")" = good ] || { cat "$space/others.log"; wrong 'looking as other users stopped'; }
+  cp "$space/others" "$space/others.rest"
+  for number in "${other_numbers[@]}"; do
+    id=$(docker inspect --format '{{slice .Id 0 12}}' "test-user-$number")
+    for words in environ root cwd fd; do grep -q "^$number $words $id " "$space/others" || wrong "user $number could not even read its own container ($words)"; done
+    sed -i "/^[0-9]* [a-z]* $id /d" "$space/others.rest"
+  done
+  for words in 'dist/index.js serve' 'postgres' 'caddy run' '/backup.sh daily' "$@"; do grep -q "^1000 seen .*$words" "$space/others" || wrong "no process with $words was seen"; done
+  grep -q "^$service_number environ .*dist/index.js serve" "$space/others" || wrong 'the service does not run with its own number'
+  if grep -v -e '^[0-9]* seen ' -e "^$service_number " "$space/others.rest"; then wrong 'another user of this computer can read a container'; fi
+  if grep "^$service_number " "$space/others.rest" | grep -v ' seen ' | grep -v ' node '; then wrong 'something else runs with the number of the service'; fi
+  if getent passwd "$service_number" || getent group "$service_number"; then wrong 'somebody has this number here'; fi
+  # And the folder, for everybody who is not its owner.
+  for number in "${other_numbers[@]}"; do
+    if sudo setpriv --reuid="$number" --regid="$number" --clear-groups find "$folder" -mindepth 1 2>/dev/null | grep .; then wrong "user $number can look into the folder"; fi
+  done
+  if find "$folder" -path "$folder/versions" -prune -o -type f -perm /077 ! -name osedocsign ! -name compose.override.yaml ! -name adapter.mjs -print | grep .; then wrong 'these files are open to others'; fi
+  echo 'No other user of this computer could read a container or a file'
+}
 no_foreign_tools() { [ ! -e "$space/used-tools" ] || wrong "the script used: $(sort -u "$space/used-tools" | tr '\n' ' ')"; }
 
 # --- using the service from outside ---

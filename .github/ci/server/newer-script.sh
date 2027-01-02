@@ -48,4 +48,5 @@ client same first
 client look-is '#174a80'
 server send-waiting --confirm 'the old server is off'
 client finish slow
-[ "$(mails slow@example.com)" = 2 ] || wrong 'somebody got an email twice'
+everything_sent
+[ "$(mails slow@example.com)" = 2 ] || wrong "$(mails slow@example.com) emails came instead of 2"

@@ -93,6 +93,7 @@ client ask asked
 client answer asked
 client finished asked
 client address asked "$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' osedocsign_outside)"
+[ "$(docker inspect --format '{{.Config.User}}' osedocsign-app-1)" = "$service_number:$service_number" ] || wrong 'the service has a number that somebody can have'
 [ -s "$folder/proxy.env" ] || wrong 'an older server did not get the secret of its Caddy'
 # What the old database has no place for: a backup must hold it from now on.
 cp "$space/key" "$space/first-key"

@@ -5,6 +5,7 @@
 step 'Install'
 folder=$space/server
 start_watch
+start_others
 install_first TEST_EMAIL=operator@example.com
 remember_secrets "$folder/settings"
 sed -n 's/^PROXY_SECRET=//p' "$folder/proxy.env" >>"$secrets"
@@ -40,6 +41,33 @@ server start
 sed -n 's/^PROXY_SECRET=//p' "$folder/proxy.env" >>"$secrets"
 client sign after-new-secret
 client address after-new-secret "$gateway"
+
+step 'Caddy and the service have different secrets, as after a start that was cut off'
+before=$(docker inspect --format '{{.Id}}' "$(compose_id caddy)")
+echo "PROXY_SECRET=$(printf '0%.0s' {1..64})" >"$folder/proxy.env"
+cat >"$space/only-app.sh" <<SH
+export OSEDOCSIGN_FOLDER=$folder OSEDOCSIGN_SETTINGS=$folder/settings OSEDOCSIGN_SOURCE=$folder/current OSEDOCSIGN_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$(compose_id app)")
+export OSEDOCSIGN_OUTGOING=send OSEDOCSIGN_SETTINGS_STATE=x OSEDOCSIGN_DATA_VERSION=x OSEDOCSIGN_HOST=signing.example.com OSEDOCSIGN_CADDY_CERTIFICATES=local_certs
+docker compose --progress quiet --project-name osedocsign --project-directory $folder --env-file /dev/null -f $folder/current/server/compose.yaml -f $folder/current/server/compose.https.yaml \
+  -f $folder/compose.override.yaml up --detach --no-deps --wait app
+SH
+bash "$space/only-app.sh"
+[ "$(docker inspect --format '{{.Id}}' "$(compose_id caddy)")" = "$before" ] || wrong 'Caddy was made again too'
+timeout 60 bash -c "until [ \"\$(curl --silent --output /dev/null --write-out '%{http_code}' --cacert '$folder/local-authority.crt' '$address/readyz')\" = 421 ]; do sleep 1; done"
+server status 2>&1 | grep 'DOES NOT KNOW ITS CADDY'
+grep -q proxy_secret_wrong <<<"$(docker logs "$(compose_id app)" 2>&1)" || wrong 'the service did not write a warning'
+server start 2>&1 | tee "$space/said"
+if grep 'DOES NOT KNOW ITS CADDY' "$space/said"; then wrong 'the start did not repair it'; fi
+server status | grep '^Reached: '
+client sign same-secret-again
+client address same-secret-again "$gateway"
+
+step 'A download that is cut off: Caddy writes the headers into its log, and not the secret'
+client cut-download large
+sleep 2
+docker logs "$(compose_id caddy)" >"$space/caddy.log" 2>&1
+grep -q 'aborting with incomplete response' "$space/caddy.log" || wrong 'Caddy wrote nothing about it, so this shows nothing'
+if grep -F -f <(sed -n 's/^PROXY_SECRET=//p' "$folder/proxy.env") "$space/caddy.log"; then wrong 'the secret is in the log of Caddy'; fi
 
 step 'Products and addresses'
 refuses 'a product with this name already' server product 'my PRODUCT'
@@ -94,6 +122,8 @@ refuses 'Deletion cancelled' server operator delete-request "$account" "$id" 'Th
 client same first
 server operator delete-request "$account" "$id" 'The test is over' --confirm "$id"
 client status first not_found
+
+end_others 'dist/cli/index.js prepare-database' 'dist/cli/index.js new-settings' 'docker-ensure-initdb.sh' 'backup.sh make'
 
 step 'Two commands at the same time, and a restart of Docker'
 exec 7>"$folder/.lock"

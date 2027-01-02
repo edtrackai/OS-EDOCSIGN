@@ -4,13 +4,18 @@ x-logs: &logs
   driver: json-file
   options: { max-size: 10m, max-file: "5" }
 
+# What a program had in its memory when it crashed would be written down by the system.
+x-no-core: &no-core { core: 0 }
+
 services:
   db:
     image: postgres:16-trixie
     restart: unless-stopped
     stop_grace_period: 60s
+    entrypoint: ["bash", "/database.sh"]
+    command: ["postgres"]
     env_file: [{ path: "${OSEDOCSIGN_SETTINGS:?}/admin.env", format: raw }]
-    volumes: ["database:/var/lib/postgresql/data"]
+    volumes: ["database:/var/lib/postgresql/data", "${OSEDOCSIGN_SOURCE:?}/server/database.sh:/database.sh:ro,z"]
     networks: [inside]
     healthcheck:
       # Over the network: while the first start prepares the database, it answers only on its socket.
@@ -19,9 +24,12 @@ services:
       timeout: 3s
       retries: 60
     logging: *logs
+    ulimits: *no-core
 
   app:
     image: ${OSEDOCSIGN_IMAGE:?}
+    # A number that nobody has on the server, because the same user there could read the keys. Also for an image of your own.
+    user: "61071:61071"
     pull_policy: never
     restart: unless-stopped
     stop_grace_period: 40s
@@ -33,6 +41,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging: *logs
+    ulimits: *no-core
 
   backup:
     image: postgres:16-trixie
@@ -60,10 +69,12 @@ services:
     depends_on: { db: { condition: service_healthy } }
     networks: [inside]
     logging: *logs
+    ulimits: *no-core
 
   # One command at a time. Docker writes no log for it, because a new product key is shown here.
   tools:
     image: ${OSEDOCSIGN_IMAGE:?}
+    user: "61071:61071"
     pull_policy: never
     profiles: [tools]
     entrypoint: ["node", "dist/cli/index.js"]
@@ -74,6 +85,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     logging: { driver: none }
+    ulimits: *no-core
 
 networks:
   # No way out: nothing but the service can reach the database, and the database can reach nobody.

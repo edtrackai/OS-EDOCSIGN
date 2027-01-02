@@ -60,10 +60,41 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
 - **Only people you trust may have an account on this server.** Another user of the same computer needs no special rights to reach the
   service directly, past the web server in front of it. With the built-in Caddy the service does not believe the internet address that they name, because
   only Caddy knows the secret in `proxy.env`. With a web server of your own (`behind`), or a Caddyfile of your own in `compose.override.yaml`, somebody with a
-  signing link could choose the address that goes into the evidence.
+  signing link could choose the address that goes into the evidence. If you configure Caddy there in another way, it must send this to the
+  service, or every signature gets the address of Caddy, and `status` says so: `header_up Proxy-Authorization "Bearer {env.PROXY_SECRET}"`.
+- **The keys can be read by** the administrator of the server (`root`), by everybody who may use `sudo` or Docker, and by nobody else. The service
+  runs with the user number 61071, which no person and no program gets by itself. Do not give it to anybody. Files that you
+  add for the services `app` and `tools` must be readable for everybody (`chmod 644`), and so must not be secret.
+  **Versions 0.10.0 and 0.11.0 ran with the number 1000**, and so the first user of the server could read the keys: see
+  [When somebody may have read the keys](#when-somebody-may-have-read-the-keys).
 - **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
   but there is no signature to check. Read the change notes before you upgrade.
 - Whoever has an export and its password, or a file in `backups`, has all documents and keys.
+
+### When somebody may have read the keys
+
+In the versions 0.10.0 and 0.11.0, a user with the number 1000 could read the keys and passwords of the running service, without `sudo` and without Docker.
+On Ubuntu and Debian that is the first person who got an account. A program with the number 999 could do the same with the database. Look who has them:
+
+```sh
+getent passwd 1000 999
+```
+
+If 1000 is yourself and you may use `sudo` anyway, or nobody has these numbers, nobody else could read anything in this way, and the upgrade is enough.
+Think also of a web site or program that runs as this user: whoever broke into it could do the same. If it was somebody else, upgrade first, and then replace
+everything that they could have read. They could also have read or changed the documents, and new keys do not undo that.
+
+| What | How | What stops working |
+|---|---|---|
+| The passwords of the database | `sudo osedocsign new-passwords` | Nothing. The service is off for some seconds. |
+| `SMTP_PASSWORD` | Change it at your mail provider, write it into `settings/service.env`, then `sudo osedocsign apply` | No email goes out in between. |
+| `LINK_KEY` | A new one from `openssl rand -base64 32` into the same file, `apply`, then `sudo osedocsign operator reissue-links` | All links that were sent. Everybody who has to sign, or can still fetch files, gets a new one by email. |
+| `WEBHOOK_ENCRYPTION_KEY` | The same way, and then a [new secret for every webhook address](#proof-verification-and-key-changes), with `revokePrevious` | Webhooks, until each address has its new secret and your software knows it. |
+| `PROOF_SIGNING_KEY` | The same way, and in the same step the old public key into `PROOF_COMPROMISED_PUBLIC_KEYS`, as the [README](../README.md#rotate-or-report-a-compromised-proof-key) shows | Old proofs are reported as made with a key that somebody else may have. |
+| `PDF_SIGNING_KEY` or `PDF_SIGNING_TOKEN`, if you use them | Have the certificate revoked and [put in a new one](#when-the-certificate-ends), or change the token on both sides | Ask who issued the certificate what happens to PDFs that are signed already. |
+
+The keys of your products and the secret of Caddy need no change: the service keeps only a check value of the first, and makes the second one new with this upgrade.
+Then run `sudo osedocsign backup`. Backups from before still have the old keys in them, and a restore brings those back, except for the passwords of the database.
 
 ### Products, addresses and settings
 
@@ -564,8 +595,10 @@ ADMIN_DATABASE_URL=$(node --env-file=.env.admin -p 'process.env.ADMIN_DATABASE_U
 mkdir -p ../osedocsign-backups
 chmod 700 ../osedocsign-backups
 backup_file="../osedocsign-backups/osedocsign-$(date -u +%Y%m%dT%H%M%SZ).dump"
-pg_dump --format=custom --file="$backup_file" "$ADMIN_DATABASE_URL"
-unset ADMIN_DATABASE_URL
+# Other users of the computer can see the words of a command, so the password goes another way.
+export PGPASSWORD=$(ADMIN_DATABASE_URL=$ADMIN_DATABASE_URL node -p 'decodeURIComponent(new URL(process.env.ADMIN_DATABASE_URL).password)')
+pg_dump --format=custom --file="$backup_file" "$(ADMIN_DATABASE_URL=$ADMIN_DATABASE_URL node -p 'const a = new URL(process.env.ADMIN_DATABASE_URL); a.password = ""; a.href')"
+unset ADMIN_DATABASE_URL PGPASSWORD
 ```
 
 Back up service keys, retired public keys and database role configuration
@@ -581,7 +614,7 @@ administrator, create an empty database:
 CREATE DATABASE osedocsign_restore OWNER osedocsign_migrator;
 ```
 
-Set `RESTORE_ADMIN_DATABASE_URL` to the migration role connection for the new database (the database name in the URL must be `osedocsign_restore`) and `backup_file` to the actual dump path. Then run:
+Set `PGPASSWORD` to the password of the migration role and `RESTORE_ADMIN_DATABASE_URL` to its connection for the new database, without the password (the database name in the URL must be `osedocsign_restore`) and `backup_file` to the actual dump path. Then run:
 
 ```sh
 pg_restore --exit-on-error --dbname="$RESTORE_ADMIN_DATABASE_URL" "$backup_file"

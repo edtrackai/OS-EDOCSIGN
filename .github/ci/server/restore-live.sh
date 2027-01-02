@@ -2,6 +2,8 @@
 # Go back to a backup on the server that is in use, see what that changes, and go back again.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
+folder=$space/server
+start_others
 install_first
 client sign first
 cp "$space/key" "$space/good-key"
@@ -46,6 +48,8 @@ server delete-old "$other" --confirm "$other"
 [ -z "$(server delete-old | grep -o 'osedocsign_before_.*')" ]
 server send-waiting --confirm 'the old server is off'
 client sign last
+
+end_others 'dist/cli/index.js check-database' 'dist/cli/index.js describe-database' 'pg_restore'
 
 step 'A backup of another address is refused here'
 folder=$space/other
