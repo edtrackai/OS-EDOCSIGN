@@ -17,6 +17,6 @@ it.skipIf(!databaseUrl)('a file link expiring between transactions has matching 
       return result;
     };
     await f.service.runNotifyOutcome(outcome.job);expect(interrupted).toBe(true);
-    const mail=f.messages.at(-1)!;expect(mail.text).toContain('download link has expired');expect(mail.text).not.toContain('using the link below');expect(mail.text).not.toContain('/files/');expect(mail.html).not.toContain('/files/');
+    const mail=f.messages.at(-1)!;expect(mail.text).toContain('download link has expired');expect(mail.subject).toBe('“Agreement <&>” is finished');expect(mail.text).not.toContain('Use the link');expect(mail.text).not.toContain('/files/');expect(mail.html).not.toContain('/files/');
   }finally{f.db.store.forAccount=original;await f.db.close();}
 });

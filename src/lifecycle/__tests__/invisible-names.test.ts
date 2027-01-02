@@ -23,6 +23,7 @@ test.skipIf(!databaseUrl)('a request stored with names that nobody can see can s
     await client.sendRequest(draft.id);
     const link = await until(() => f.mailbox('old@example.com')), mail = f.mail.find(each => each.to.email === 'old@example.com')!;
     // A logo would stand there without a name. The colour stays.
+    expect(mail.text).toMatch(/^Hello,\n/);
     expect([mail.logo, mail.html.includes('<img'), mail.html.includes('#0b5d4e')]).toEqual([undefined, false, true]);
     const view = await (await fetch(`${f.config.baseUrl}/link/sign/${draft.id}`, { headers: { authorization: 'Bearer ' + new URL(link).hash.slice(3) } })).json() as { look: object };
     expect(view.look).toEqual({ colours: expect.any(Object) });

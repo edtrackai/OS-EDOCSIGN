@@ -779,12 +779,24 @@ files.matches
 # --- Emails -----------------------------------------------------------------
 
 email.invitation_subject
-  English: Sign {title} — named sender: {sender}
-  text: Semnați {title} — expeditor numit: {sender}
-# The message of the sender follows on a line of its own.
+  English: {sender} asks you to sign “{title}”
+  text: {sender} vă roagă să semnați „{title}”
+email.greeting
+  English: Hello {name},
+  text: Bună ziua, {name}!
+# When nothing in the name can be seen.
+email.greeting_alone
+  English: Hello,
+  text: Bună ziua!
 email.invitation
-  English: A signing request for {title} names {sender} as the sender and asks you to sign.
-  text: O cerere de semnare pentru {title} îl numește pe {sender} ca expeditor și vă cere să semnați.
+  English: {sender} asks you to read and sign “{title}”. Please do it by {time} UTC.
+  text: {sender} vă roagă să citiți și să semnați „{title}”. Termen: {time} UTC.
+email.what_happens
+  English: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
+  text: Linkul deschide documentul, ca să îl puteți citi mai întâi. Nimic nu este semnat până când nu confirmați la sfârșit, iar acolo puteți și să refuzați. Nu aveți nevoie de un cont.
+email.not_checked
+  English: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
+  text: Acest e-mail vine de la un serviciu de semnare. Numele {sender} a fost ales de expeditor, iar serviciul nu l-a verificat. Dacă nu vă așteptați la această cerere, întrebați mai întâi expeditorul, la un număr de telefon sau o adresă de e-mail pe care le cunoașteți deja.
 email.open
   English: Open the document to sign
   text: Deschideți documentul de semnat
@@ -792,42 +804,49 @@ email.open
 email.reminder_subject
   English: Reminder: {subject}
   text: Memento: {subject}
-email.sign_until
-  English: You can sign it until {time} UTC.
-  text: Puteți semna până la {time} UTC.
 email.can_decline
-  English: You do not want to sign? You can decline on the same page, then the reminders stop.
-  text: Nu doriți să semnați? Puteți refuza pe aceeași pagină, iar mementourile se opresc.
-email.outcome_subject
-  English: Signature request update
-  text: Noutăți despre cererea de semnare
+  English: If you decline, the reminders stop.
+  text: Dacă refuzați, mementourile se opresc.
+email.completed_subject
+  English: Your signed copy of “{title}”
+  text: Exemplarul semnat al documentului „{title}”
+# When the link for the download has expired.
+email.finished_subject
+  English: “{title}” is finished
+  text: „{title}” este finalizat
 email.completed
-  English: The service has recorded all required signatures and prepared the completed files for {title}.
-  text: Serviciul a înregistrat toate semnăturile necesare și a pregătit fișierele finale pentru {title}.
+  English: “{title}” from {sender} is finished: all signatures are there.
+  text: „{title}” de la {sender} este finalizat: toate semnăturile există.
 email.download_by
-  English: Download your signed files using the link below by {time} UTC.
-  text: Descărcați fișierele semnate cu linkul de mai jos până la {time} UTC.
+  English: Use the link to get the signed document and its certificate, which shows who signed and when. Please save both by {time} UTC, because the link stops working then.
+  text: La acest link găsiți documentul semnat și certificatul lui, care arată cine a semnat și când. Salvați ambele fișiere până la {time} UTC, pentru că apoi linkul nu mai funcționează.
 email.link_expired
-  English: The 90-day download link has expired. Please contact the sender for a copy.
-  text: Linkul de descărcare, valabil 90 de zile, a expirat. Cereți expeditorului o copie.
-email.sealed_hash
-  English: Sealed PDF SHA-256: {hash}
-  text: SHA-256 al PDF-ului sigilat: {hash}
-email.certificate_hash
-  English: Certificate SHA-256: {hash}
-  text: SHA-256 al certificatului: {hash}
+  English: The download link has expired after 90 days. Please ask the sender for a copy.
+  text: Linkul de descărcare a expirat după 90 de zile. Cereți expeditorului o copie.
 email.download
   English: Download your signed files
   text: Descărcați fișierele semnate
+email.declined_subject
+  English: “{title}” will not be signed
+  text: „{title}” nu va fi semnat
 email.declined
-  English: A decline was recorded for {title}. The signing request has ended.
-  text: S-a înregistrat un refuz pentru {title}. Cererea de semnare s-a încheiat.
+  English: Somebody declined to sign “{title}” from {sender}. Nobody can sign it any more, and you do not need to do anything.
+  text: Cineva a refuzat să semneze „{title}” de la {sender}. Nimeni nu îl mai poate semna și nu trebuie să faceți nimic.
+email.no_pdf_subject
+  English: There is no signed copy of “{title}”
+  text: Nu există un exemplar semnat al documentului „{title}”
 email.no_pdf
-  English: We could not produce a signed PDF for {title}. The signing request has ended. Please contact the sender named in the request ({sender}) for more information.
-  text: Nu am putut crea un PDF semnat pentru {title}. Cererea de semnare s-a încheiat. Pentru mai multe informații, contactați expeditorul numit în cerere ({sender}).
+  English: We could not produce a signed PDF of “{title}”. The request has ended. Please ask {sender} what happens next.
+  text: Nu am putut crea un PDF semnat pentru „{title}”. Cererea s-a încheiat. Pentru pașii următori întrebați expeditorul: {sender}.
+email.cancelled_subject
+  English: “{title}” was cancelled
+  text: Cererea pentru „{title}” a fost anulată
 email.cancelled
-  English: The signing request for {title} was cancelled. Please contact the sender named in the request ({sender}) for more information.
-  text: Cererea de semnare pentru {title} a fost anulată. Pentru mai multe informații, contactați expeditorul numit în cerere ({sender}).
+  English: The request to sign “{title}” was cancelled. Nobody can sign it any more, and you do not need to do anything. If you want to know why, ask {sender}.
+  text: Cererea de a semna „{title}” a fost anulată. Nimeni nu îl mai poate semna și nu trebuie să faceți nimic. Pentru motiv întrebați expeditorul: {sender}.
+email.expired_subject
+  English: The time to sign “{title}” is over
+  text: Termenul de semnare pentru „{title}” a trecut
 email.expired
-  English: The signing deadline for {title} has passed. The request has expired.
-  text: Termenul de semnare pentru {title} a trecut. Cererea a expirat.
+  English: Not everybody signed “{title}” from {sender} in time. Nobody can sign it any more, and you do not need to do anything.
+  text: Nu toți au semnat la timp „{title}” de la {sender}. Nimeni nu îl mai poate semna și nu trebuie să faceți nimic.

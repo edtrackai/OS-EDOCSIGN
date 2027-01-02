@@ -16,12 +16,12 @@ it.skipIf(!databaseUrl)('queues one outcome per contacted signer, excluding the 
     if(j.kind!=='notify_outcome')throw new Error('Wrong job');
     expect(j.signerId).toBe(r.signers.find(s=>s.email!==f.messages[0]?.to.email&&s.order===1)?.id);
     await f.service.runNotifyOutcome(j);
-    expect(f.messages.at(-1)?.text).toContain('A decline was recorded');
+    expect(f.messages.at(-1)).toMatchObject({subject:'“Agreement <&>” will not be signed',text:'Hello Signer 1,\n\nSomebody declined to sign “Agreement <&>” from Sender. Nobody can sign it any more, and you do not need to do anything.'});
     expect(f.messages.at(-1)?.to.email).not.toBe(f.messages[0]?.to.email);
   }finally{await f.db.close();}
 });
 
-it.skipIf(!databaseUrl)('completion gives signers hashes and a files link',async()=>{
+it.skipIf(!databaseUrl)('completion gives signers a files link, and leaves the fingerprints to the certificate and the proof',async()=>{
   const f=await fixture();
   try{
     const r=await f.create([1]);
@@ -33,8 +33,9 @@ it.skipIf(!databaseUrl)('completion gives signers hashes and a files link',async
     const j=jobs[0]!.job;
     if(j.kind!=='notify_outcome')throw new Error('Wrong job');
     await f.service.runNotifyOutcome(j);
-    expect(f.messages.at(-1)?.text).toContain('Sealed PDF SHA-256:');
-    expect(f.messages.at(-1)?.text).toContain('The service has recorded all required signatures');
+    expect(f.messages.at(-1)?.subject).toBe('Your signed copy of “Agreement <&>”');
+    expect(f.messages.at(-1)?.text).toContain('is finished: all signatures are there.');
+    expect(f.messages.at(-1)?.text).not.toMatch(/SHA|[0-9a-f]{64}/);
     expect(f.messages.at(-1)?.text).not.toContain('Everyone has signed');
   }finally{await f.db.close();}
 });
@@ -56,5 +57,22 @@ it.skipIf(!databaseUrl)('retries an individual outcome independently with a stab
     expect(f.messages[3]?.messageId).toBe(f.messages[4]?.messageId);
     expect(f.messages[2]?.messageId).not.toBe(f.messages[3]?.messageId);
     expect(f.messages[2]?.text).toContain('cancelled');
+    expect(f.messages[2]?.subject).toBe('“Agreement <&>” was cancelled');
+  }finally{await f.db.close();}
+});
+
+it.skipIf(!databaseUrl)('says that the time is over, and a long title does not fill the subject',async()=>{
+  const f=await fixture();
+  try{
+    const title='Agreement '+'x'.repeat(180),r=await f.create([1],true,undefined,{title,expiresInDays:3});
+    await f.invite();
+    f.advance(4*86400000);await f.service.expireDue(100);
+    const [job]=await f.db.store.system.claimJobs(100,60,['notify_outcome']);
+    if(job?.job.kind!=='notify_outcome')throw new Error('Wrong job');
+    await f.service.runNotifyOutcome(job.job);
+    const {subject,text}=f.messages.at(-1)!;
+    expect(r.status).toBe('in_progress');
+    expect(subject).toBe('The time to sign “'+title.slice(0,59)+'…” is over');
+    expect(text).toBe('Hello Signer 0,\n\nNot everybody signed “'+title+'” from Sender in time. Nobody can sign it any more, and you do not need to do anything.');
   }finally{await f.db.close();}
 });

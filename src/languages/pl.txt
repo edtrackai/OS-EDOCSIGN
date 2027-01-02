@@ -779,12 +779,24 @@ files.matches
 # --- Emails -----------------------------------------------------------------
 
 email.invitation_subject
-  English: Sign {title} — named sender: {sender}
-  text: Podpisz {title} — podany nadawca: {sender}
-# The message of the sender follows on a line of its own.
+  English: {sender} asks you to sign “{title}”
+  text: {sender} prosi o podpisanie „{title}”
+email.greeting
+  English: Hello {name},
+  text: Dzień dobry, {name}!
+# When nothing in the name can be seen.
+email.greeting_alone
+  English: Hello,
+  text: Dzień dobry!
 email.invitation
-  English: A signing request for {title} names {sender} as the sender and asks you to sign.
-  text: W prośbie o podpisanie dokumentu {title} jako nadawcę podano: {sender}. Nadawca prosi Cię o podpis.
+  English: {sender} asks you to read and sign “{title}”. Please do it by {time} UTC.
+  text: {sender} prosi o przeczytanie i podpisanie dokumentu „{title}”. Termin: {time} UTC.
+email.what_happens
+  English: The link opens the document, so that you can read it first. Nothing is signed until you confirm it at the end, and you can also decline there. You do not need an account.
+  text: Link otwiera dokument, aby można było go najpierw przeczytać. Nic nie zostanie podpisane, dopóki nie potwierdzisz tego na końcu. Możesz tam również odmówić podpisu. Konto nie jest potrzebne.
+email.not_checked
+  English: This email comes from a signing service. The sender chose the name {sender}, and the service has not checked it. If you did not expect this, ask the sender first, with a phone number or an email address that you already know.
+  text: Ta wiadomość pochodzi z serwisu do podpisywania dokumentów. Nazwę {sender} podał nadawca, a serwis jej nie sprawdził. Jeśli nie spodziewasz się tej prośby, najpierw zapytaj nadawcę, korzystając z numeru telefonu lub adresu e-mail, który już znasz.
 email.open
   English: Open the document to sign
   text: Otwórz dokument do podpisu
@@ -792,42 +804,49 @@ email.open
 email.reminder_subject
   English: Reminder: {subject}
   text: Przypomnienie: {subject}
-email.sign_until
-  English: You can sign it until {time} UTC.
-  text: Możesz podpisać do: {time} UTC.
 email.can_decline
-  English: You do not want to sign? You can decline on the same page, then the reminders stop.
-  text: Nie chcesz podpisać? Możesz odmówić na tej samej stronie, a przypomnienia się skończą.
-email.outcome_subject
-  English: Signature request update
-  text: Nowa informacja o prośbie o podpis
+  English: If you decline, the reminders stop.
+  text: Po odmowie przypomnienia się skończą.
+email.completed_subject
+  English: Your signed copy of “{title}”
+  text: Podpisana kopia dokumentu „{title}”
+# When the link for the download has expired.
+email.finished_subject
+  English: “{title}” is finished
+  text: Dokument „{title}” jest gotowy
 email.completed
-  English: The service has recorded all required signatures and prepared the completed files for {title}.
-  text: Serwis zapisał wszystkie wymagane podpisy i przygotował gotowe pliki dokumentu {title}.
+  English: “{title}” from {sender} is finished: all signatures are there.
+  text: Dokument „{title}” (nadawca: {sender}) jest gotowy: złożono wszystkie podpisy.
 email.download_by
-  English: Download your signed files using the link below by {time} UTC.
-  text: Podpisane pliki możesz pobrać, korzystając z linku poniżej, do: {time} UTC.
+  English: Use the link to get the signed document and its certificate, which shows who signed and when. Please save both by {time} UTC, because the link stops working then.
+  text: Pod tym linkiem znajdziesz podpisany dokument i certyfikat, który pokazuje, kto i kiedy podpisał. Zapisz oba pliki przed: {time} UTC, bo potem link przestanie działać.
 email.link_expired
-  English: The 90-day download link has expired. Please contact the sender for a copy.
-  text: Link do pobrania, ważny 90 dni, wygasł. Poproś nadawcę o kopię.
-email.sealed_hash
-  English: Sealed PDF SHA-256: {hash}
-  text: SHA-256 zapieczętowanego pliku PDF: {hash}
-email.certificate_hash
-  English: Certificate SHA-256: {hash}
-  text: SHA-256 certyfikatu: {hash}
+  English: The download link has expired after 90 days. Please ask the sender for a copy.
+  text: Link do pobrania wygasł po 90 dniach. Poproś nadawcę o kopię.
 email.download
   English: Download your signed files
   text: Pobierz podpisane pliki
+email.declined_subject
+  English: “{title}” will not be signed
+  text: Dokument „{title}” nie zostanie podpisany
 email.declined
-  English: A decline was recorded for {title}. The signing request has ended.
-  text: Zapisano odmowę podpisu dokumentu {title}. Proces podpisywania został zakończony.
+  English: Somebody declined to sign “{title}” from {sender}. Nobody can sign it any more, and you do not need to do anything.
+  text: Ktoś odmówił podpisania dokumentu „{title}” (nadawca: {sender}). Nikt nie może go już podpisać i nie musisz nic robić.
+email.no_pdf_subject
+  English: There is no signed copy of “{title}”
+  text: Nie ma podpisanej kopii dokumentu „{title}”
 email.no_pdf
-  English: We could not produce a signed PDF for {title}. The signing request has ended. Please contact the sender named in the request ({sender}) for more information.
-  text: Nie udało się nam utworzyć podpisanego pliku PDF dokumentu {title}. Proces podpisywania został zakończony. Więcej informacji uzyskasz od nadawcy podanego w prośbie ({sender}).
+  English: We could not produce a signed PDF of “{title}”. The request has ended. Please ask {sender} what happens next.
+  text: Nie udało się nam utworzyć podpisanego pliku PDF dokumentu „{title}”. Prośba o podpis została zakończona. O dalsze kroki zapytaj nadawcę: {sender}.
+email.cancelled_subject
+  English: “{title}” was cancelled
+  text: Prośba o podpisanie „{title}” została anulowana
 email.cancelled
-  English: The signing request for {title} was cancelled. Please contact the sender named in the request ({sender}) for more information.
-  text: Prośba o podpisanie dokumentu {title} została anulowana. Więcej informacji uzyskasz od nadawcy podanego w prośbie ({sender}).
+  English: The request to sign “{title}” was cancelled. Nobody can sign it any more, and you do not need to do anything. If you want to know why, ask {sender}.
+  text: Prośba o podpisanie dokumentu „{title}” została anulowana. Nikt nie może go już podpisać i nie musisz nic robić. O powód możesz zapytać nadawcę: {sender}.
+email.expired_subject
+  English: The time to sign “{title}” is over
+  text: Minął termin na podpisanie „{title}”
 email.expired
-  English: The signing deadline for {title} has passed. The request has expired.
-  text: Minął termin na podpisanie dokumentu {title}. Prośba o podpis wygasła.
+  English: Not everybody signed “{title}” from {sender} in time. Nobody can sign it any more, and you do not need to do anything.
+  text: Nie wszyscy podpisali na czas dokument „{title}” (nadawca: {sender}). Nikt nie może go już podpisać i nie musisz nic robić.

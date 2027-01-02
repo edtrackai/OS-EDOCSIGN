@@ -157,21 +157,21 @@ it.skipIf(!databaseUrl)('writes every email in the language that the signer chos
     const title = '<img src=x> "Miete"', r = await f.create([1, 1], true, undefined, { title, senderName: '<b>Sender</b>', message: '<script>1</script>', remindEveryDays: 3, expiresInDays: 90 });
     await choose(f, r.id, 'pl');
     const [polish, plain] = await work();
-    expect(polish!.subject).toBe('ż-pl Sign <img src=x> "Miete" — named sender: <b>Sender</b>');
-    expect(polish!.text).toMatch(/^ż-pl A signing request for <img src=x> "Miete" names <b>Sender<\/b> as the sender/);
-    expect(polish!.html).toMatch(/^<div lang="pl"><p style="[^"]+">ż-pl A signing request for &lt;img src=x&gt; &quot;Miete&quot; names &lt;b&gt;Sender&lt;\/b&gt; as the sender and asks you to sign\.<br>&lt;script&gt;1&lt;\/script&gt;<\/p><p><a href="[^"]+">ż-pl Open the document to sign<\/a><\/p><p style="[^"]+">[^<]+<\/p><\/div>$/);
+    expect(polish!.subject).toBe('ż-pl <b>Sender</b> asks you to sign “<img src=x> "Miete"”');
+    expect(polish!.text).toMatch(/^ż-pl Hello Signer 0,\n\nż-pl <b>Sender<\/b> asks you to read and sign “<img src=x> "Miete"”\. Please do it by 1 kwietnia 2026 00:00 UTC\.\n\nż-pl Message from the sender:\n> <script>1<\/script>\n\nż-pl The link opens [^\n]+\n\nż-pl This email comes from a signing service\. [^\n]+\n\nhttps:\S+$/);
+    expect(polish!.html).toMatch(/^<div lang="pl"><p style="[^"]+">ż-pl Hello Signer 0,<\/p><p style="[^"]+">ż-pl &lt;b&gt;Sender&lt;\/b&gt; asks you to read and sign “&lt;img src=x&gt; &quot;Miete&quot;”\. [^<]+<\/p><p style="[^"]+">ż-pl Message from the sender:<\/p><blockquote lang="" dir="auto" style="[^"]+">&lt;script&gt;1&lt;\/script&gt;<\/blockquote><p style="[^"]+">ż-pl The link opens [^<]+<\/p><p style="[^"]+">ż-pl This email comes from a signing service\. The sender chose the name &lt;b&gt;Sender&lt;\/b&gt;, [^<]+<\/p><p><a href="[^"]+">ż-pl Open the document to sign<\/a><\/p><p style="[^"]+">[^<]+<\/p><\/div>$/);
     expect(link(polish!.text).search).toBe('?language=pl');
-    // English emails are as they always were.
-    expect([plain!.subject.startsWith('Sign <img'), plain!.html!.startsWith('<p style='), plain!.html!.includes('lang='), link(plain!.text).search]).toEqual([true, true, false, '']);
+    // English emails say no language.
+    expect([plain!.subject.startsWith('<b>Sender</b> asks you to sign “<img'), plain!.html!.startsWith('<p style='), /lang="\w/.test(plain!.html!), link(plain!.text).search]).toEqual([true, true, false, '']);
 
     const t = new URLSearchParams(link(polish!.text).hash.slice(1)).get('t')!;
     await f.service.chooseLanguage(r.id, t, { language: 'ro' });
     f.advance(3 * day);
     const [reminder, other] = await work();
-    expect(reminder!.subject).toMatch(/^ż-ro Reminder: ż-ro Sign /);
-    expect(reminder!.text).toMatch(/\nż-ro You can sign it until 1 aprilie 2026 la 00:00 UTC\.\nż-ro You do not want to sign\?/);
+    expect(reminder!.subject).toMatch(/^ż-ro Reminder: ż-ro <b>Sender<\/b> asks /);
+    expect(reminder!.text).toMatch(/ Please do it by 1 aprilie 2026 la 00:00 UTC\.\n[^]* ż-ro If you decline, the reminders stop\.\n/);
     expect(link(reminder!.text).search).toBe('?language=ro');
-    expect(other!.text).toContain('\nYou can sign it until 1 April 2026 at 00:00 UTC.\n');
+    expect(other!.text).toContain(' Please do it by 1 April 2026 at 00:00 UTC.\n');
 
     // The signature was made in a window that was still in Polish.
     await f.open(r.id, t);
@@ -179,9 +179,9 @@ it.skipIf(!databaseUrl)('writes every email in the language that the signer chos
     await f.sign(r.id, new URLSearchParams(link(other!.text).hash.slice(1)).get('t')!);
     await work();
     const [files, theirs] = [...await work(), ...f.messages];
-    expect([files!.subject, theirs!.subject]).toEqual(['ż-pl Signature request update', 'Signature request update']);
-    expect(files!.text).toMatch(/^ż-pl The service has recorded all required signatures .* ż-pl Download your signed files using the link below by \d+ kwietnia 2026 \d\d:\d\d UTC\.\nż-pl Sealed PDF SHA-256: [0-9a-f]{64}\nż-pl Certificate SHA-256: [0-9a-f]{64}\n/);
-    expect(theirs!.text).toMatch(/ using the link below by \d+ April 2026 at \d\d:\d\d UTC\.\n/);
+    expect([files!.subject, theirs!.subject]).toEqual(['ż-pl Your signed copy of “<img src=x> "Miete"”', 'Your signed copy of “<img src=x> "Miete"”']);
+    expect(files!.text).toMatch(/^ż-pl Hello Signer 0,\n\nż-pl “<img src=x> "Miete"” from <b>Sender<\/b> is finished[^\n]+\n\nż-pl Use the link to get [^\n]* by \d+ kwietnia 2026 \d\d:\d\d UTC, [^\n]+\n\nhttps:\S+$/);
+    expect(theirs!.text).toMatch(/ Please save both by \d+ April 2026 at \d\d:\d\d UTC, /);
     expect(files!.html).toContain('>ż-pl Download your signed files</a>');
     expect([link(files!.text).pathname.startsWith('/files/'), link(files!.text).search]).toEqual([true, '?language=pl']);
     expect((await f.service.openFiles(r.id, new URLSearchParams(link(files!.text).hash.slice(1)).get('t')!)).language).toBe('pl');

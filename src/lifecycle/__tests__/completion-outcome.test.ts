@@ -57,6 +57,7 @@ it.skipIf(!databaseUrl)('reports an operator-ended failed completion consistentl
     if (!claim || claim.job.kind !== 'notify_outcome') throw new Error('Expected an outcome notice');
     await f.service.runNotifyOutcome(claim.job);
     expect(f.messages.at(-1)?.text).toContain('We could not produce a signed PDF');
+    expect(f.messages.at(-1)?.subject).toBe('There is no signed copy of “Agreement <&>”');
     expect(await f.service.signingOutcome(request.id, token)).toMatchObject({ requestStatus: 'voided', completionFailed: true, endedAt: expect.any(String) });
   } finally { await f.db.close(); }
 });

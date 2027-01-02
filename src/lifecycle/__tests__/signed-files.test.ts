@@ -13,8 +13,7 @@ it.skipIf(!databaseUrl)('every signer receives a 90-day link and only the signed
     for(const j of jobs)if(j.job.kind==='notify_outcome')await f.service.runNotifyOutcome(j.job);
     expect(jobs).toHaveLength(2);
     for(const message of f.messages.slice(-2)){
-      expect(message.text).toContain('Sealed PDF SHA-256:');
-      expect(message.text).toContain('Certificate SHA-256:');
+      expect(message.subject).toBe('Your signed copy of “Agreement <&>”');
       const token=new URLSearchParams(new URL(message.text.split('\n').at(-1)!).hash.slice(1)).get('t')!;
       const view=await f.service.openFiles(r.id,token);
       expect(view.files.map(x=>x.file)).toEqual(['sealed','certificate','proof']);
