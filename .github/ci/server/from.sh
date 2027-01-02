@@ -5,23 +5,26 @@
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 published=$1
-case $published in 0.7.0) before=6 ;; *) before=7 ;; esac
+case $published in 0.7.0) before=6 ;; 0.9.0 | 0.10.0) before=7 ;; *) before=8 ;; esac
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
 published_source() { # VERSION FOLDER
   local from=https://github.com/edtrackai/OS-EDOCSIGN.git
   mkdir "$2"
-  # The commit of 0.10.0 itself, for as long as its tag is not there.
-  git -C "$repository" fetch --quiet --depth 1 "$from" "refs/tags/v$1" ||
-    { [ "$1" = 0.10.0 ] && git -C "$repository" fetch --quiet --depth 1 "$from" ccdaf4d236676167252ee96cd10f700a7dd7e51c; }
+  git -C "$repository" fetch --quiet --depth 1 "$from" "refs/tags/v$1"
   git -C "$repository" archive FETCH_HEAD | tar -C "$2" -x
   grep -q "^  \"version\": \"$1\"," "$2/package.json"
 }
 old=$space/source-$published
+# While this source still has the number of the last published version, it gets another one here.
+if [ "$version" = "$published" ]; then version=99.0.0; fi
 new=$space/source-$version
 published_source "$published" "$old"
 mkdir "$new"
 git -C "$repository" archive HEAD | tar -C "$new" -x
+sed -i "s/^  \"version\": \".*\",/  \"version\": \"$version\",/" "$new/package.json"
+own_script=yes
 if [ ! -d "$old/server" ]; then
+  own_script=''
   scripts=$space/source-0.10.0
   published_source 0.10.0 "$scripts"
   cp -R "$scripts/server" "$old/"
@@ -47,7 +50,7 @@ server export --plain "$space/export.backup"
 docker start test-mail >/dev/null
 
 how=(--from "$new")
-if [ "$published" = 0.10.0 ]; then
+if [ -n "$own_script" ]; then
   step 'The upgrade as people type it. The new version does not start, and the printed command goes back'
   how=()
   # As GitHub will give the new version. Everything else is downloaded as always.
@@ -89,6 +92,8 @@ if [ "$published" != 0.7.0 ]; then client answer asked-before; client finished a
 client ask asked
 client answer asked
 client finished asked
+client address asked "$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' osedocsign_outside)"
+[ -s "$folder/proxy.env" ] || wrong 'an older server did not get the secret of its Caddy'
 # What the old database has no place for: a backup must hold it from now on.
 cp "$space/key" "$space/first-key"
 product_key 'My product' look:manage
