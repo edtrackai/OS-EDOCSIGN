@@ -18,7 +18,8 @@ account=$(docker compose exec -T app node dist/index.js create-account 'WebKit b
 API_KEY=$(docker compose exec -T app node dist/index.js create-key "$account" 'Browser test' documents:write,documents:read,requests:write,requests:read | node -e 'let s="";process.stdin.on("data",b=>s+=b);process.stdin.on("end",()=>console.log(JSON.parse(s).plaintext))')
 export API_KEY BASE_URL=http://localhost:3000 MAIL_URL=http://localhost:8025
 
-docker run --rm -i --network host \
+# A browser can crash with the small shared memory that Docker gives by default.
+docker run --rm -i --init --ipc=host --network host \
   --mount "type=bind,source=$PWD,target=/app,readonly" --workdir /app \
   --mount "type=bind,source=$browser_dir,target=/browser" \
   -e API_KEY -e BASE_URL -e MAIL_URL node:22-bookworm bash -se <<'CONTAINER'
