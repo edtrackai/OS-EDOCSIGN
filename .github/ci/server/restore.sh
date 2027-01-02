@@ -8,6 +8,7 @@ step 'A document waits for its signature, and a second one was not even sent yet
 client send second
 client finish second
 client send open
+client ask asked
 sleep 3
 docker stop test-mail >/dev/null
 client send waiting
@@ -22,7 +23,7 @@ empty=$space/empty
 mkdir "$empty"
 check() { (cd "$empty" && folder=$empty/none && server --folder "$folder" check-backup "$@"); }
 check "$space/export.backup" --password-file "$space/password" | tee "$space/checked"
-grep -q 'Checked 4 documents, 2 finished requests' "$space/checked"
+grep -q 'Checked 5 documents, 2 finished requests' "$space/checked"
 [ -z "$(docker ps --all --quiet --filter label=osedocsign.check=1)$(docker network ls --quiet --filter label=osedocsign.check=1)" ] || wrong 'the check left something behind'
 echo 'another password' >"$space/wrong-password"
 refuses 'password is wrong' check "$space/export.backup" --password-file "$space/wrong-password"
@@ -74,6 +75,9 @@ server start
 sleep 5
 [ "$(mails)" = "$before" ] || wrong 'an email left after another command'
 server status | grep 'emails\{0,1\}, .* are waiting'
+client answer asked
+grep -q ' and 1 document to finish are waiting' <<<"$(server status 2>&1)" || wrong 'a document with answers that waits to be finished is not counted'
+client status asked completing
 server send-waiting --confirm yes >"$space/refused" 2>&1 && wrong 'it was let go without the right words'
 grep -q 'waiting@example.com' "$space/refused"
 [ "$(mails)" = "$before" ]
@@ -83,6 +87,7 @@ server send-waiting --confirm 'the old server is off'
 client finish waiting
 client finish later
 client finish open
+client finished asked
 client same first
 server export --plain "$space/second.backup"
 server check-backup "$space/second.backup"

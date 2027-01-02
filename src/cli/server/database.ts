@@ -109,8 +109,10 @@ export async function waiting(database?: string): Promise<string[]> {
   return withAdmin(async client => {
     const counts = Object.fromEntries((await client.query<{ kind: string; count: number }>("SELECT data->>'kind' AS kind,count(*)::int AS count FROM esign.jobs WHERE NOT failed GROUP BY 1")).rows
       .map(row => [row.kind, row.count]));
+    // A document is finished by a job of its own kind when signers filled something in.
+    const documents = Object.entries(counts).reduce((sum, [kind, count]) => kind.startsWith('finalise_') ? sum + count : sum, 0);
     const emails = (counts.invite_signer ?? 0) + (counts.notify_outcome ?? 0), events = (counts.deliver_event ?? 0) + (counts.fan_out_event ?? 0);
-    const lines = [`${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(counts.finalise_request ?? 0, 'document')} to finish are waiting.`];
+    const lines = [`${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(documents, 'document')} to finish are waiting.`];
     const people = (await client.query(`SELECT person->>'email' AS email,r.data->'request'->>'title' AS title,j.data->>'kind' AS kind
       FROM esign.jobs j JOIN esign.requests r ON r.account_id=j.account_id AND r.id=j.data->>'requestId'
       CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person

@@ -8,7 +8,7 @@
 - `restore` brings a server back on an empty computer. It sends no emails and webhooks until you say that the old server is off.
 - `upgrade` makes a backup, goes on with the old version when the database could not be changed, and prints the way back when the new one does not start.
 - New option `serve --outgoing-work=hold`: the service answers, and sends and finishes nothing.
-- Installations without the script stay as they are. No migration is needed for this.
+- Installations without the script stay as they are. The database does not change after 0.8.0.
 
 ## 0.9.0
 

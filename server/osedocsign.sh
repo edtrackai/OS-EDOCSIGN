@@ -33,9 +33,18 @@ Options: --folder FOLDER, --answers FILE (install without questions), --confirm 
 TEXT
 }
 
-say() { printf '%s\n' "$*"; }
-warn() { printf '%s\n' "$*" >&2; }
+# Messages name the command as ": osedocsign ...". Each reader gets it as they have to type it.
+say() {
+  local text=$* me=${folder:-}/osedocsign
+  if [ -z "${folder:-}" ] || [ "$(readlink -f /usr/local/bin/osedocsign 2>/dev/null)" = "$me" ]; then me=osedocsign; fi
+  me=": $sudo$me "
+  printf '%s\n' "${text//: osedocsign /$me}"
+}
+warn() { say "$@" >&2; }
 die() { warn "$*"; exit 1; }
+
+sudo=''
+if [ "$(id -u)" = 0 ] && [ -n "${SUDO_USER:-}" ]; then sudo='sudo '; fi
 
 # --- where things are -------------------------------------------------------------------------------------------------
 
@@ -217,6 +226,10 @@ exec bash "$(dirname "$(readlink -f "$0")")/current/server/osedocsign.sh" "$@"
 SCRIPT
   chmod 755 "$folder/.osedocsign"
   mv "$folder/.osedocsign" "$folder/osedocsign"
+  # Short to type, for the installation in the usual place and only when nothing else has the name.
+  if [ "$folder" = /opt/osedocsign ] && [ "$(id -u)" = 0 ] && [ ! -e /usr/local/bin/osedocsign ]; then
+    ln -s "$folder/osedocsign" /usr/local/bin/osedocsign 2>/dev/null || true
+  fi
 }
 
 wait_app() {
@@ -494,7 +507,7 @@ held_note() { if [ "$OSEDOCSIGN_OUTGOING" = hold ]; then warn 'EMAILS AND WEBHOO
 command_install() {
   check_tools
   if installed && [ -L "$folder/current" ] && [ "$(version_of "$folder/current")" != "$version" ]; then
-    die "Version $(version_of "$folder/current") is installed in $folder. To change it: $folder/osedocsign upgrade $version --from $source"
+    die "Version $(version_of "$folder/current") is installed in $folder. To change it: osedocsign upgrade $version --from $source"
   fi
   if [ -n "$answers_file" ]; then answers_file=$(readlink -f "$answers_file"); [ -r "$answers_file" ] || die 'The file with the answers cannot be read.'
   elif [ ! -t 0 ] && ! installed; then die 'Nobody is here to answer the questions. Use --answers FILE, see docs/operators.md.'; fi
@@ -532,26 +545,25 @@ command_install() {
   stop_service
   tools migrate-database
   say 'Starting the service.'
-  start_service || die "The service did not start. After correcting the cause run the installation again: $folder/osedocsign install"
+  start_service || die "The service did not start. After correcting the cause run the installation again: osedocsign install"
   if [ "$OSEDOCSIGN_WAY" = https ]; then
     dns_note
     say 'Waiting for the certificate.'
     wait_reach || die "Everything runs, but $OSEDOCSIGN_ADDRESS cannot be reached yet. Check the DNS record, and that ports 80 and 443 are open from outside.
-Then run: $folder/osedocsign install
-What the certificate part says: $folder/osedocsign logs caddy"
+After that, and as often as you like: osedocsign install
+What the certificate part says: osedocsign logs caddy
+If you mistyped the address, nobody has a link to it yet: remove the installation as docs/operators.md says, and install again."
   else
-    wait_reach || die "Nothing answers on http://127.0.0.1:$OSEDOCSIGN_PORT. See: $folder/osedocsign logs app"
+    wait_reach || die "Nothing answers on http://127.0.0.1:$OSEDOCSIGN_PORT. See: osedocsign logs app"
     proxy_note
   fi
   first_product
   held_note
-  cat <<TEXT
-
+  say "
 The signing service is ready: $OSEDOCSIGN_ADDRESS
-Everything is in $folder, and the command for it is: $folder/osedocsign
-How to put the screens into your software: docs/connect.md
-A backup is made every day in $folder/backups. It is on this computer only. Make one for another computer with: $folder/osedocsign export
-TEXT
+Everything is in $folder. What you can do with it: osedocsign help
+How to put the screens into your software: https://github.com/edtrackai/OS-EDOCSIGN/blob/v$version/docs/connect.md
+A backup is made every day in $folder/backups. It is on this computer only. Make one for another computer with: osedocsign export"
 }
 
 # The key is shown once. If it was cut off before that, nobody has seen the key, and a new one takes its place.
@@ -654,6 +666,8 @@ command_export() {
     [ "$sum" = "$(sha256sum <"$file")" ] || die 'The new file is not the same as the backup.'
   fi
   sync "$target.part"
+  # A file that somebody asked for in a place of their own is theirs to copy.
+  if [ -n "${args[0]:-}" ] && [ -n "$sudo" ]; then chown "$SUDO_UID:$SUDO_GID" "$target.part"; fi
   mv "$target.part" "$target"
   say "Backup for another computer: $target"
   if [ -n "$plain" ]; then warn 'It holds the keys of the service and all documents, without a password. Whoever has this file has everything.'
@@ -963,17 +977,17 @@ go_back() {
   rm -f "$folder/upgrading"
   warn "$2 Starting version $1 again."
   if bash "$folder/versions/$1/server/osedocsign.sh" --folder "$folder" start; then die "Version $1 runs as before. Nothing was changed."; fi
-  die "Version $1 did not start again. See: $folder/versions/$1/server/osedocsign.sh logs app"
+  die "Version $1 did not start again. See: osedocsign logs app"
 }
 
 upgrade_failed() {
   compose stop app || true
   die "Version $version did not start, and the database already belongs to it.
 To try again after correcting the cause:
-  $folder/versions/$version/server/osedocsign.sh upgrade $version
+  ${sudo}bash $folder/versions/$version/server/osedocsign.sh upgrade $version
 To go back to version $1 with the backup that was made before the upgrade:
-  $folder/versions/$1/server/osedocsign.sh restore $folder/backups/$2
-and after that: $folder/osedocsign send-waiting"
+  ${sudo}bash $folder/versions/$1/server/osedocsign.sh restore $folder/backups/$2
+and after that: osedocsign send-waiting"
 }
 
 command_allow() {

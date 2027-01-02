@@ -165,9 +165,10 @@ connection. See `/openapi.json` for the API description.
 
 ## Put it on a server
 
-For a Linux server that has Docker with Compose 2.30 or newer, and nothing else. You need an address such as
+For a Linux server that has [Docker](https://docs.docker.com/engine/install/) with Compose 2.30 or newer, and nothing else. You need an address such as
 `signing.example.com` whose DNS record points at the server, and a mail account that the service may send from.
 Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space to begin with.
+On the server, run:
 
 ```sh
 curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.9.0.tar.gz
@@ -181,10 +182,10 @@ starts the service with its own database and HTTPS certificate, and shows the ke
 what it says and run it again: it goes on with the same keys. After that there is one command for everything:
 
 ```sh
-sudo /opt/osedocsign/osedocsign status
-sudo /opt/osedocsign/osedocsign allow https://app.example.com   # your software may show the screens
-sudo /opt/osedocsign/osedocsign export                          # a backup with a password, for another computer
-sudo /opt/osedocsign/osedocsign upgrade 0.9.1
+sudo osedocsign status
+sudo osedocsign allow https://app.example.com   # your software may show the screens
+sudo osedocsign export signing.backup           # a backup with a password, for another computer
+sudo osedocsign upgrade 0.9.1
 ```
 
 It makes a backup every day, on the same server. **Copy an `export` to another computer regularly:** it holds the documents and

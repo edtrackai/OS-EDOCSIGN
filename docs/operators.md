@@ -11,8 +11,9 @@ and restrict access. Replace the sample IDs and reasons with your own values.
 
 ## A server made with the script
 
-Everything is in one folder, `/opt/osedocsign` unless you chose another one with `--folder`. The command is
-`/opt/osedocsign/osedocsign`, written `osedocsign` below. Run it with `sudo`. Without a command it lists all of them.
+Everything is in one folder, `/opt/osedocsign` unless you chose another one with `--folder`. The command for it is `sudo osedocsign`, and
+without anything behind it, it lists what it can do. With another folder, or if your system does not find it, write the whole path:
+`sudo /opt/osedocsign/osedocsign`.
 
 | In the folder | What it is |
 |---|---|
@@ -28,7 +29,7 @@ The script cannot take over a service that was set up in another way, such as wi
 
 ### Install without questions
 
-Put the answers into a file, one `KEY=value` on a line and without quotes, and keep it private (`chmod 600`):
+Put the answers into a file `answers.env`, one `KEY=value` on a line and without quotes:
 
 ```
 ADDRESS=https://signing.example.com
@@ -43,24 +44,26 @@ TEST_EMAIL=you@example.com
 ```
 
 ```sh
+chmod 600 answers.env
 sudo bash osedocsign-0.9.0/server/osedocsign.sh install --answers answers.env
+rm answers.env
 ```
 
 `OFFICE_FRAME_ORIGINS`, `PRODUCT` and `TEST_EMAIL` can be left out. `WAY=behind` and `LOCAL_PORT=3000` put the service behind a web server
 that this computer has already. It is then reachable only from the computer itself, and the script prints the lines for nginx and Caddy.
-Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence. Delete the file with the
-answers afterwards.
+Use them as they are: the service believes the address in `X-Forwarded-For` and writes it into the evidence.
 
 ### Products, addresses and settings
 
 ```sh
-osedocsign product "My product"                  # a new product and its key, shown once
-osedocsign products                              # all products and keys, without the secrets
-osedocsign new-key "My product"                  # one more key that reaches the same customers
-osedocsign new-key "My product" --replace        # the same, and its earlier keys end
-osedocsign revoke KEY_ID
-osedocsign allow https://app.example.com         # this website may show the signing screens
-osedocsign apply                                 # after you changed settings/service.env
+sudo osedocsign product "My product"                  # a new product and its key, shown once
+sudo osedocsign products                              # all products and keys, without the secrets
+sudo osedocsign new-key "My product"                  # one more key that reaches the same customers
+sudo osedocsign new-key "My product" --replace        # the same, and its earlier keys end
+sudo osedocsign revoke KEY_ID                         # end one key, with the id that products shows
+sudo osedocsign allow https://app.example.com         # this website may show the signing screens
+sudo nano /opt/osedocsign/settings/service.env        # the mail account and everything else
+sudo osedocsign apply                                 # use what you changed there
 ```
 
 `apply` checks the settings first. If they are wrong, the service goes on with the ones from before. The address of the service cannot
@@ -68,34 +71,38 @@ change, because it is in every link that was sent. Do not change the keys here, 
 [Proof verification and key changes](#proof-verification-and-key-changes).
 
 To put a [digital signature into the finished PDFs](#a-digital-signature-inside-the-finished-pdfs), write the settings that are described
-there into `settings/service.env` instead of `.env`, one `KEY=value` on a line, and run `osedocsign apply`. They are in every
+there into `settings/service.env` instead of `.env`, one `KEY=value` on a line, and run `sudo osedocsign apply`. They are in every
 backup, and so is the key when it is in `PDF_SIGNING_KEY`. An adapter for an outside signer goes into `compose.override.yaml`, as described [below](#several-installations-and-additions-of-your-own).
 If the certificate has ended when you restore an old backup, put in a new one as described there.
 
 ### Backups
 
 A backup holds the whole database, the settings and the keys. It is made in one moment while the service runs, and read again before it gets
-its name. One is made every day after 02:00 UTC, and `osedocsign status` shows the last good one and the last problem. They are on the same disk as
+its name. One is made every day after 02:00 UTC, and `sudo osedocsign status` shows the last good one and the last problem. They are on the same disk as
 the service, so they do not help when the computer is lost.
 
 ```sh
-osedocsign export                                # asks for a password of at least 12 characters
-osedocsign export /media/disk/signing.backup --password-file password.txt
-osedocsign check-backup FILE
+sudo osedocsign backup                                # one more now, in /opt/osedocsign/backups
+sudo osedocsign export signing.backup                 # for another computer, into the folder that you are in
+sudo osedocsign check-backup signing.backup
 ```
 
-Copy the exported file to another computer and keep its password somewhere else. **Nobody can open it without the password.** `--plain` leaves the
+`export` asks for a password of at least 12 characters, or reads it from the first line of a file: `--password-file FILE`. Copy the file to another
+computer, for example by running `scp you@signing.example.com:signing.backup .` there, and keep the password somewhere else.
+**Nobody can open it without the password.** `--plain` leaves the
 password out; whoever has such a file has everything. `check-backup` restores a file into a throwaway database, compares every document with its hash and
-its proof, and writes to nobody. It also works on another computer that has Docker and the downloaded program.
+its proof, and writes to nobody. On another computer that has Docker and the downloaded program it is
+`sudo bash osedocsign-0.9.0/server/osedocsign.sh check-backup signing.backup`.
 
 Making an export needs free space for about twice the size of the database.
 
 ### Restore on an empty server
 
-Download the same version or a newer one, as for an installation, point the DNS record at the new server, and run:
+Download the same version or a newer one [as for an installation](../README.md#put-it-on-a-server), copy the exported file to the new server,
+point the DNS record at it, and run:
 
 ```sh
-sudo bash osedocsign-0.9.0/server/osedocsign.sh restore FILE
+sudo bash osedocsign-0.9.0/server/osedocsign.sh restore signing.backup
 ```
 
 The address, the keys and all documents are as they were when the backup was made. Links that people received before still work.
@@ -105,7 +112,7 @@ Add `--way behind --port 3000` or `--way https` if the new server is set up diff
 otherwise get everything twice, and there would be two different states of the same documents. Make sure that the old server is off for good and run:
 
 ```sh
-osedocsign send-waiting
+sudo osedocsign send-waiting
 ```
 
 Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
@@ -117,42 +124,49 @@ notes and remove them again.
 
 ### Go back to a backup on the same server
 
-`osedocsign restore FILE` restores beside the database that is in use, checks the result, and then shows what would be missing and which revoked keys,
+`sudo ls /opt/osedocsign/backups` shows the backups, and `sudo osedocsign restore /opt/osedocsign/backups/NAME` restores one of them, or an exported file, beside the database that is in use, checks the result, and then shows what would be missing and which revoked keys,
 deleted webhooks and erased documents would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
 `send-waiting`.
 
-The database from before is not deleted. `osedocsign use-old` lists the ones that were put aside, `use-old NAME` uses one again, and `delete-old NAME` deletes it. If
+The database from before is not deleted. `sudo osedocsign use-old` lists the ones that were put aside, `use-old NAME` uses one again, and `delete-old NAME` deletes it. If
 documents were erased for a person who asked for it, they are also in the database that was put aside: delete that one too.
 
 ### Upgrade and going back
 
 ```sh
-osedocsign upgrade 0.9.1
+sudo osedocsign upgrade 0.9.1
 ```
 
 Read the [changelog](../CHANGELOG.md) first. The script downloads the version and builds it while the service still runs, and looks for repairs of PostgreSQL 16 and Caddy 2. Then it stops the service, makes a backup,
 brings the database to the new version and starts it. This takes a minute or so, longer with a large database. If something fails before the database changed, the old version goes
 on by itself. If it fails later, the script prints the exact command that goes back with the backup it just made. If the upgrade is cut off, run the same command again.
 
-An older version cannot be installed over a newer one. To go back later, use the same way: the script in `versions/OLD-VERSION/server/osedocsign.sh` restores
-the backup named `before-upgrade-from-OLD-VERSION-...`. What was signed after the upgrade is then missing.
+An older version cannot be installed over a newer one. To go back later, the script of the old version restores the backup that was made before the
+upgrade. What was signed after the upgrade is then missing. To go back to 0.9.0, for example, with the name that the first command shows:
+
+```sh
+sudo ls /opt/osedocsign/backups
+sudo bash /opt/osedocsign/versions/0.9.0/server/osedocsign.sh restore /opt/osedocsign/backups/before-upgrade-from-0.9.0-TIME.backup
+sudo osedocsign send-waiting
+```
 
 The programs and images of earlier versions stay. When you are sure that you do not need one any more:
-`docker image rm osedocsign:0.9.0` and delete its folder in `versions/`.
+`sudo docker image rm osedocsign:0.9.0` and delete its folder in `versions/`.
 
 To install a version that you downloaded yourself, add `--from FOLDER`.
 
 ### Failed jobs and deletion
 
 ```sh
-osedocsign operator retry-failed
-osedocsign operator end-failed ACCOUNT_ID REQUEST_ID "Reason"
-osedocsign operator delete-request ACCOUNT_ID REQUEST_ID "Reason"
-osedocsign operator delete-document ACCOUNT_ID DOCUMENT_ID "Reason"
-osedocsign operator reissue-links
+sudo osedocsign operator retry-failed
+sudo osedocsign operator end-failed ACCOUNT_ID REQUEST_ID "Reason"
+sudo osedocsign operator delete-request ACCOUNT_ID REQUEST_ID "Reason"
+sudo osedocsign operator delete-document ACCOUNT_ID DOCUMENT_ID "Reason"
+sudo osedocsign operator reissue-links
 ```
 
-They are explained below. The script stops and starts the service for the ones that need it. A deleted document stays in the backups that were made before, for up to
+`ACCOUNT_ID` and the ID of the request are on each certificate, and your software gets them from the API. [Later in this guide](#failed-jobs) is what
+each of them does. The script stops and starts the service for the ones that need it. A deleted document stays in the backups that were made before, for up to
 14 days in the daily ones and for good in the ones that you made.
 
 ### Several installations, and additions of your own
@@ -177,12 +191,13 @@ services:
 ```
 
 These files of your own are not in the backups of the service. Keep copies of them. When the service has restarted by itself after a crash, this container
-does not reach it any more until you run `osedocsign stop` and `osedocsign start`.
+does not reach it any more until you run `sudo osedocsign stop` and `sudo osedocsign start`.
 
 ### When something does not work
 
-`osedocsign status` comes first, then `osedocsign logs`, or `logs caddy` for the certificate. The certificate needs a DNS record that
-leads to this server and the ports 80 and 443 open from outside. `osedocsign stop` and `start` turn the service off and on. After a restart of
+`sudo osedocsign status` comes first, then `sudo osedocsign logs`, or `logs caddy` for the certificate. The certificate needs a DNS record that
+leads to this server and the ports 80 and 443 open from outside. When you have put that right, `sudo osedocsign install` goes on where it stopped.
+If you mistyped the address itself, nobody has a link to it yet: remove the installation as below and install again. `sudo osedocsign stop` and `start` turn the service off and on. After a restart of
 the computer it starts by itself.
 
 ### Remove an installation
@@ -190,11 +205,12 @@ the computer it starts by itself.
 This deletes all documents and keys for good. Make an export first if you may need them.
 
 ```sh
-osedocsign stop
-docker ps --all --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker rm
-docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker volume rm
-docker network ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs docker network rm
-sudo rm -r /opt/osedocsign
+sudo osedocsign stop
+sudo docker ps --all --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker rm
+sudo docker volume ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker volume rm
+sudo docker network ls --quiet --filter label=com.docker.compose.project=osedocsign | xargs -r sudo docker network rm
+sudo docker image ls --format '{{.Repository}}:{{.Tag}}' osedocsign | xargs -r sudo docker image rm
+sudo rm -rf /opt/osedocsign /usr/local/bin/osedocsign
 ```
 
 ## Start, stop and commands
@@ -543,7 +559,7 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and version 0.8.0 uses version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and versions 0.8.0 and 0.9.0 use version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier

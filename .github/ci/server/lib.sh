@@ -78,7 +78,7 @@ for name in node pnpm npm jq openssl psql pg_dump python3 python perl; do
   chmod 755 "$space/tools/$name"
 done
 server() { PATH="$space/tools:$PATH" bash "${script:-$folder/osedocsign}" "$@" </dev/null > >(tee -a "$output") 2> >(tee -a "$output" >&2); }
-first() { script=$repository/server/osedocsign.sh server --folder "$folder" "$@"; }
+first() { script=${first_source:-$repository}/server/osedocsign.sh server --folder "$folder" "$@"; }
 # Runs a command that must fail, and must say why.
 refuses() {
   local expected=$1 said

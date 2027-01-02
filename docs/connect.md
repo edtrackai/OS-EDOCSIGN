@@ -13,11 +13,12 @@ There is a [working example](../examples/connect): one small server, one page an
 Run one copy of the service for each product ([Running it](../README.md#running-it)), on its own address.
 Use an address under the same domain as your software, for example `signing.example.com` for `app.example.com`.
 
-On a server that was [set up with the script](../README.md#put-it-on-a-server) two commands do this step, and the second one shows the key:
+On a server that was [set up with the script](../README.md#put-it-on-a-server) two commands do this step. The second one shows the key;
+leave it out if you named your software while installing, because you have its key already:
 
 ```sh
-sudo /opt/osedocsign/osedocsign allow https://app.example.com
-sudo /opt/osedocsign/osedocsign product "My product"
+sudo osedocsign allow https://app.example.com
+sudo osedocsign product "My product"
 ```
 
 Otherwise do it as follows. Say which address may show the screens. Without this setting no other website can.

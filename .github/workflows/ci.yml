@@ -537,11 +537,11 @@ jobs:
   server:
     name: server ${{ matrix.scenario }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        scenario: [install, questions, certificate, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, faults,
+        scenario: [install, questions, certificate, oldest-compose, restore, restore-live, old-server, behind-nginx, upgrade, from-0.7, faults, first-hour,
           cut-off install before, cut-off install after, cut-off restore before, cut-off restore after,
           cut-off restore-empty before, cut-off restore-empty after, cut-off upgrade before, cut-off upgrade after]
     env:

@@ -33,13 +33,15 @@ async function invitation(id) {
     }
   }
 }
-async function send() {
+async function send(asks) {
   await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
   const pdf = await PDFDocument.create();
   pdf.addPage().drawText('Document ' + name);
   const document = await client.uploadPdf(await pdf.save(), name + '.pdf');
   return client.createRequest({ documentId: document.id, title: 'Document ' + name, senderName: 'Sender',
-    signers: [{ key: 'one', name: 'Signer', email: `${name}@example.com` }], senderConfirmation: { version: '2026-12-31.v1', accepted: true, confirmedBy: 'Sender' } });
+    signers: [{ key: 'one', name: 'Signer', email: `${name}@example.com` }], senderConfirmation: { version: '2026-12-31.v1', accepted: true, confirmedBy: 'Sender' },
+    ...(asks ? { placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 1, x: 50, y: 600, width: 180, height: 50 }],
+      inputs: [{ signer: 'one', key: 'plate', label: 'Number plate', kind: 'text', boxes: [{ page: 1, x: 50, y: 400, width: 200, height: 20 }] }] } } : {}) });
 }
 async function files(id) {
   const request = await client.getRequest(id);
@@ -72,6 +74,28 @@ switch (command) {
     const { id } = await send();
     await writeFile(file, JSON.stringify({ id }));
     console.log(`sent ${name}`);
+    break;
+  }
+  // A document in which the signer fills something in. It is signed, and may have to wait for the finished files.
+  case 'ask': {
+    const { id } = await send(true);
+    await writeFile(file, JSON.stringify({ id, link: await until('the invitation', () => invitation(id)) }));
+    console.log(`asked ${name}`);
+    break;
+  }
+  case 'answer': {
+    const { id, link } = JSON.parse(await readFile(file, 'utf8'));
+    await signFromLink(link, undefined, { answers: { plate: 'AB12 CDE' } });
+    await writeFile(file, JSON.stringify({ id }));
+    console.log(`answered ${name}`);
+    break;
+  }
+  case 'finished': {
+    const { id } = JSON.parse(await readFile(file, 'utf8'));
+    await until('the finished files', async () => (await client.getRequest(id)).status === 'completed');
+    assert.deepEqual((await client.getRequest(id)).signers[0].answers, { plate: 'AB12 CDE' });
+    await writeFile(file, JSON.stringify({ id, ...await files(id) }));
+    console.log(`finished ${name}`);
     break;
   }
   case 'finish': {
