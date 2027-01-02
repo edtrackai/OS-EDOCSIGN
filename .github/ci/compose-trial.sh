@@ -102,6 +102,7 @@ awk '/^```/ { if (code && index(all, "git pull")) { printf "%s", all; exit } cod
 email_arrives 'the update in the README'
 
 step 'A second trial: both ports are taken'
+grep -x "COMPOSE_PROJECT_NAME=$(docker compose config --format json | jq -r .name)" .env || wrong 'the first trial does not know its name'
 trial=$PWD
 git worktree add --quiet --detach "$space/second" HEAD
 cd "$space/second"
