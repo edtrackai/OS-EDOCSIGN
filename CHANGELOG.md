@@ -2,13 +2,20 @@
 
 ## 0.12.0
 
+- **Security: upgrade if anybody else has an account on the server.** In 0.10.0, 0.11.0 and every container from before, the service ran with the user number 1000. On Ubuntu and Debian that is the first person who got an account, and a program of that person could read the keys and passwords of the running service, without `sudo`. It now runs with the number 61071, which nobody gets by itself, and the database refuses programs that only share its number. [When somebody may have read the keys](docs/operators.md#when-somebody-may-have-read-the-keys) says who is concerned, what to change then, and what stops working.
+- `osedocsign new-passwords` replaces the passwords of the database.
+- A file that you give the service in `compose.override.yaml` must be readable for the new number. Inside `/opt/osedocsign` the script takes care of that. For one from elsewhere the upgrade stops before the old version does, and prints the command.
+- On a server made with the script, the service believes the internet address of a signer only when it comes from its own Caddy. Before, a user or container of the same server could choose the address that goes into the evidence. For your own proxy there is the new setting `PROXY_SECRET`.
+- The backup in `compose.production.example.yaml` no longer shows the database password in the list of running programs.
+- A restore over a database from before 0.11.0 works, and `send-waiting` leaves out reminders that can no longer go out.
 - Files to copy for Node, PHP and Python in `connect/`. They make links for your people, store PDFs, send without the screens, fetch the finished files, cancel, and read webhooks, with the same calls in each language and without any package.
 - Each of them registers a webhook for every customer by itself when you give it an address and a place for the secrets.
 - A small example program for each of the three languages. The guide "Connect your software" shows their code, and they are tested with every change.
 - The same list of cases proves the three files against the real service, each with the oldest version of the language that is still supported and the newest. It is in `connect/cases.json`, also for somebody who writes a file for another language.
-- Nothing changes in the service, and no migration is needed when you come from 0.11.0. Keys and software that work now go on working.
+- Nothing changes in the HTTP API, and no migration is needed when you come from 0.11.0. Keys and software that work now go on working.
 - The example program now prints an address with a key in it, and only that address opens it. Nobody who finds the program from outside gets a link to the signing screens.
 - `examples/connect/server.mjs` no longer exports `officeLink`. Use `link` from `connect/node/osedocsign.mjs`.
+- The first page shows what the screens look like, and says in three steps how to begin. There are forms for faults and ideas.
 
 ## 0.11.0
 
