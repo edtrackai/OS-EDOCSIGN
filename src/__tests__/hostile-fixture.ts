@@ -4,9 +4,9 @@ import { expect } from 'vitest';
 import pg from 'pg';
 import { integration, until } from './integration-fixture.js';
 import { openapi } from '../http/openapi.js';
-import { signFromLink } from '../../examples/outside-client/client.mjs';
+import { createClient, signFromLink } from '../../examples/outside-client/client.mjs';
 import {
-  API_ROUTES, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION,
+  API_ROUTES, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION,
   SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, SigningOutcomeSchema, ProofSchema, type ErrorCode,
 } from '../contract/index.js';
 
@@ -60,18 +60,31 @@ export function spoil(g: Generator, value: unknown): unknown {
 interface Answer { status: number; text: string; type: string; headers: NodeJS.Dict<string | string[]> }
 const MARKER = 'private-to-the-other-account-' + randomBytes(6).toString('hex');
 
-export async function hostileService() {
+/** With `product`, both sides are customers of two different products that use the same reference for them. */
+export async function hostileService(product = false) {
   const f = await integration();
   f.config.trustProxy = 1;
   const service = await f.start();
   const addWebhook = async (side: { client: { addWebhook(url: string, events: string[]): Promise<unknown> } }) =>
     (await side.client.addWebhook('https://example.com/hook', ['request.completed']) as { id: string }).id;
-  const own = await f.account(service), other = await f.account(service);
+  const REFERENCE = 'customer-1';
+  async function productKey() {
+    const account = await service.keys.createAccount('A product');
+    return (await service.keys.createKey({ accountId: account.id, label: 'Product', scopes: [...ApiScopeSchema.options], expiresAt: null })).plaintext;
+  }
+  async function side() {
+    if (!product) return { ...await f.account(service), account: undefined, product: await productKey() };
+    const key = await productKey();
+    const { id } = await createClient({ baseUrl: f.config.baseUrl, apiKey: key }).saveAccount(REFERENCE, 'Customer');
+    return { accountId: id, apiKey: key, client: createClient({ baseUrl: f.config.baseUrl, apiKey: key, account: REFERENCE }), account: REFERENCE, product: key };
+  }
+  const own = await side(), other = await side();
+  const as = (which: typeof own): Record<string, string> => ({ authorization: 'Bearer ' + which.apiKey, ...(which.account === undefined ? {} : { 'x-signing-account': which.account }) });
   const admin = new pg.Client({ connectionString: f.db.adminUrl });
   await admin.connect();
   const agent = new Agent({ keepAlive: true, maxSockets: 12 });
   const documented = openapi().paths as unknown as Record<string, Record<string, { responses: Record<string, unknown> }>>;
-  const secrets = [own.apiKey, other.apiKey];
+  const secrets = [own.apiKey, other.apiKey, own.product, other.product];
   const seen = new Map<string, Map<number, number>>();
 
   const forgetLimits = () => admin.query('DELETE FROM esign.rate_limits');
@@ -125,8 +138,8 @@ export async function hostileService() {
     });
   }
 
-  async function listWebhooks(apiKey: string) {
-    const answer = await call('GET', '/v1/webhook-endpoints', { authorization: 'Bearer ' + apiKey });
+  async function listWebhooks(which: typeof own) {
+    const answer = await call('GET', '/v1/webhook-endpoints', as(which));
     const body = JSON.parse(answer.text) as { data: { id: string }[] } | { id: string }[];
     return Array.isArray(body) ? body : body.data;
   }
@@ -161,6 +174,7 @@ export async function hostileService() {
       if (['createRequest', 'getRequest', 'replacePlacement', 'sendRequest', 'resendRequest', 'voidRequest'].includes(route.name))
         SignatureRequestSchema.parse(body);
       if (['openPlacement','savePlacement','keepPlacement'].includes(route.name)) PlacementViewSchema.parse(body);
+      if (route.name==='saveAccount') CustomerAccountSchema.parse(body);
       if (route.name==='openSigning') SigningViewSchema.parse(body);
       if (route.name==='signingOutcome') SigningOutcomeSchema.parse(body);
       if (route.name==='openFiles') FilesViewSchema.parse(body);
@@ -179,8 +193,8 @@ export async function hostileService() {
     const logs = f.logs.join('\n');
     for (const secret of secrets) expect(logs.includes(secret), 'a secret is in the log').toBe(false);
   }
-  return { f, service, own, other, prepare, addWebhook, keepPrivate: (secret: string) => { secrets.push(secret); },
-    clearWebhooks: async () => { for (const side of [own, other]) for (const { id } of (await listWebhooks(side.apiKey))) await call('DELETE', '/v1/webhook-endpoints/' + id, { authorization: 'Bearer ' + side.apiKey }); },
+  return { f, service, own, other, as, prepare, addWebhook, keepPrivate: (secret: string) => { secrets.push(secret); },
+    clearWebhooks: async () => { for (const side of [own, other]) for (const { id } of (await listWebhooks(side))) await call('DELETE', '/v1/webhook-endpoints/' + id, as(side)); },
     call, check, seen, forgetLimits, stillWorks, marker: MARKER,
     async close() { agent.destroy(); await admin.end(); await f.close(); } };
 }
@@ -195,6 +209,7 @@ function validBody(name: string, side: Prepared): unknown {
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
     case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
+    case 'saveAccount': return { name: 'Customer Ltd' };
     case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' } };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
@@ -216,9 +231,9 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
     const placement=route.name==='replacePlacement'||route.path.includes('/place');
     const files=route.path.includes('/files');
     const path=route.path.replace(':requestId',placement?own.draft:files?own.completed:own.sent).replace(':file','proof');
-    const token=kind==='api'?s.own.apiKey:placement?own.tokens.place:files?own.tokens.files:own.tokens.sign;
+    const token=placement?own.tokens.place:files?own.tokens.files:own.tokens.sign;
     const body=validBody(route.name,own);
-    const answer=await s.call(route.method,path,{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'})},body===undefined?undefined:JSON.stringify(body));
+    const answer=await s.call(route.method,path,{...(kind==='api'?s.as(s.own):{authorization:'Bearer '+token}),...(body===undefined?{}:{'content-type':'application/json'})},body===undefined?undefined:JSON.stringify(body));
     s.check(answer,'seed '+seed+' valid '+route.name,route);
     expect(answer.status).toBe(route.name==='submitSignature'?204:200);
   }
@@ -228,12 +243,12 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       signers:[{key:'one',name:'Signer',email:'void@example.com',order:1}],
       senderConfirmation:{version:SENDER_CONFIRMATION.version,accepted:true,confirmedBy:'Sender'},
     });
-    for(const name of ['uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
+    for(const name of ['uploadDocument','getDocument','createRequest','listRequests','getRequest','createPlacementSession','sendRequest','resendRequest','voidRequest','listEvidence','readFile','saveAccount','createOfficeSession','endOfficeSessions','createWebhookEndpoint','listWebhookEndpoints','rotateWebhookSecret','deleteWebhookEndpoint']){
       const route=routes.find(r=>r.name===name)!;
       const requestId=name==='voidRequest'?draft.id:name==='readFile'?own.completed:own.draft;
-      const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint);
+      const path=route.path.replace(':documentId',own.documentId).replace(':requestId',requestId).replace(':file','proof').replace(':endpointId',own.endpoint).replace(':accountReference','customer-2');
       const body=name==='uploadDocument'?s.f.bytes:validBody(name,own);
-      const headers:Record<string,string>={authorization:'Bearer '+s.own.apiKey,'idempotency-key':'valid-'+name};
+      const headers:Record<string,string>={...(name==='saveAccount'?{authorization:'Bearer '+s.own.product}:s.as(s.own)),'idempotency-key':'valid-'+name};
       if(body!==undefined)headers['content-type']=name==='uploadDocument'?'application/pdf':'application/json';
       const answer=await s.call(route.method,path,headers,body===undefined?undefined:name==='uploadDocument'?body as Uint8Array:JSON.stringify(body));
       s.check(answer,'seed '+seed+' valid '+name,route);
@@ -255,14 +270,17 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
     const id = (good: string) => g.chance(0.85) ? good : encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?')) || '-';
     const place = route.path.includes('/place') || route.name === 'replacePlacement' || route.name === 'sendRequest' || route.name === 'createPlacementSession';
     let path = route.path.replace(':documentId', () => id(side.documentId)).replace(':requestId', () => id(route.name==='decline'?side.decline:route.name==='openFiles'||route.name==='readSignedFile'||route.name==='readFile'?side.completed:place !== g.chance(0.15) ? side.draft : side.sent))
-      .replace(':file', () => id(g.pick(route.name==='readSignedFile'?['sealed','certificate','proof']:['original','presented','sealed','certificate','proof']))).replace(':endpointId', () => id(side.endpoint));
+      .replace(':file', () => id(g.pick(route.name==='readSignedFile'?['sealed','certificate','proof']:['original','presented','sealed','certificate','proof']))).replace(':endpointId', () => id(side.endpoint)).replace(':accountReference', () => id('customer-' + g.int(5)));
     if (g.chance(0.02)) path = path.replace(/[^/]*$/, g.pick(['%', '%ff', '%c0%af', '..%2f..', '%00']));
     if (route.name === 'listRequests' && g.chance(0.8)) path += '?' + g.pick(['limit', 'cursor', 'status', 'x']) + '=' + encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?'));
     else if (route.name === 'uploadDocument' && g.chance(0.8)) path += '?filename=' + encodeURIComponent(g.pick(STRANGE_TEXTS).slice(0, 1000).replace(/[\ud800-\udfff]/g, '?'));
     else if (g.chance(0.05)) path += g.pick(['?a=1', '?a[b]=1', '?a=1&a=2', '?__proto__[x]=1', '?', '?%']);
-    const token = kind === 'api' ? s.own.apiKey : route.name==='decline'?own.tokens.decline:route.path.includes('/place') ? own.tokens.place : route.path.includes('/files')?own.tokens.files:own.tokens.sign;
+    const token = kind === 'api' ? route.name === 'saveAccount' ? s.own.product : s.own.apiKey : route.name==='decline'?own.tokens.decline:route.path.includes('/place') ? own.tokens.place : route.path.includes('/files')?own.tokens.files:own.tokens.sign;
     const headers: Record<string, string> = { 'x-forwarded-for': [1, 2, 3, 4].map(() => 1 + g.int(250)).join('.') };
     if (!g.chance(0.03)) headers.authorization = g.chance(0.94) ? 'Bearer ' + token : g.pick(['Bearer', 'Basic YTpi', 'bearer  ' + token, 'Bearer esk_' + 'a'.repeat(43), 'Bearer ' + 'a'.repeat(6000)]);
+    // Nothing in this header may reach the other product, which uses the same reference.
+    if (kind === 'api' && g.chance(0.08)) { if (g.chance(0.7)) headers['x-signing-account'] = g.pick([...STRANGE_TEXTS, 'customer-1', 'customer-1, customer-1', s.other.accountId, s.own.accountId]).slice(0, 300).replace(/[^ -~]/g, '?'); }
+    else if (kind === 'api' && route.name !== 'saveAccount' && s.own.account !== undefined) headers['x-signing-account'] = s.own.account;
     if (!g.chance(0.05)) headers['idempotency-key'] = g.chance(0.9) ? 'k' + g.int(1e9) : g.pick(['same', ' ', 'a'.repeat(201), 'a b', '~'.repeat(200)]);
     let body: string | Uint8Array | undefined;
     if (route.name === 'uploadDocument') {

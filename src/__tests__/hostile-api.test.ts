@@ -8,7 +8,8 @@ if(!Number.isSafeInteger(seed)||!Number.isSafeInteger(count)||count<1||count>300
 
 it.skipIf(!databaseUrl)('answers every generated api request as documented and keeps working', async () => {
   console.log('Generated requests', JSON.stringify({seed,count,kind:'api'}));
-  const service = await hostileService();
+  // Most runs use the key of a whole product, the others a key of one account.
+  const service = await hostileService(seed%4===3);
   try {
     await bombard(service, 'api', seed, count);
     await service.stillWorks();

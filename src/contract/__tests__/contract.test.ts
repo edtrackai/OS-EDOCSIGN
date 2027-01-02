@@ -113,7 +113,7 @@ describe('routes', () => {
     const signatures = routes.map((route) => `${route.method} ${route.path}`);
     expect(new Set(signatures).size).toBe(signatures.length);
     const parameters = new Set(routes.flatMap((route) => [...route.path.matchAll(/:(\w+)/g)].map((match) => match[1])));
-    expect([...parameters].sort()).toEqual([...Object.keys(PATH_ID_KINDS), 'file'].sort());
+    expect([...parameters].sort()).toEqual([...Object.keys(PATH_ID_KINDS), 'accountReference', 'file'].sort());
   });
 
   it('keep the link token out of the part of the address a server sees', () => {
