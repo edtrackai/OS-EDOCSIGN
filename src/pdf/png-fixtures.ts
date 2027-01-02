@@ -107,3 +107,9 @@ export async function checkFormats(colour: number, depths: number[]) {
     } else expect(mask).toBeUndefined();
   }
 }
+
+/** A picture with 8 bits for each of red, green, blue and how opaque it is. */
+export function drawPng(width: number, height: number, colour: (x: number, y: number) => readonly [number, number, number, number]): Buffer {
+  const rows = Array.from({ length: height }, (_, y) => Buffer.from([0, ...Array.from({ length: width }, (_, x) => colour(x, y)).flat()]));
+  return assemble(header(6, 8, width, height), chunk('IDAT', deflateSync(Buffer.concat(rows))), end);
+}

@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
 import { assertBlanks, assertValueFormats, filledIn, formatValue, layoutAnswers, layoutValues, proposeInitials, type FilledIn } from './blanks.js';
 import { createHash } from 'node:crypto';
-import { EsignError, FIELD_BOX_PT, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+import { EsignError, FIELD_BOX_PT, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type RedrawnLogo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
 const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
@@ -13,9 +13,12 @@ const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
 // A single process-wide queue bounds the combined memory of PDF jobs.
 const pdfQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 2, capacity: Infinity };
 const imageQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 1, capacity: 8 };
+/** Logos come from other software and can wait. In a queue of their own they never hold up a signature. */
+const logoQueue = { active: 0, waiting: [] as (() => void)[], concurrency: 1, capacity: 4 };
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 let activeJobs = 0, contentionEpoch = 0;
 const inspectionHeadroom = 512 * 1024 * 1024;
+const logoTooLarge = () => new EsignError('invalid_request', {issues:[{path:'logo',message:`Use a PNG picture of at most ${LIMITS.logoBytes / 1000} kB.`}]});
 const complexDocument = () => new EsignError('document_unreadable', {issues:[{path:'document',message:'This PDF is too complex to inspect. Print it to a new PDF or split it into smaller documents.'}]});
 export const DRAWN_SIGNATURE_LIMITS = { ...drawnSignatureLimits, minimumBoxPt:LIMITS.signatureBoxMinPt } as const;
 export function formatDate(instant: string): string {
@@ -35,13 +38,14 @@ export function formatName(name: string): string {
 /** All that the worker learns about the digital signature. It reads files from strangers, so it never gets a key. */
 interface SigningPlace { reservedBytes: number; signedAt: string; certificate: SigningCertificate }
 type WorkerInput = SealInput & { filledIn?: FilledIn; signing?: SigningPlace; sealedSha256?: string } | { presentedSha256: string; lines: PrintedLine[] } | { presentedSha256: string; pages: PageInfo[]; boxes: BlankBox[] };
-function run<T>(operation: 'inspect' | 'seal' | 'certificate' | 'signature_image' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
+function run<T>(operation: 'inspect' | 'seal' | 'certificate' | 'signature_image' | 'logo' | 'fill' | 'words', bytes: Uint8Array, input?: WorkerInput): Promise<T> {
   const image = operation === 'signature_image';
-  const queue = image ? imageQueue : pdfQueue;
+  const queue = image ? imageQueue : operation === 'logo' ? logoQueue : pdfQueue;
   if (queue.waiting.length >= queue.capacity) return Promise.reject(new EsignError('unavailable'));
   const maximum = image ? LIMITS.signatureImageChars : operation === 'inspect' ? LIMITS.documentBytes : LIMITS.presentedBytes;
   if (!(bytes instanceof Uint8Array)) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_unreadable', image ? {issues:[{path:'signature.imagePng',message:'Submit a PNG image or draw your signature again.'}]} : undefined));
   if (bytes.byteLength > maximum) return Promise.reject(new EsignError(image ? 'invalid_request' : 'document_too_large', image ? {issues:[{path:'signature.imagePng',message:'Draw a smaller signature image and try again.'}]} : undefined));
+  if (operation === 'logo' && bytes.byteLength > LIMITS.logoBytes) return Promise.reject(logoTooLarge());
   const resourceError = () => new EsignError('unavailable');
   return new Promise((resolve, reject) => {
     const start = () => {
@@ -65,7 +69,7 @@ function run<T>(operation: 'inspect' | 'seal' | 'certificate' | 'signature_image
       }
       let finished = false;
       // The combined load took under 7 seconds to inspect and 18 seconds to seal.
-      const deadline = heavy ? 45000 : 15000;
+      const deadline = heavy ? 45000 : operation === 'logo' ? 5000 : 15000;
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
@@ -150,6 +154,9 @@ export function createPdfEngine(): PdfEngine {
     assertPlacement,
     async assertSignatureImage(png) {
       await run<void>('signature_image', png);
+    },
+    async redrawLogo(png) {
+      return run<RedrawnLogo>('logo', png);
     },
     assertTypedSignature(name, boxes) {
       if (!typedSignatureSupported(name, supported)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'Type a name using supported letters without symbols, or draw your signature.'}]});

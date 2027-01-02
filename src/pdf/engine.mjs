@@ -652,7 +652,7 @@ async function present(pdf, geometries) {
   return { pages, presented, presentedSha256: hash(presented) };
 }
 
-const invalidImage = () => refuse(operation === 'signature_image' ? 'invalid_request' : 'document_unreadable');
+const invalidImage = () => refuse(['signature_image', 'logo'].includes(operation) ? 'invalid_request' : 'document_unreadable');
 const adam7 = [[0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2]];
 
 function pngHeader(png) {
@@ -755,15 +755,10 @@ function sample(row, index, depth) {
 
 // Decode bounded scanlines once. In particular, transparency comparisons for 16-bit
 // samples must happen before downsampling to the 8-bit channels used by the PDF.
-function decodeSignature(value) {
-  if (!(value instanceof Uint8Array) || value.length > limits.signatureImageChars) invalidImage();
-  const png = Buffer.from(value);
-  const header = pngHeader(png);
-  const { width, height, depth, colour, channels, passes } = header;
+function eachPixel(png, header, visit) {
+  const { width, depth, colour, channels, passes } = header;
   const { raw, palette, transparency } = pngChunks(png, header);
-  const rgbChannel = new Uint8Array(width * height * 3), alphaChannel = new Uint8Array(width * height);
-  let offset = 0, totalStrength = 0, darkPixels = 0, minX = width, minY = height, maxX = -1, maxY = -1;
-  const penLuminance = 0.2126 * 70 + 0.7152 * 110 + 0.0722 * 220;
+  let offset = 0;
   const max = 2 ** depth - 1, distance = Math.ceil(channels * depth / 8);
   const toByte = depth === 8 ? n => n : n => Math.round(n * 255 / max);
   const transparentSamples = transparency && colour !== 3 ? Array.from({length:channels}, (_, i) => transparency.readUInt16BE(i*2)) : [];
@@ -792,20 +787,32 @@ function decodeSignature(value) {
           if (colour === 6) a = toByte(sample(row, i+3, depth));
           else if (first === transparentSamples[0] && green === transparentSamples[1] && blue === transparentSamples[2]) a = 0;
         }
-        const pixel = (pass.y + y * pass.dy) * width + pass.x + x * pass.dx;
-        // The pen colour is full strength, as is anything darker. White
-        // is transparent; lighter source pixels retain proportional strength.
-        const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        const strength = Math.round(a * Math.min(1, (255 - luminance) / (255 - penLuminance)));
-        rgbChannel[pixel*3] = 70; rgbChannel[pixel*3+1] = 110; rgbChannel[pixel*3+2] = 220;
-        alphaChannel[pixel] = strength; totalStrength += strength;
-        if (strength >= drawnSignatureLimits.minStrength) {
-          const px = pixel % width, py = Math.floor(pixel / width);
-          darkPixels++; minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py);
-        }
+        visit((pass.y + y * pass.dy) * width + pass.x + x * pass.dx, r, g, b, a);
       }
     }
   }
+}
+
+function decodeSignature(value) {
+  if (!(value instanceof Uint8Array) || value.length > limits.signatureImageChars) invalidImage();
+  const png = Buffer.from(value);
+  const header = pngHeader(png);
+  const { width, height } = header;
+  const rgbChannel = new Uint8Array(width * height * 3), alphaChannel = new Uint8Array(width * height);
+  let totalStrength = 0, darkPixels = 0, minX = width, minY = height, maxX = -1, maxY = -1;
+  const penLuminance = 0.2126 * 70 + 0.7152 * 110 + 0.0722 * 220;
+  eachPixel(png, header, (pixel, r, g, b, a) => {
+    // The pen colour is full strength, as is anything darker. White
+    // is transparent; lighter source pixels retain proportional strength.
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const strength = Math.round(a * Math.min(1, (255 - luminance) / (255 - penLuminance)));
+    rgbChannel[pixel*3] = 70; rgbChannel[pixel*3+1] = 110; rgbChannel[pixel*3+2] = 220;
+    alphaChannel[pixel] = strength; totalStrength += strength;
+    if (strength >= drawnSignatureLimits.minStrength) {
+      const px = pixel % width, py = Math.floor(pixel / width);
+      darkPixels++; minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+    }
+  });
   // Measure at the smallest legal signature box, preserving aspect ratio.
   const minimum = limits.signatureBoxMinPt;
   const scale = Math.min(minimum.width/width,minimum.height/height);
@@ -815,6 +822,82 @@ function decodeSignature(value) {
   const maximumOpacity = 0.85 - 0.79 * Math.max(0, Math.min(1, (coverage - 0.15) / 0.35));
   for (let i = 0; i < alphaChannel.length; i++) alphaChannel[i] = Math.round(alphaChannel[i] * maximumOpacity);
   return { width, height, bitsPerComponent: 8, rgbChannel, alphaChannel };
+}
+
+const logoIssue = message => refuse('invalid_request', [{ path: 'logo', message }]);
+/**
+ * Reads the logo of an account and writes it again, so that nothing of the uploaded file is ever sent to anybody. Parts that
+ * can be seen through are filled: a page can be light or dark and a mail program changes its colours by itself, and the logo
+ * has to be readable on all of them.
+ */
+function redrawLogo(value) {
+  const png = Buffer.from(value), header = pngHeader(png), { width, height } = header;
+  // Before anything is unpacked. The pixels that the header announces are the most that is ever made.
+  if (width > limits.logoWidth || height > limits.logoHeight) logoIssue(`This picture is ${width} by ${height} pixels. Use one of at most ${limits.logoWidth} by ${limits.logoHeight}.`);
+  const pixels = Buffer.alloc(width * height * 4);
+  let opaque = true, empty = true;
+  eachPixel(png, header, (pixel, r, g, b, a) => {
+    pixels[pixel*4] = r; pixels[pixel*4+1] = g; pixels[pixel*4+2] = b; pixels[pixel*4+3] = a;
+    if (a < 255) opaque = false;
+    if (a >= 32) empty = false;
+  });
+  if (empty) logoIssue('This picture is empty. Use one that shows your logo.');
+  const ground = opaque ? 255 : groundFor(pixels, width, height);
+  const edge = opaque ? 0 : Math.ceil(height / 12), wide = width + 2 * edge, high = height + 2 * edge;
+  const rows = [];
+  let previous = Buffer.alloc(wide * 3);
+  for (let y = 0; y < high; y++) {
+    const row = Buffer.alloc(wide * 3, ground);
+    for (let x = 0; x < width && y >= edge && y < edge + height; x++) {
+      const from = ((y - edge) * width + x) * 4, a = pixels[from+3];
+      for (let i = 0; i < 3; i++) row[(x + edge) * 3 + i] = Math.round((pixels[from+i] * a + ground * (255 - a)) / 255);
+    }
+    rows.push(smallestRow(row, previous));
+    previous = row;
+  }
+  const size = Buffer.alloc(13);
+  size.writeUInt32BE(wide, 0); size.writeUInt32BE(high, 4); size[8] = 8; size[9] = 2;
+  const made = Buffer.concat([png.subarray(0, 8), pngPart('IHDR', size), pngPart('IDAT', deflateSync(Buffer.concat(rows), { level: 9 })), pngPart('IEND', Buffer.alloc(0))]);
+  if (made.length > limits.logoBytes) logoIssue('This picture has too many details for a logo. Use a simpler or smaller one.');
+  return { png: new Uint8Array(made), width: wide, height: high };
+}
+/** White, unless the outline of the logo is easier to see on dark. What lies inside the logo looks the same on both. */
+function groundFor(pixels, width, height) {
+  const light = value => value <= 0.04045 * 255 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4;
+  const luminance = at => 0.2126 * light(pixels[at]) + 0.7152 * light(pixels[at+1]) + 0.0722 * light(pixels[at+2]);
+  const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const dark = light(darkGround);
+  const seen = (x, y) => x >= 0 && y >= 0 && x < width && y < height && pixels[(y * width + x) * 4 + 3] >= 128;
+  let onWhite = 0, onDark = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (!seen(x, y) || (seen(x-2, y) && seen(x+2, y) && seen(x, y-2) && seen(x, y+2))) continue;
+    // More than twice the brightness is easy to see, and even more must not outweigh a part that cannot be seen at all.
+    const own = luminance((y * width + x) * 4);
+    onWhite += Math.min(2, contrast(own, 1)); onDark += Math.min(2, contrast(own, dark));
+  }
+  return onDark > onWhite ? darkGround : 255;
+}
+const darkGround = 0x20;
+function pngPart(type, data) {
+  const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), part = Buffer.alloc(body.length + 8);
+  part.writeUInt32BE(data.length, 0); body.copy(part, 4); part.writeUInt32BE(crc32(body), body.length + 4);
+  return part;
+}
+/** One row in the form that is likely to pack best: as it is, or as the differences to its neighbours. */
+function smallestRow(row, previous) {
+  let best, bestSum = Infinity;
+  for (let filter = 0; filter < 5; filter++) {
+    const packed = Buffer.alloc(row.length + 1, filter);
+    let sum = 0;
+    for (let i = 0; i < row.length; i++) {
+      const left = i >= 3 ? row[i-3] : 0, above = previous[i], diagonal = i >= 3 ? previous[i-3] : 0;
+      const difference = row[i] - (filter === 0 ? 0 : filter === 1 ? left : filter === 2 ? above : filter === 3 ? (left + above) >>> 1 : paeth(left, above, diagonal));
+      packed[i+1] = difference;
+      sum += Math.min(packed[i+1], 256 - packed[i+1]);
+    }
+    if (sum < bestSum) { best = packed; bestSum = sum; }
+  }
+  return best;
 }
 
 async function embedSignatureImage(pdf, png, signerId) {
@@ -962,6 +1045,8 @@ try {
   if (operation === 'signature_image') {
     await embedSignatureImage(await PDFDocument.create({ updateMetadata: false }), bytes);
     parentPort.postMessage({ value: undefined });
+  } else if (operation === 'logo') {
+    parentPort.postMessage({ value: redrawLogo(bytes) });
   } else if (operation === 'words') {
     if (hash(bytes) !== input.presentedSha256) unreadable();
     const { coveredWords } = await import('./page-words.mjs');
@@ -985,6 +1070,7 @@ try {
   const allowed = ['document_encrypted','document_already_signed','document_too_many_pages','document_page_too_large','field_out_of_bounds','document_active_content','document_hidden_content','document_incomplete_appearance','document_too_large','internal_error','invalid_request'];
   const message = error instanceof Error ? error.message : '';
   const memoryFailure = /out of memory|allocation failed|array buffer allocation/i.test(message);
-  const fallback = operation === 'signature_image' ? 'invalid_request' : 'document_unreadable';
-  parentPort.postMessage({ error: memoryFailure ? 'unavailable' : message === 'typed_signature_unrenderable' ? 'invalid_request' : allowed.includes(message) ? message : fallback, issues: error?.issues ?? (operation === 'signature_image' && !memoryFailure ? [{path:'signature.imagePng',message:'Draw your signature again or submit a valid, visible PNG image.'}] : undefined) });
+  const issue = { signature_image: {path:'signature.imagePng',message:'Draw your signature again or submit a valid, visible PNG image.'}, logo: {path:'logo',message:'This is not a PNG picture that can be read. Save it again as PNG, without animation.'} }[operation];
+  const fallback = issue ? 'invalid_request' : 'document_unreadable';
+  parentPort.postMessage({ error: memoryFailure ? 'unavailable' : message === 'typed_signature_unrenderable' ? 'invalid_request' : allowed.includes(message) ? message : fallback, issues: error?.issues ?? (issue && !memoryFailure ? [issue] : undefined) });
 }
