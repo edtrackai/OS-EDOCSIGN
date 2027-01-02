@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
+import { decodePDFRawStream, PDFDocument, PDFName, PDFNumber, PDFRawStream } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { LIMITS, type EvidenceEvent, type SealInput } from '../contract/index.js';
 import { formatValue } from './blanks.js';
@@ -192,7 +192,7 @@ it.each([false, true])('finishes 20 of the largest drawings within the time and 
   expect(drawings + sealed.length + certificate.length).toBeLessThan(input.presented.length + 1024 ** 2 + 1.5 * 1024 ** 2 * LIMITS.signers);
 }, 120_000);
 
-it('keeps the picture of a signature small, whatever was sent', async () => {
+it('keeps the picture of a signature small and easy to see, whatever was sent', async () => {
   // Noise in the size of the picture itself is the worst that there can be.
   const width = 540, height = 180, pixels = Buffer.alloc((width + 1) * height);
   for (let row = 0; row < height; row++) pixels.set(randomBytes(width).map(value => 110 + value % 146), row * (width + 1) + 1);
@@ -201,6 +201,8 @@ it('keeps the picture of a signature small, whatever was sent', async () => {
   expect(pictures).toHaveLength(4);
   for (const picture of pictures) {
     expect(picture.getContents().length).toBeLessThan(60_000);
+    // On the document a broad drawing is faint, because words can stand behind it. Here nothing does.
+    if (picture.dict.get(PDFName.of('ColorSpace')) === PDFName.of('DeviceGray')) expect(Math.max(...decodePDFRawStream(picture).decode())).toBe(255);
     expect(picture.dict.lookup(PDFName.of('Width'), PDFNumber).asNumber() * picture.dict.lookup(PDFName.of('Height'), PDFNumber).asNumber()).toBeLessThanOrEqual(width * height);
   }
 }, 30_000);
