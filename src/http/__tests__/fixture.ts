@@ -52,6 +52,7 @@ interface Fixture {
     openFiles: Mock;
     readSignedFile: Mock<SigningService['readSignedFile']>;
     submitSignature: Mock<() => Promise<void>>;
+    previewAnswers: Mock;
     saveOfficePlacement: Mock;
     sendOfficeRequest: Mock;
     listOfficeRequests: Mock;
@@ -89,6 +90,7 @@ export async function fixture(scopes: ApiScope[] = ['documents:write', 'document
     openFiles: vi.fn(async () => ({title:'Files'})),
     readSignedFile: vi.fn<SigningService['readSignedFile']>(async () => fileDownload(Buffer.from('{}'))),
     submitSignature: vi.fn(async () => {}),
+    previewAnswers: vi.fn(async () => ({lines:[],issues:[]})),
     saveOfficePlacement: vi.fn(async () => ({title:'Document'})),
     sendOfficeRequest: vi.fn(async () => ({title:'Document'})),
     listOfficeRequests: vi.fn(async (_caller: Caller) => ({data:[] as {title:string}[],nextCursor:null})),

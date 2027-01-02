@@ -67,6 +67,8 @@ export const LINK_ROUTES = {
   signingOutcome: { method: 'GET', path: '/link/sign/:requestId/outcome', status: 200 },
   openSigning: { method: 'GET', path: '/link/sign/:requestId', status: 200 },
   readSigningDocument: { method: 'GET', path: '/link/sign/:requestId/document', status: 200 },
+  /** Gives back what would be printed for what the signer typed so far. Saves nothing. */
+  previewAnswers: { method: 'POST', path: '/link/sign/:requestId/answers', status: 200 },
   submitSignature: { method: 'POST', path: '/link/sign/:requestId', status: 204 },
   decline: { method: 'POST', path: '/link/sign/:requestId/decline', status: 204 },
   openPlacement: { method: 'GET', path: '/link/place/:requestId', status: 200 },

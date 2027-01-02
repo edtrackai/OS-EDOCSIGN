@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0
+
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 6 to 7. Everything that exists is kept. Earlier versions do not start with it any more, because they would let somebody sign without what they were asked for.
+- Signers can fill something in: a tick, a text, a date, an amount, and their initials on every page that needs them. They see on the document exactly what will be printed before they sign.
+- Both screens where boxes are placed offer the new boxes, ask for the question next to the chosen box, and can copy a box to every page.
+- In the API, `placement` can have `inputs` and boxes of the type `initials`, also in templates and in the `start` of an office session. `signers[].answers` has what was filled in, only when one request is read.
+- "Change the details" keeps what signers are asked for. When a name no longer fits its box in such a draft, the correction is refused instead of moving the signatures to a page at the end.
+- Requests without the new boxes stay exactly as they were, with the same words to agree to.
+
 ## 0.7.0
 
 - A digital signature inside the finished PDFs, which ordinary PDF programs can check. The sealed PDF and its certificate get it when you set `PDF_SIGNING_CERTIFICATE`, with your own key file (`PDF_SIGNING_KEY`) or through a small program that asks a cloud service or other hardware for it (`PDF_SIGNING_URL`, `PDF_SIGNING_TOKEN`). `examples/pdf-signer` has one for Google Cloud KMS.

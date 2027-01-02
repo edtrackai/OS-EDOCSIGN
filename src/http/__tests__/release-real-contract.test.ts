@@ -75,6 +75,7 @@ it.skipIf(!databaseUrl)('all explicit API and link operations have real success 
     const signingToken=createHmac('sha256',f.config.linkKey).update(r.id+'.'+r.signers[0].id+'.1').digest('base64url');
     const view=await call('openSigning',p,undefined,signingToken);
     await call('readSigningDocument',p,undefined,signingToken);
+    await call('previewAnswers',p,{},signingToken);
     await call('submitSignature',p,{signature:{method:'typed',typedName:'Signer'},consent:{version:SIGNER_CONSENT_VERSION,accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate},signingToken);
     await until(async()=>{const value=await call('getRequest',p);return value.status==='completed'?value:undefined;});
     await call('signingOutcome',p,undefined,signingToken);

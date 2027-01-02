@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, senderStatement, type ContactRecord } from './evidence-state.js';
 import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
-  EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, signerConsentStatement, nameDifferenceStatement, SavePlacementSchema,
+  EsignError, ID_PREFIX, LIMITS, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
   VoidRequestSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
@@ -21,7 +21,7 @@ const matches = (stored: string | null, token: string) => {
   const expected = Buffer.from(stored ?? '0'.repeat(64),'hex');
   return expected.length === 32 && timingSafeEqual(expected,Buffer.from(hash(token),'hex')) && stored !== null;
 };
-const required = <T>(value: T | null | undefined, code: 'not_found' | 'link_invalid' | 'not_ready' | 'invalid_state' = 'not_found'): T => {
+const required = <T>(value: T | null | undefined, code: 'not_found' | 'link_invalid' | 'not_ready' | 'invalid_state' | 'invalid_request' = 'not_found'): T => {
   if (value == null) throw new EsignError(code);
   return value;
 };
@@ -136,11 +136,27 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     input=parse(PlacementInputSchema,input);
     pdf.assertPlacement(d.pages,input,r.request.signers);
     if (input.mode==='signature_page') return input;
-    return {mode:'fields',fields:input.fields.map(({signer,...box})=>{
-      const s=r.request.signers.find(s=>s.key===signer);
-      if (!s) throw new EsignError('invalid_request');
-      return {...box,signerId:s.id,id:ids.next('field')};
-    })};
+    const signerId=(signer:string)=>required(r.request.signers.find(s=>s.key===signer),'invalid_request').id;
+    return {mode:'fields',fields:input.fields.map(({signer,...box})=>({...box,signerId:signerId(signer),id:ids.next('field')})),
+      ...(input.inputs?.length?{inputs:input.inputs.map(({signer,...wanted})=>({...wanted,signerId:signerId(signer)}))}:{})};
+  };
+  /** What one signer is asked for, besides the signature. */
+  const askedOf=({request:{placement:p}}:StoredRequest,s:Signer)=>p.mode==='fields'?
+    {inputs:(p.inputs??[]).filter(i=>i.signerId===s.id),initialsBoxes:p.fields.filter(f=>f.signerId===s.id&&f.type==='initials')}:{inputs:[],initialsBoxes:[]};
+  const answersOf=(events:EvidenceEvent[],s:Signer)=>events.find(e=>e.type==='signed'&&e.signerId===s.id)?.signature;
+  /**
+   * What everybody with a lower order filled in. They all signed before this person was invited, so it cannot change any more.
+   * People with the same order do not see each other's answers, also when one of them signed already.
+   */
+  const earlierAnswers=(r:StoredRequest,s:Signer,events:EvidenceEvent[])=>{
+    const given=r.request.signers.filter(person=>person.order<s.order).map(person=>({...askedOf(r,person),person,signature:required(answersOf(events,person),'invalid_state')}));
+    return {given,sha256:hash(JSON.stringify(given.map(({person,inputs,signature})=>[person.id,signature.initials??null,inputs.map(({key})=>[key,signature.answers?.[key]??null])])))};
+  };
+  /** Only when one request is read. The stored request never has the answers, because it also goes into lists and other places. */
+  const withAnswers=async(tx:AccountTx,r:StoredRequest):Promise<SignatureRequest>=>{
+    if(!asksSigners(r.request.placement))return r.request;
+    const events=await tx.listEvidence(r.request.id);
+    return {...r.request,signers:r.request.signers.map(s=>{const answers=answersOf(events,s)?.answers;return answers?{...s,answers}:s;})};
   };
   const assertCapacity = async(tx:AccountTx,key:string,signers:number) => {
     const images=signers*1572864;
@@ -275,10 +291,13 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     const {pages,filename}=await document(tx,r.request.documentId);
     return {revision:r.placementRevision??0,title:r.request.title,signers:r.request.signers.map(({id,key,name,order})=>({id,key,name,order})),placement:r.request.placement,pages,filename};
   };
-  /** A corrected name can be too long for its box. That must not stop the correction: the sender places the boxes again. */
+  /**
+   * A corrected name can be too long for its box. That must not stop the correction: the sender places the boxes again.
+   * But what signers are asked for must not disappear without a word, so then the correction is refused.
+   */
   const fitting=async(tx:AccountTx,documentId:string,boxes:PlacementInput,signers:OfficeDraftInput['signers']):Promise<PlacementInput>=>{
     try{pdf.assertPlacement((await document(tx,documentId)).pages,boxes,signers);return boxes;}
-    catch(error){if(error instanceof EsignError)return {mode:'signature_page'};throw error;}
+    catch(error){if(error instanceof EsignError&&!asksSigners(boxes))return {mode:'signature_page'};throw error;}
   };
   /** The boxes of a draft for its correction. They only fit the same document, and only count when everybody still signs somewhere. */
   const boxesFrom=async(tx:AccountTx,old:StoredRequest,draft:OfficeDraftInput):Promise<PlacementInput>=>{
@@ -296,8 +315,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       const signer=signers.find(s=>s.id===signerId)?.key;
       return signer!==undefined&&draft.signers.some(s=>s.key===signer)?[{...box,signer}]:[];
     });
-    if(!draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature')))return {mode:'signature_page'};
-    return fitting(tx,documentId,{mode:'fields',fields},draft.signers);
+    const inputs=(before.inputs??[]).flatMap(({signerId,...asked})=>{
+      const signer=signers.find(s=>s.id===signerId)?.key;
+      return signer!==undefined&&draft.signers.some(s=>s.key===signer)?[{...asked,signer}]:[];
+    });
+    const kept:PlacementInput={mode:'fields',fields,...(inputs.length?{inputs}:{})};
+    // When somebody is asked for something, a missing signature box stays missing. Sending is refused until everybody has one.
+    if(!asksSigners(kept)&&!draft.signers.every(s=>fields.some(box=>box.signer===s.key&&box.type==='signature')))return {mode:'signature_page'};
+    return fitting(tx,documentId,kept,draft.signers);
   };
   const proofDownload=(r:StoredRequest):FileDownload=>{
     const bytes=Buffer.from(required(r.proof,'not_ready'));
@@ -379,10 +404,13 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
     if(template.archived)throw new EsignError('template_archived');
     const use={id:template.id,version:wanted.version??template.version};
     const made:StoredTemplateVersion=required(await tx.getTemplateVersion(use));
+    const asks=asksSigners(made.placement);
     const issues=people.flatMap(({role},index)=>made.roles.some(({key})=>key===role)?[]:[{path:`people.${index}.role`,message:'The template has no role with this key'}]);
     for(const {key,label} of made.roles)if(!people.some(({role})=>role===key))issues.push({path:'people',message:`Nobody was named for ${label} (${key})`});
     for(const [index,{key}] of extraPeople.entries())if(made.roles.some(role=>role.key===key))issues.push({path:`extraPeople.${index}.key`,message:'This is the key of a role. Name the person in people'});
-    if(extraPeople.length&&made.placement.mode==='fields'&&!signaturePage)
+    if(asks&&(signaturePage||extraPeople.length))
+      issues.push({path:signaturePage?'signaturePage':'extraPeople',message:'This template asks signers to fill something in, and that needs its boxes. So it can only be used with its own roles and without a signature page'});
+    else if(extraPeople.length&&made.placement.mode==='fields'&&!signaturePage)
       issues.push({path:'signaturePage',message:'The template has boxes for its own roles only. Set this to true to let everybody sign on a page at the end, or leave the extra people out'});
     if(issues.length)throw new EsignError('invalid_request',{issues});
     return {use,made};
@@ -535,7 +563,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       };
       return planned(c,existingTx,before,tx=>planFilling(tx,c,wanted),create);
     },
-    getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>(await request(tx,c,id)).request),
+    getRequest: (c,id)=>store.forAccount(c.accountId,async tx=>withAnswers(tx,await request(tx,c,id))),
     listRequests: (c,q)=>store.forAccount(c.accountId,async tx=>{
       const page=await tx.listStoredRequests(parse(ListRequestsQuerySchema,q),c.person?.role==='sender'?c.person.id:null);
       return {data:page.data.map(r=>r.request),nextCursor:page.nextCursor};
@@ -688,6 +716,9 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         return rendered;
       };
       const printedDate=pdf.formatDate(await recordedTime(tx,r));
+      const asks=asksSigners(r.request.placement),{inputs,initialsBoxes}=askedOf(r,s);
+      const earlier=asks?earlierAnswers(r,s,await tx.listEvidence(r.request.id)):undefined;
+      const before=(person:Signer)=>earlier?.given.find(each=>each.person.id===person.id)?.signature;
       return {title:r.request.title,senderName:r.request.senderName,message:r.request.message,signerName:s.name,
         addsSignaturePage:r.request.placement.mode==='signature_page',printedDate,nameDifferenceStatement:nameDifferenceStatement(s.name),
         signers:r.request.signers.map(person=>{const sig=secret(r,person).signature;return {name:person.name,order:person.order,status:person.status,signedAt:person.signedAt,signature:sig?{method:sig.method,typedName:sig.typedName}:null};}),
@@ -695,20 +726,40 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         otherFields:r.request.placement.mode==='fields'?r.request.placement.fields.filter(f=>f.signerId!==s.id).map(f=>{
           const person=required(r.request.signers.find(signer=>signer.id===f.signerId));
           const {id,signerId,...box}=f;
-          return {...box,signerName:person.name,...(f.type==='name'?{text:formatName(person.name)}:{})};
+          const initials=f.type==='initials'?before(person)?.initials:undefined;
+          return {...box,signerName:person.name,...(f.type==='name'?{text:formatName(person.name)}:initials!==undefined?{text:initials}:{})};
         }):[],
-        consent:{version:SIGNER_CONSENT_VERSION,text:signerConsentStatement(s.name)},expiresAt:r.request.expiresAt!};
+        ...(earlier?{inputs:inputs.map(({signerId:_signerId,...asked})=>asked),...(initialsBoxes.length?{initials:{proposal:pdf.proposeInitials(s.name)}}:{}),
+          otherInputs:r.request.signers.filter(person=>person.id!==s.id).flatMap(person=>askedOf(r,person).inputs.map(({key,label,kind,boxes})=>{
+            const answer=before(person)?.answers?.[key];
+            return {signerName:person.name,label,kind,boxes,...(answer===undefined?{}:{answer})};
+          })),
+          earlierLines:earlier.given.flatMap(each=>pdf.layoutAnswers(each.inputs,each.initialsBoxes,{answers:each.signature.answers,initials:each.signature.initials},false).lines),
+          earlierAnswersSha256:earlier.sha256}:{}),
+        consent:signerConsent(s.name,asks),expiresAt:r.request.expiresAt!};
     },true),
     readSigningDocument: (id,t,o)=>readLinkDocument(id,t,o),
+    previewAnswers:(id,t,input)=>link(id,t,'sign',async(_tx,r,s)=>{
+      const {inputs,initialsBoxes}=askedOf(r,s),{lines,issues}=pdf.layoutAnswers(inputs,initialsBoxes,parse(PreviewAnswersSchema,input),false);
+      return {lines,issues};
+    }),
     async submitSignature(id,t,input,o) {
       const checked=await link(id,t,'sign',async(tx,r,s)=>{
         if(s.status!=='viewed')throw new EsignError('document_not_opened');
-        const parsed=parse(SubmitSignatureSchema,input);
+        const parsed=parse(SubmitSignatureSchema,input),asks=asksSigners(r.request.placement);
+        const reload=(path:string)=>new EsignError('invalid_request',{issues:[{path,message:'Reload the document before signing.'}]});
+        if(parsed.consent.version!==signerConsent(s.name,asks).version)throw reload('consent.version');
+        const earlierAnswersSha256=asks?earlierAnswers(r,s,await tx.listEvidence(id)).sha256:undefined;
+        if(parsed.earlierAnswersSha256!==earlierAnswersSha256)throw reload('earlierAnswersSha256');
+        // Everything that can be refused is refused before the drawing is looked at.
+        const {inputs,initialsBoxes}=askedOf(r,s),{answers,initials,issues}=pdf.layoutAnswers(inputs,initialsBoxes,{answers:parsed.answers,initials:parsed.initials},true);
+        if(issues.length)throw new EsignError('invalid_request',{issues});
+        const filledIn={...(initials===undefined?{}:{initials}),...(inputs.length?{answers}:{}),...(asks?{earlierAnswersSha256}:{})};
         const fold=(name:string)=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
         if(parsed.signature.method==='typed'&&fold(parsed.signature.typedName)!==fold(s.name)&&!parsed.signature.nameDifferenceAccepted)throw new EsignError('typed_name_differs');
         if(parsed.documentSha256!==r.request.hashes.presented) throw new EsignError('invalid_request',{issues:[{path:'documentSha256',message:'Reload the document before signing.'}]});
         const boxes=r.request.placement.mode==='fields'?r.request.placement.fields.filter(f=>f.signerId===s.id&&f.type==='signature'):[];
-        return {parsed,accountId:r.accountId,signerId:s.id,key:await documentKey(tx,r),boxes};
+        return {parsed,filledIn,consent:signerConsent(s.name,asks),accountId:r.accountId,signerId:s.id,key:await documentKey(tx,r),boxes};
       });
       const sig=checked.parsed.signature;
       const png=sig.method==='drawn'?Buffer.from(sig.imagePng.split(',')[1]!,'base64'):null;
@@ -727,7 +778,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         sec.tokenHash=null;
         s.status='signed';
         const fold=(name:string)=>name.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu,' ');
-        s.signedAt=await evidence(tx,r,'signed',{...o,occurredAt:signedAt,signerId:s.id,signature:{method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageSha256:png?hash(png):null,nameDifferenceStatement:sig.method==='typed'&&fold(sig.typedName)!==fold(s.name)?nameDifferenceStatement(s.name):null},statement:{version:SIGNER_CONSENT_VERSION,text:signerConsentStatement(s.name),agreedBy:s.name}});
+        s.signedAt=await evidence(tx,r,'signed',{...o,occurredAt:signedAt,signerId:s.id,signature:{method:sig.method,typedName:sig.method==='typed'?sig.typedName:null,imageSha256:png?hash(png):null,nameDifferenceStatement:sig.method==='typed'&&fold(sig.typedName)!==fold(s.name)?nameDifferenceStatement(s.name):null,...checked.filledIn},statement:{...checked.consent,agreedBy:s.name}});
         await advance(tx,r);
         await event(tx,r,'request.signer_signed',s.signedAt,s.id);
         await tx.updateRequest(r);

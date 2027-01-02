@@ -87,8 +87,11 @@ export async function signingOutcomeFromLink(link) {
   return response.json();
 }
 
-/** Automates a disposable test invitation. A real integration must display the document and collect the signer’s deliberate consent and signature. */
-export async function signFromLink(link, signature) {
+/**
+ * Automates a disposable test invitation. A real integration must display the document and collect the signer’s deliberate consent and signature.
+ * `filledIn` has `answers` by key and `initials`, when the signer is asked for them.
+ */
+export async function signFromLink(link, signature, filledIn = {}) {
   const url = new URL(link);
   const token = new URLSearchParams(url.hash.slice(1)).get('t');
   const requestId = url.pathname.split('/').pop();
@@ -116,6 +119,7 @@ export async function signFromLink(link, signature) {
           signature: signature ?? { method: 'typed', typedName: view.signerName },
           consent: { version: view.consent.version, accepted: true },
           documentSha256: view.documentSha256, printedDate: view.printedDate,
+          ...filledIn, ...(view.earlierAnswersSha256 ? { earlierAnswersSha256: view.earlierAnswersSha256 } : {}),
         }),
       });
     } catch {

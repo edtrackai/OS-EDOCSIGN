@@ -7,6 +7,10 @@ import type {
   CreateRequestFromTemplateInput,
   CreateSignatureRequestInput,
   CreateTemplateInput,
+  AnswerLine,
+  AnswersPreview,
+  InputFieldInput,
+  PreviewAnswersInput,
   CreateWebhookEndpointInput,
   DeclineInput,
   Document,
@@ -537,6 +541,14 @@ export interface PdfEngine {
   assertNoWordsCovered(presented: Uint8Array, presentedSha256: string, pages: PageInfo[], blanks: readonly Blank[]): Promise<void>;
   /** Throws `invalid_request` with the path `values.<key>` for what is missing, wrong or too long. The result has the texts without the empty ones. */
   layoutValues(blanks: readonly Blank[], values: Values): { values: Values; lines: PrintedLine[] };
+  /**
+   * Everything that one signer filled in: the answers with every key, each printed line, and what is wrong, with the paths
+   * `answers.<key>` and `initials`. It never throws for what was typed. With `missing`, what is required has to be there.
+   */
+  layoutAnswers(inputs: readonly Omit<InputFieldInput, 'signer'>[], initialsBoxes: readonly { page: number; x: number; y: number; width: number; height: number }[], given: PreviewAnswersInput, missing: boolean):
+    { answers: Record<string, string | boolean>; initials?: string; lines: AnswerLine[]; issues: { path: string; message: string }[] };
+  /** Initials from a name, or null when they cannot be printed. */
+  proposeInitials(name: string): string | null;
   /** Prints the lines on a presented PDF. The result is a new presented PDF. */
   fill(presented: Uint8Array, presentedSha256: string, lines: PrintedLine[]): Promise<FilledPdf>;
   /** Without `signing`, the same input must give identical bytes. With it, each call gives other bytes, because of the time and
@@ -622,6 +634,8 @@ export interface SigningService {
   openSigning(requestId: string, token: string, origin: RequestOrigin): Promise<SigningView>;
   /** Hold the last piece while checking the complete document hash. Record release of the complete document for download immediately before yielding that piece, so a fast client can sign after receiving the last byte. This record does not establish receipt or reading. The HTTP caller waits for each write before advancing the iterator and closes it on disconnect. */
   readSigningDocument(requestId: string, token: string, origin: RequestOrigin): Promise<FileDownload>;
+  /** Exactly what would be printed for what was typed so far. Saves nothing. */
+  previewAnswers(requestId: string, token: string, input: PreviewAnswersInput): Promise<AnswersPreview>;
   submitSignature(requestId: string, token: string, input: SubmitSignatureInput, origin: RequestOrigin): Promise<void>;
   decline(requestId: string, token: string, input: DeclineInput, origin: RequestOrigin): Promise<void>;
   openPlacement(requestId: string, token: string): Promise<PlacementView>;

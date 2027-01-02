@@ -352,11 +352,13 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, and versions 0.4.0 to 0.7.0 use version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and version 0.8.0 uses version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
+No version before 0.8.0 starts with its database. They would let somebody sign without the answers they were asked for. That is only checked when
+a service starts, so stop every old instance before you run the migration.
 Version 0.4.0 starts with the database of 0.5.0, but it knows nothing of blanks and would send the form without the texts.
 Do not go back to it once a template has blanks.
 Version 0.5.0 starts with it too. It refuses the calls behind a "Send for signing" button (`start`), and everything that was made with them stays.

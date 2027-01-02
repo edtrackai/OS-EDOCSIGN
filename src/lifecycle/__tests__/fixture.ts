@@ -1,6 +1,7 @@
 import { createHash, generateKeyPairSync, sign as signProof, randomBytes } from 'node:crypto';
 import { database } from '../../store/__tests__/database.js';
 import { createSigningService, realIds } from '../index.js';
+import { layoutAnswers, proposeInitials } from '../../pdf/blanks.js';
 import type { CancellableMailer } from '../../mail/index.js';
 import { EsignError, CreateSignatureRequestSchema, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION } from '../../contract/index.js';
 import type { EmailMessage, PdfEngine, Caller, Job, BlobStore, Store } from '../../contract/index.js';
@@ -58,7 +59,7 @@ export async function fixture(accountStorageBytes?:number,accountEmailsPerDay?:n
     assertTypedSignature(){},
     formatName(name){return namePrinter(name);},
     canPrintName(name){return namePrinter(name)===name.normalize('NFC');},
-    formatValue:text=>text,assertBlanks(){},assertValueFormats(){},async assertNoWordsCovered(){},layoutValues:(_blanks,values)=>({values,lines:[]}),
+    formatValue:text=>text,assertBlanks(){},assertValueFormats(){},async assertNoWordsCovered(){},layoutValues:(_blanks,values)=>({values,lines:[]}),layoutAnswers,proposeInitials,
     async fill(){throw new Error('Not used with this PDF engine');},
     formatDate(instant){return new Date(instant).toISOString().slice(0,10)+' UTC';},
     async assertSignatureImage(){if(blockedImage)await blockedImage();if(imageFailure)throw new EsignError('invalid_request');},

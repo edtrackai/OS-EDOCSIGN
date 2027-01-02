@@ -3,9 +3,9 @@ import { boxFits, boxIssue } from './placement-check.mjs';
 import { Worker } from 'node:worker_threads';
 import { existsSync } from 'node:fs';
 import { fontCharacters, printable, typedSignatureSupported, formatDate as printDate, layoutText, textWidth, signaturePageNameBox, signaturePageMarkBox } from './font-text.mjs';
-import { assertBlanks, assertValueFormats, formatValue, layoutValues } from './blanks.js';
+import { assertBlanks, assertValueFormats, formatValue, layoutAnswers, layoutValues, proposeInitials } from './blanks.js';
 import { createHash } from 'node:crypto';
-import { EsignError, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
+import { asksSigners, EsignError, FIELD_BOX_PT, LIMITS, type BlankBox, type FilledPdf, type PdfEngine, type PdfWithPlace, type SigningCertificate, type PageInfo, type PrintedLine, type PlacementInput, type SealInput, type SealedFiles, type ErrorCode, type ErrorIssue } from '../contract/index.js';
 
 const workerUrl = new URL('./engine.mjs', import.meta.url);
 const sourceUrl = new URL('../../src/pdf/engine.mjs', import.meta.url);
@@ -117,7 +117,7 @@ function assertPlacement(pages: PageInfo[], placement: PlacementInput, signers: 
     return;
   }
   for (const [index, field] of placement.fields.entries()) {
-    const page = pages[field.page - 1], minimum = field.type === 'signature' ? LIMITS.signatureBoxMinPt : LIMITS.textBoxMinPt;
+    const page = pages[field.page - 1], minimum = FIELD_BOX_PT[field.type].min;
     if (!boxFits(page,field)) throw new EsignError('field_out_of_bounds',{issues:[boxIssue(field,index,field.signer)]});
     if (field.width < minimum.width || field.height < minimum.height) throw new EsignError('invalid_request',{issues:[{path:`fields.${index}`,message:`Box ${index+1} must be at least ${minimum.width} by ${minimum.height} points. Enlarge the box.`}]});
     if (field.type === 'name') {
@@ -125,6 +125,7 @@ function assertPlacement(pages: PageInfo[], placement: PlacementInput, signers: 
       if (name !== undefined) requireText(formatName(name),field,`fields.${index}`,name);
     } else if (field.type === 'date') requireText('2000-00-00 UTC',field,`fields.${index}`,field.signer);
   }
+  assertBlanks(pages, placement.inputs ?? [], 'inputs');
 }
 
 export function createPdfEngine(): PdfEngine {
@@ -154,7 +155,7 @@ export function createPdfEngine(): PdfEngine {
       if (!typedSignatureSupported(name, supported)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'Type a name using supported letters without symbols, or draw your signature.'}]});
       for(const box of boxes.length ? boxes : [signaturePageMarkBox]) if(!layoutText(name.normalize('NFC'),box)) throw new EsignError('invalid_request',{issues:[{path:'signature.typedName',message:'The typed name is too long to print clearly. Use a shorter name, draw your signature, or ask the sender for a larger box.'}]});
     },
-    formatName, canPrintName, formatDate, formatValue, assertBlanks, assertValueFormats, layoutValues,
+    formatName, canPrintName, formatDate, formatValue, assertBlanks, assertValueFormats, layoutValues, layoutAnswers, proposeInitials,
     async assertNoWordsCovered(presented, presentedSha256, pages, blanks) {
       const places = blanks.flatMap(({ label, boxes }, index) => boxes.map((box, place) => ({ label, box, path: `blanks.${index}.boxes.${place}` })));
       const found = await run<{ box: BlankBox; words: string }[]>('words', presented, { presentedSha256, pages, boxes: places.map(({ box }) => box) });
@@ -165,6 +166,8 @@ export function createPdfEngine(): PdfEngine {
     },
     fill: (presented, presentedSha256, lines) => run<FilledPdf>('fill', presented, { presentedSha256, lines }),
     async seal(input, signing) {
+      // Until the finished PDF can show what signers filled in, no file is better than one without it.
+      if (asksSigners(input.placement)) throw new EsignError('internal_error');
       if (!signing) return run<SealedFiles>('seal', input.presented, input);
       const { signer, signedAt, signal } = signing;
       const withPlace = { ...input, signing: { reservedBytes: signer.reservedBytes, signedAt, certificate: signer.certificate } };

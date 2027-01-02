@@ -25,7 +25,7 @@ it('describes the signer files with sizes, expiry and hashes',()=>{
 
 it('includes the signature page, exact date and prior typed text in the signing view',()=>{
   const view={title:'Agreement',senderName:'Sender',message:null,signerName:'Signer',documentSha256:hash,pages,
-    fields:[],otherFields:[],consent:{version:'1',text:'I agree'},expiresAt:instant,addsSignaturePage:true,
+    fields:[],otherFields:[],consent:{version:'2026-12-31.v1',text:'I agree'},expiresAt:instant,addsSignaturePage:true,
     printedDate:'2026-12-31 UTC',nameDifferenceStatement:'I confirm the difference',signers:[{name:'Signer',order:1,status:'signed',signedAt:instant,signature:{method:'typed',typedName:'Signer'}}]};
   expect(SigningViewSchema.parse(view)).toEqual(view);
 });

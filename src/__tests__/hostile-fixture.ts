@@ -6,8 +6,7 @@ import { integration, until } from './integration-fixture.js';
 import { openapi } from '../http/openapi.js';
 import { createClient, signFromLink } from '../../examples/outside-client/client.mjs';
 import {
-  API_ROUTES, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION,
-  SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, SigningOutcomeSchema, ProofSchema, TemplateSchema, TemplateSummarySchema, type ErrorCode,
+  API_ROUTES, ApiScopeSchema, CustomerAccountSchema, LINK_ROUTES, DocumentSchema, ERROR_DEFINITIONS, SENDER_CONFIRMATION,   SignatureRequestSchema, PlacementViewSchema, FilesViewSchema, SigningViewSchema, AnswersPreviewSchema, ANSWERS_CONSENT_VERSION, SigningOutcomeSchema, ProofSchema, TemplateSchema, TemplateSummarySchema, type ErrorCode,
 } from '../contract/index.js';
 
 /** Small repeatable generator, so that a failure can be run again from its seed. */
@@ -92,7 +91,7 @@ export async function hostileService(product = false) {
     await forgetLimits();
     const document = await side.client.uploadPdf(f.bytes, 'document.pdf');
     const make = (email: string, send: boolean) => side.client.createRequest({
-      documentId: document.id, title, senderName: 'Sender', send,
+      documentId: document.id, title, senderName: 'Sender', send, ...(send ? { placement: placed as never } : {}),
       signers: [{ key: 'one', name: 'Signer', email, order: 1 }, { key: 'two', name: 'Second', email: 'later-' + email, order: 2 }],
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' },
     });
@@ -181,6 +180,7 @@ export async function hostileService(product = false) {
       if (['openPlacement','savePlacement','keepPlacement'].includes(route.name)) PlacementViewSchema.parse(body);
       if (route.name==='saveAccount') CustomerAccountSchema.parse(body);
       if (route.name==='openSigning') SigningViewSchema.parse(body);
+      if (route.name==='previewAnswers') AnswersPreviewSchema.parse(body);
       if (route.name==='signingOutcome') SigningOutcomeSchema.parse(body);
       if (route.name==='openFiles') FilesViewSchema.parse(body);
       if (['readFile','readSignedFile'].includes(route.name)) ProofSchema.parse(body);
@@ -211,26 +211,35 @@ const roles = [{ key: 'one', label: 'Signer', order: 1 }];
 export const blanks = [{ key: 'rent', label: 'Rent', kind: 'money', symbol: '£', boxes: [{ page: 1, x: 40, y: 200, width: 200, height: 20 }] }, { key: 'note', label: 'Note', kind: 'lines', required: false, boxes: [{ page: 1, x: 40, y: 240, width: 200, height: 60 }] }];
 export const values = { rent: '1250.50', note: 'Flat 4\nMain Street' };
 const box = { signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 };
+const initials = { ...box, type: 'initials', y: 120, width: 40, height: 20 };
+const inputs = [{ signer: 'one', key: 'note', label: 'Note', kind: 'lines', required: true, size: 10, maxLength: 300, boxes: [{ page: 1, x: 300, y: 60, width: 250, height: 100 }, { page: 1, x: 300, y: 300, width: 250, height: 100 }] },
+  { signer: 'one', key: 'agreed', label: 'Agreed', kind: 'checkbox', boxes: [{ page: 1, x: 300, y: 180, width: 12, height: 12 }] },
+  { signer: 'one', key: 'rent', label: 'Rent', kind: 'money', symbol: '£', required: false, boxes: [{ page: 1, x: 330, y: 180, width: 100, height: 20 }] },
+  { signer: 'one', key: 'from', label: 'From', kind: 'date', required: false, boxes: [{ page: 1, x: 330, y: 210, width: 150, height: 20 }] }];
+const placed = { mode: 'fields', fields: [box, initials, { ...box, signer: 'two', y: 400 }], inputs };
+const answers = { note: 'Two cats\n王', agreed: true, rent: '1250.50', from: '2027-01-31' };
 function validBody(name: string, side: Prepared, g?: ReturnType<typeof generator>): unknown {
   switch (name) {
     case 'createRequest': return { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' },
-      signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] }, send: false,
+      signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box, initials], inputs }, send: false,
       senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
     case 'createRequestFromTemplate': return { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'signer@example.com' }], extraPeople: [{ key: 'two', name: 'Second', email: 'second@example.com', order: 2 }],
       signaturePage: true, values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' }, send: false, senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' } };
-    case 'createTemplate': return { name: 'Template', documentId: side.documentId, title: 'Title', message: 'Hello', expiresInDays: 5, roles, placement: { mode: 'fields', fields: [box] }, blanks };
+    case 'createTemplate': return { name: 'Template', documentId: side.documentId, title: 'Title', message: 'Hello', expiresInDays: 5, roles, placement: { mode: 'fields', fields: [box, initials], inputs }, blanks };
     case 'saveTemplate': return { baseVersion: 1, name: 'Changed', documentId: side.documentId, title: 'Title', roles, placement: { mode: 'signature_page' }, blanks };
-    case 'savePlacement': return {revision:0,placement:{mode:'fields',fields:[box,{...box,signer:'two',y:200}]}};
-    case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
+    case 'savePlacement': return {revision:0,placement:placed};
+    case 'replacePlacement': return { placement: placed };
     case 'saveAccount': return { name: 'Customer Ltd' };
     case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' },
-      start: g?.chance(0.5) ? { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] } }
+      start: g?.chance(0.5) ? { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box, initials], inputs } }
         : { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
     case 'voidRequest': return { reason: 'No longer needed' };
     case 'createWebhookEndpoint': return { url: 'https://example.com/hook', events: ['request.completed'] };
-    case 'submitSignature': return { signature: { method: 'typed', typedName: 'Signer' }, consent: { version: SIGNER_CONSENT_VERSION, accepted: true }, documentSha256: side.presented, printedDate:new Date().toISOString().slice(0,10)+' UTC' };
+    case 'submitSignature': return { signature: { method: 'typed', typedName: 'Signer' }, consent: { version: ANSWERS_CONSENT_VERSION, accepted: true }, documentSha256: side.presented, printedDate:new Date().toISOString().slice(0,10)+' UTC',
+      answers, initials: 'AS', earlierAnswersSha256: createHash('sha256').update('[]').digest('hex') };
+    case 'previewAnswers': return { answers: g?.chance(0.5) ? { ...answers, from: 'x', note: '\uFB2C'.repeat(100) } : answers, initials: g?.chance(0.3) ? '王' : 'AS' };
     case 'decline': return { reason: 'Not agreed' };
     default: return undefined;
   }
@@ -242,7 +251,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
   const routes = Object.entries(kind === 'api' ? API_ROUTES : LINK_ROUTES).map(([name, route]) => ({ name, method: route.method as string, path: route.path as string }));
   let own = await s.prepare(s.own, 'Own title'), foreign = await s.prepare(s.other, s.marker);
   let sent = 0, started=0;
-  for (const route of routes.filter(r=>['signingOutcome','openSigning','readSigningDocument','openPlacement','readPlacementDocument','savePlacement','keepPlacement','openFiles','readSignedFile','replacePlacement','submitSignature'].includes(r.name))) {
+  for (const route of routes.filter(r=>['signingOutcome','openSigning','readSigningDocument','openPlacement','readPlacementDocument','savePlacement','keepPlacement','openFiles','readSignedFile','replacePlacement','previewAnswers','submitSignature'].includes(r.name))) {
     const placement=route.name==='replacePlacement'||route.path.includes('/place');
     const files=route.path.includes('/files');
     const path=route.path.replace(':requestId',placement?own.draft:files?own.completed:own.sent).replace(':file','proof');
@@ -307,7 +316,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
     } else if (route.method !== 'GET' && route.method !== 'DELETE' || g.chance(0.05)) {
       const valid = validBody(route.name, side, g);
       if (valid !== undefined || g.chance(0.1)) {
-        body = JSON.stringify(g.chance(['replacePlacement','submitSignature'].includes(route.name)?0.85:0.65) ? valid ?? {} : spoil(g, valid ?? {})) ?? '';
+        body = JSON.stringify(g.chance(['replacePlacement','submitSignature','previewAnswers'].includes(route.name)?0.85:0.65) ? valid ?? {} : spoil(g, valid ?? {})) ?? '';
         if (g.chance(0.05)) body = g.pick(['', '{', '[' .repeat(50000), '{"a":1}{"a":2}', '"', 'null', '\u0000', '{"title":1,"title":2}', '\ufeff{}']);
         headers['content-type'] = g.chance(0.93) ? 'application/json' : g.pick(['text/plain', 'application/json; charset=utf-16', 'application/x-www-form-urlencoded', 'application/json;', '']);
         if (g.chance(0.02)) headers['content-encoding'] = g.pick(['gzip', 'br', 'x']);

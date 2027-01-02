@@ -7,7 +7,7 @@ import type { AccountTx, BlobStore, FoundOfficeSession, ListRequestsQuery, Store
 
 export type AdminConnection = pg.Pool | pg.Client;
 export type PostgresConfig = string | (pg.PoolConfig & { onError?: (error: Error) => void });
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 /** The first version that may hold real documents. Every later version must upgrade it in place and keep everything. */
 const FIRST_KEPT_VERSION = 3;
 const tables = ['accounts', 'keys', 'documents', 'requests', 'endpoints', 'evidence', 'jobs', 'idempotency', 'blobs', 'email_allowances', 'office_sessions', 'customers', 'templates', 'template_versions'];

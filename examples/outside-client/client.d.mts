@@ -29,5 +29,5 @@ export function createClient(options: { baseUrl: string; apiKey: string; account
   rotateWebhookSecret(id: string, options?: Partial<RotateWebhookSecretInput>): Promise<{ secret: string }>;
 };
 export function signingOutcomeFromLink(link:string):Promise<SigningOutcome>;
-export function signFromLink(link: string, signature?: SubmitSignatureInput['signature']): Promise<SigningView>;
+export function signFromLink(link: string, signature?: SubmitSignatureInput['signature'], filledIn?: Pick<SubmitSignatureInput, 'answers' | 'initials'>): Promise<SigningView>;
 export function verifyWebhook(input: { secret: string; headers: Record<string, string>; rawBody: string | Uint8Array; now?: number }): WebhookEvent;

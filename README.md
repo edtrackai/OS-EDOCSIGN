@@ -18,7 +18,7 @@ Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
-- Automatic reminders or bulk sending, and blanks in a document that the signers fill in themselves. The caller can resend individual requests.
+- Automatic reminders or bulk sending. The caller can resend individual requests.
 - Languages other than English.
 - The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
@@ -331,6 +331,7 @@ The following are the machine endpoints. Braces mark path parameters.
 | `GET /link/sign/{requestId}/outcome` | newest signing link (outcome only) |
 | `GET /link/sign/{requestId}` | signing link |
 | `GET /link/sign/{requestId}/document` | signing link |
+| `POST /link/sign/{requestId}/answers` | signing link |
 | `POST /link/sign/{requestId}` | signing link |
 | `POST /link/sign/{requestId}/decline` | signing link |
 | `GET /link/place/{requestId}` | placement link |
@@ -404,6 +405,37 @@ the version of a template `blanks`, and everybody who uses it gives the `values`
 PDF that your software uploaded before. The office screens then open with that document ready to check and send, or with the
 form filled in when something is missing. Nothing is sent before a person confirms it.
 [Connect your software](docs/connect.md#a-button-on-your-own-record) explains it with samples.
+
+### What signers fill in
+
+Besides signing, people can be asked for a tick, a text, a date, an amount or their initials. That needs exact boxes, so it
+works with `"mode": "fields"`, in a request, in a template and in the `start` of an office session:
+
+```json
+"placement": {
+  "mode": "fields",
+  "fields": [
+    { "signer": "tenant", "type": "signature", "page": 3, "x": 60, "y": 600, "width": 220, "height": 50 },
+    { "signer": "tenant", "type": "initials", "page": 1, "x": 500, "y": 780, "width": 60, "height": 20 }
+  ],
+  "inputs": [
+    { "signer": "tenant", "key": "pets", "label": "Which pets do you have?", "kind": "text", "required": false, "maxLength": 60,
+      "boxes": [{ "page": 2, "x": 60, "y": 300, "width": 300, "height": 20 }] },
+    { "signer": "tenant", "key": "keys", "label": "I received two keys", "kind": "checkbox",
+      "boxes": [{ "page": 2, "x": 60, "y": 340, "width": 14, "height": 14 }] }
+  ]
+}
+```
+
+- `kind` is `text`, `lines`, `date`, `money` or `checkbox`. `size` and `symbol` work as in a blank. An input is `required` unless you say `false`; a required checkbox has to be ticked.
+- `key` is your own name for the answer. It has to be different from the other keys of the same signer. The same answer stands in every one of its boxes.
+- `maxLength` is the longest text, normally 200 and for `lines` 1000. It counts UTF-16 units of the text in the form NFC, like `text.normalize('NFC').length` in JavaScript: 王 counts 1 and 😀 counts 2. A request is refused when the longest answers of all signers together could print more than 100,000 letters, counted in every place and with 8 for a letter without a picture. So nobody can use up the room of somebody who signs later.
+- There can be 50 inputs with 100 boxes, in a template together with its blanks. Initials are 1 to 5 letters, typed once for all boxes of that signer.
+- The signer sees on the page exactly what will be printed, before signing. What does not fit is refused then, and the message names the box.
+- Every signer and the sender get the finished PDF and the certificate with all answers. Somebody who signs later sees what was filled in before. People with the same `order` do not see each other's answers while they sign.
+- `signers[].answers` has the answers by key after somebody signed: a text, `true` or `false`, and `""` for what was left empty. They are only in `GET /v1/signature-requests/{requestId}` and, with the initials, in the evidence. Lists, webhooks and emails never have them, so read the request after `request.signer_signed`.
+- A template that asks for something can only be used with its own roles, and not with `signaturePage: true`.
+- An own signing page shows `inputs`, `initials`, `otherInputs` and `earlierLines` of the signing view, asks `POST /link/sign/{requestId}/answers` for the printed lines when a field is left, and sends `answers`, `initials` and `earlierAnswersSha256` with the signature.
 
 The newest signing link can retrieve its recorded outcome even after signing or request termination at `/link/sign/{requestId}/outcome`. Replaced links and deleted requests cannot use it. A placement save includes the view’s `revision`; reload and review the latest boxes after `placement_changed`. Signature submission includes `printedDate` from the signing view. On `date_changed`, obtain the signing view again and review the new printed date before signing. The hosted page refreshes the date and asks the signer to check it and press **Sign document** again.
 
@@ -548,7 +580,7 @@ of importance for your own use case:
    backup/restore automation, monitoring dashboard, or independent availability
    guarantee. Operators must configure TLS, database backups, monitoring,
    mail delivery, disk capacity and recovery procedures.
-6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes and blanks that are filled in before sending. Signers cannot fill in anything, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
+6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 

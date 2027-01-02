@@ -749,6 +749,7 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
         switch (name) {
           case 'signingOutcome': return signing.signingOutcome(requestId,token);
           case 'openSigning': return signing.openSigning(requestId, token, network);
+          case 'previewAnswers': return signing.previewAnswers(requestId, token, parse(c.PreviewAnswersSchema, req.body));
           case 'submitSignature': return signing.submitSignature(requestId, token, parse(c.SubmitSignatureSchema, req.body), network);
           case 'decline': return signing.decline(requestId, token, parse(c.DeclineSchema, req.body), network);
           case 'openPlacement': return signing.openPlacement(requestId, token);

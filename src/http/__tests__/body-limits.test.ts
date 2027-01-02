@@ -1,7 +1,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { deflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { CreateOfficeSessionSchema, CreateRequestFromTemplateSchema, CreateSignatureRequestSchema, CreateTemplateSchema, EsignError, LIMITS, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type OfficeSessionService } from '../../contract/index.js';
+import { CreateOfficeSessionSchema, CreateRequestFromTemplateSchema, CreateSignatureRequestSchema, CreateTemplateSchema, EsignError, LIMITS, SENDER_CONFIRMATION, ANSWERS_CONSENT_VERSION, type OfficeSessionService } from '../../contract/index.js';
 import { apiKey, fixture, id, token } from './fixture.js';
 
 // A body is read and checked while everybody else waits. So nobody can send one that takes long, with or without a login.
@@ -23,11 +23,18 @@ it('takes the largest request and template that the rules allow', async () => {
     const request = { ...whole, documentId: doc, signers, metadata, senderConfirmation, placement: { mode: 'fields', fields: fields(signers.map(signer => signer.key)) } };
     expect(CreateSignatureRequestSchema.safeParse(request).error?.issues).toBeUndefined();
     const roles = signers.map(({ key }) => ({ key, label: '王'.repeat(200), order: 1 }));
+    // Half of the boxes and half of the texts, so that everything stands on its own place.
+    const inputs = (signer: (n: number) => string, count: number) => Array.from({ length: count }, (_, n) => ({ signer: signer(n), key: 'i' + String(n).padEnd(63, 'k'), label: '王'.repeat(200), kind: 'text', required: true, size: 11.5, maxLength: 125,
+      boxes: [0, 1].map(part => ({ page: 4, x: 90.123456 * part + 0.5, y: 13.123456 * n + 0.5, width: 80.123456, height: 13.001234 })) }));
+    Object.assign(request.placement, { inputs: inputs(n => signers[n % signers.length]!.key, LIMITS.blanks) });
+    expect(CreateSignatureRequestSchema.safeParse(request).error?.issues).toBeUndefined();
     const blanks = Array.from({ length: LIMITS.blanks }, (_, n) => ({ key: 'b' + String(n).padEnd(63, 'k'), label: '王'.repeat(200), kind: 'money', symbol: '€', required: true, size: 11.5,
       boxes: [0, 1].map(part => ({ page: 3, x: 90.123456 * part + 0.5, y: 12.123456 * n + 0.5, width: 80.123456, height: 12.01 })) }));
     const { senderName: _senderName, ...common } = whole;
     const template = { ...common, name: '王'.repeat(200), documentId: doc, roles, blanks: blanks.map(blank => ({ ...blank, size: 6 })), placement: { mode: 'fields', fields: fields(roles.map(role => role.key)) } };
     expect(CreateTemplateSchema.safeParse(template).error?.issues).toBeUndefined();
+    const half = { ...template, blanks: template.blanks.slice(0, 25), placement: { ...template.placement, inputs: inputs(n => roles[n % roles.length]!.key, 25) } };
+    expect(CreateTemplateSchema.safeParse(half).error?.issues).toBeUndefined();
     const people = signers.map(({ key, name, email }) => ({ role: key, name, email }));
     const values = Object.fromEntries(blanks.map(({ key }) => [key, '王'.repeat(LIMITS.valueChars / LIMITS.blanks)]));
     const use = { ...whole, template: { id: tpl, version: 1 }, people, extraPeople: [], signaturePage: true, values, metadata, senderConfirmation };
@@ -37,7 +44,7 @@ it('takes the largest request and template that the rules allow', async () => {
     const ready = { ...session, start: { ...whole, template: { id: tpl, version: 1 }, people: signers.map(({ key }) => ({ role: key, name: '王'.repeat(300), email: '王'.repeat(300) })), values } };
     const own = { ...session, start: { ...whole, documentId: doc, signers, placement: request.placement } };
     for (const body of [ready, own]) expect(CreateOfficeSessionSchema.safeParse(body).error?.issues).toBeUndefined();
-    for (const body of [request, template, use, ready, own]) {
+    for (const body of [request, template, half, use, ready, own]) {
       const sent = await f.call('/v1/signature-requests', post(escaped(body), key));
       // This address takes only the first. The others are refused for their fields, and not for their size.
       if (body === request) expect(sent.status).toBe(201);
@@ -105,7 +112,9 @@ it('takes the largest drawing where somebody signs, and nowhere else', async () 
   const f = await fixture();
   try {
     const imagePng = ('data:image/png;base64,' + deflateSync(Buffer.alloc(0)).toString('base64').replace(/=/g, '')).padEnd(LIMITS.signatureImageChars, 'A');
-    const body = JSON.stringify({ signature: { method: 'drawn', imagePng }, consent: { version: SIGNER_CONSENT_VERSION, accepted: true }, documentSha256: 'a'.repeat(64), printedDate: '2026-01-01 UTC' });
+    // The longest answers that a request can ask for, with every letter as a code of six.
+    const answers = Object.fromEntries(Array.from({ length: LIMITS.blanks }, (_, n) => [String(n).padEnd(64, 'k'), '王'.repeat(LIMITS.printedChars / 8 / LIMITS.blanks)]));
+    const body = escaped({ signature: { method: 'drawn', imagePng }, consent: { version: ANSWERS_CONSENT_VERSION, accepted: true }, documentSha256: 'a'.repeat(64), printedDate: '2026-01-01 UTC', answers, initials: '王'.repeat(5), earlierAnswersSha256: 'a'.repeat(64) });
     const link = (path: string) => f.call(path, post(body, { authorization: 'Bearer ' + token }));
     expect((await link(`/link/sign/${id}`)).status).toBe(204);
     expect(f.signing.submitSignature).toHaveBeenCalledTimes(1);

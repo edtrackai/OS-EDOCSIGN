@@ -41,6 +41,15 @@ export const LIMITS = {
   blankBoxPt: { width: 800, height: 800 },
   blankBoxMinPt: { width: 20, height: 8 },
   blankTextPt: { min: 6, max: 24, default: 11 },
+  /** What signers fill in. Texts and amounts have boxes like blanks, and count together with the blanks of the same template. */
+  checkboxPt: { width: 40, height: 40 },
+  checkboxMinPt: { width: 8, height: 8 },
+  /** Five wide letters fit in the smallest box. */
+  initialsBoxPt: { width: 150, height: 40 },
+  initialsBoxMinPt: { width: 30, height: 10 },
+  initials: 5,
+  /** The longest answer when `maxLength` is left out. */
+  answerChars: { text: 200, lines: 1000 },
   /** All filled-in texts of one document together, because they stay in its evidence. */
   valueChars: 10_000,
   /** The same text counts for every box that it is printed in, and a letter without a glyph counts as its code. */
@@ -87,6 +96,17 @@ const lineSchema = (max: number) => z.string().regex(ONE_LINE, 'Use plain text o
 const textSchema = (max: number) => z.string().regex(PLAIN_TEXT, 'Use plain text').trim().max(max);
 
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
+const SignerKeySchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
+const RESERVED_KEYS = ['__proto__','constructor','prototype'];
+
+function duplicateIndexes(values: string[]): number[] {
+  const seen = new Set<string>();
+  return values.flatMap((value, index) => {
+    if (seen.has(value)) return [index];
+    seen.add(value);
+    return [];
+  });
+}
 
 // --- API keys --------------------------------------------------------------
 
@@ -150,10 +170,18 @@ export type Document = z.infer<typeof DocumentSchema>;
 
 /**
  * `signature` is the signer's mark. `name` and `date` are filled in by the
- * service from the signer's name and the moment they signed.
+ * service from the signer's name and the moment they signed. `initials` are typed
+ * once by the signer and stand in all their boxes of this type.
  */
-export const FieldTypeSchema = z.enum(['signature', 'name', 'date']);
+export const FieldTypeSchema = z.enum(['signature', 'name', 'date', 'initials']);
 export type FieldType = z.infer<typeof FieldTypeSchema>;
+/** The smallest and the largest box for each type. */
+export const FIELD_BOX_PT = {
+  signature: { min: LIMITS.signatureBoxMinPt, max: LIMITS.signatureBoxPt },
+  name: { min: LIMITS.textBoxMinPt, max: LIMITS.textBoxPt },
+  date: { min: LIMITS.textBoxMinPt, max: LIMITS.textBoxPt },
+  initials: { min: LIMITS.initialsBoxMinPt, max: LIMITS.initialsBoxPt },
+} as const satisfies Record<FieldType, unknown>;
 
 /**
  * Position in PDF points (72 per inch) from the TOP-LEFT corner of the page as a
@@ -170,8 +198,7 @@ const FieldBoxShape = {
 };
 
 function boxLimits(box: { type: FieldType; width: number; height: number }, ctx: z.RefinementCtx) {
-  const limit = box.type === 'signature' ? LIMITS.signatureBoxPt : LIMITS.textBoxPt;
-  const minimum = box.type === 'signature' ? LIMITS.signatureBoxMinPt : LIMITS.textBoxMinPt;
+  const { min: minimum, max: limit } = FIELD_BOX_PT[box.type];
   for (const dimension of ['width', 'height'] as const) {
     if (box[dimension] < minimum[dimension])
       ctx.addIssue({ code: 'custom', path: [dimension], message: `Box ${dimension} must be at least ${minimum[dimension]} points` });
@@ -191,16 +218,96 @@ export const FieldSchema = z.object({
 }).superRefine(boxLimits);
 export type Field = z.infer<typeof FieldSchema>;
 
+/** `text` is one line and `lines` can have more. A `date` is filled in as 2027-01-31 and a `money` amount as 1250.50. */
+export const BlankKindSchema = z.enum(['text', 'lines', 'date', 'money']);
+export type BlankKind = z.infer<typeof BlankKindSchema>;
+/** As with the boxes for signing: points from the top-left corner of the page as a reader sees it. */
+type Side = 'width' | 'height';
+const side = (name: Side, min: Record<Side, number>, max: Record<Side, number>) => z.number()
+  .min(min[name], `Box ${name} must be at least ${min[name]} points`).max(max[name], `Box ${name} must be at most ${max[name]} points`);
+const BoxPlaceShape = { page: z.number().int().min(1), x: z.number().min(0), y: z.number().min(0) };
+const blankSide = (name: Side) => side(name, LIMITS.blankBoxMinPt, LIMITS.blankBoxPt);
+export const BlankBoxSchema = z.object({ ...BoxPlaceShape, width: blankSide('width'), height: blankSide('height') }).strict();
+export type BlankBox = z.infer<typeof BlankBoxSchema>;
+const overlaps = (a: BlankBox, b: BlankBox) =>
+  a.page === b.page && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+/** `checkbox` is ticked or not, and printed as a drawn cross. The others are typed in, as in a blank. */
+export const InputKindSchema = z.enum([...BlankKindSchema.options, 'checkbox']);
+export type InputKind = z.infer<typeof InputKindSchema>;
+/** Something that one signer fills in while signing. */
+const InputShape = {
+  /** The caller's own name for the answer. Each signer's are different, and two signers can have the same. */
+  key: SignerKeySchema.refine((key) => !RESERVED_KEYS.includes(key), 'This key is reserved. Choose another key'),
+  /** What the signer is asked. */
+  label: lineSchema(200).min(1),
+  kind: InputKindSchema,
+  /** A required checkbox has to be ticked. */
+  required: z.boolean().default(true),
+  /** The text is printed at exactly this size. Nothing that does not fit is accepted. A checkbox does not use it. */
+  size: z.number().min(LIMITS.blankTextPt.min).max(LIMITS.blankTextPt.max).default(LIMITS.blankTextPt.default),
+  /** Printed in front of an amount, for example £. */
+  symbol: lineSchema(5).min(1).optional(),
+  /** The longest answer, for `text` and `lines`, as `answerLength` counts it. Without it 200 and 1000. */
+  maxLength: z.number().int().min(1).max(LIMITS.valueChars).optional(),
+  /** The same answer is printed in every box. */
+  boxes: z.array(z.object({ ...BoxPlaceShape, width: z.number(), height: z.number() }).strict()).min(1).max(LIMITS.blankBoxes),
+};
+export const InputFieldInputSchema = z.object({ signer: z.string().min(1).max(64), ...InputShape }).strict();
+export type InputFieldInput = z.infer<typeof InputFieldInputSchema>;
+export const InputFieldSchema = z.object({ signerId: idSchema('signer'), ...InputShape });
+export type InputField = z.infer<typeof InputFieldSchema>;
+export const longestAnswer = ({ kind, maxLength }: Pick<InputFieldInput, 'kind' | 'maxLength'>): number =>
+  kind === 'text' || kind === 'lines' ? maxLength ?? LIMITS.answerChars[kind] : LIMITS.answerChars.text;
+/**
+ * The one way to count against `maxLength`: UTF-16 units (what `length` is in JavaScript) of the trimmed text in the form NFC. So 王 is 1 and 😀 is 2.
+ * With this count a typed letter never prints more than 8: the code of a letter of two units, such as [U+10FFFF], has at most 10.
+ */
+export const answerLength = (text: string): number => text.trim().normalize('NFC').length;
+/** The most letters that an answer can take on the pages, when every letter is printed as its code. */
+const mostPrinted = (input: InputFieldInput) =>
+  ({ text: 8 * longestAnswer(input), lines: 8 * longestAnswer(input), date: '30 September 2000'.length, money: 25, checkbox: 0 })[input.kind] * input.boxes.length;
+
+function checkInputs(inputs: InputFieldInput[], fields: FieldInput[], ctx: z.RefinementCtx) {
+  const issue = (path: PropertyKey[], message: string) => ctx.addIssue({ code: 'custom', path: ['inputs', ...path], message });
+  for (const index of duplicateIndexes(inputs.map(({ signer, key }) => JSON.stringify([signer, key])))) issue([index, 'key'], 'Everything that one signer fills in needs a different key');
+  if (inputs.reduce((sum, input) => sum + input.boxes.length, 0) > LIMITS.blankBoxes) {
+    issue([], `Everything that signers fill in can have at most ${LIMITS.blankBoxes} boxes together`);
+    return;
+  }
+  // The room is settled now, so nobody can use up what a later signer needs.
+  if (inputs.reduce((sum, input) => sum + mostPrinted(input), 0) > LIMITS.printedChars)
+    issue([], `The longest answers could print more than ${LIMITS.printedChars} letters, when a letter that cannot be printed counts as 8. Use fewer boxes or a smaller maxLength`);
+  const taken: { box: BlankBox; what: string }[] = fields.map((box, index) => ({ box, what: `box ${index + 1}` }));
+  for (const [index, input] of inputs.entries()) {
+    if (input.symbol !== undefined && input.kind !== 'money') issue([index, 'symbol'], 'Only an amount of money has a symbol');
+    if (input.maxLength !== undefined && input.kind !== 'text' && input.kind !== 'lines') issue([index, 'maxLength'], 'Only a text has a maxLength');
+    const [min, max] = input.kind === 'checkbox' ? [LIMITS.checkboxMinPt, LIMITS.checkboxPt] : [LIMITS.blankBoxMinPt, LIMITS.blankBoxPt];
+    for (const [place, box] of input.boxes.entries()) {
+      for (const name of ['width', 'height'] as const) {
+        const { error } = side(name, min, max).safeParse(box[name]);
+        if (error) issue([index, 'boxes', place, name], error.issues[0]!.message);
+      }
+      const other = taken.find((each) => overlaps(box, each.box));
+      if (other) issue([index, 'boxes', place], `The box for ${input.label} overlaps ${other.what} on page ${box.page}`);
+      taken.push({ box, what: `the box for ${input.label}` });
+    }
+  }
+}
+
 /**
  * Where people sign.
  * - `signature_page`: the service adds a page at the end with one block per signer. Works with any PDF.
- * - `fields`: exact boxes, sent by the caller or saved from the hosted placement page.
+ * - `fields`: exact boxes, sent by the caller or saved from the hosted placement page. `inputs` is what signers fill in themselves.
  */
+const inputsNeedBoxes = { error: (issue: { code?: string; keys?: string[] }) => issue.code === 'unrecognized_keys' && issue.keys?.includes('inputs')
+  ? 'What signers fill in needs exact boxes. Use the mode fields, with a signature box for everybody, or leave inputs out' : undefined };
 export const PlacementInputSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('signature_page') }).strict(),
-  z.object({ mode: z.literal('fields'), fields: z.array(FieldInputSchema).max(LIMITS.fields) }).strict(),
+  z.object({ mode: z.literal('signature_page') }, inputsNeedBoxes).strict(),
+  z.object({ mode: z.literal('fields'), fields: z.array(FieldInputSchema).max(LIMITS.fields), inputs: z.array(InputFieldInputSchema).max(LIMITS.blanks).optional() }).strict(),
 ]).superRefine((placement, ctx) => {
   if (placement.mode !== 'fields') return;
+  if (placement.inputs) checkInputs(placement.inputs, placement.fields, ctx);
   for (const [index, box] of placement.fields.entries()) {
     for (let previous = 0; previous < index; previous++) {
       const other = placement.fields[previous]!;
@@ -217,9 +324,12 @@ export type SavePlacementInput = z.infer<typeof SavePlacementSchema>;
 
 export const PlacementSchema = z.discriminatedUnion('mode', [
   z.object({ mode: z.literal('signature_page') }),
-  z.object({ mode: z.literal('fields'), fields: z.array(FieldSchema) }),
+  z.object({ mode: z.literal('fields'), fields: z.array(FieldSchema), inputs: z.array(InputFieldSchema).optional() }),
 ]);
 export type Placement = z.infer<typeof PlacementSchema>;
+/** Whether signers fill in something themselves. Only these requests have the newer wording and the answers. */
+export const asksSigners = (placement: PlacementInput | Placement): boolean =>
+  placement.mode === 'fields' && (Boolean(placement.inputs?.length) || placement.fields.some(({ type }) => type === 'initials'));
 
 // --- statements people agree to ---------------------------------------------
 
@@ -239,6 +349,15 @@ export const SENDER_CONFIRMATION = {
 export const SIGNER_CONSENT_VERSION = '2026-12-31.v1';
 export function signerConsentStatement(signerName: string): string {
   return `I confirm that I am ${signerName.trim()}, that I have read and agree to this document, and that I intend my electronic signature to be my legal signature, in the same way as signing on paper.`;
+}
+
+/** For every signer of a request in which somebody fills in something. */
+export const ANSWERS_CONSENT_VERSION = '2027-01-02.v2';
+const ConsentVersionSchema = z.enum([SIGNER_CONSENT_VERSION, ANSWERS_CONSENT_VERSION]);
+export function signerConsent(signerName: string, asks: boolean): { version: z.infer<typeof ConsentVersionSchema>; text: string } {
+  return asks ? { version: ANSWERS_CONSENT_VERSION,
+    text: `I confirm that I am ${signerName.trim()}, that I have read and agree to this document together with what other signers filled in and was shown to me, that what I filled in is correct, and that I intend my electronic signature to be my legal signature, in the same way as signing on paper.` }
+    : { version: SIGNER_CONSENT_VERSION, text: signerConsentStatement(signerName) };
 }
 
 export function nameDifferenceStatement(signerName:string):string {
@@ -270,7 +389,6 @@ export type SignerStatus = z.infer<typeof SignerStatusSchema>;
 export const SignatureMethodSchema = z.enum(['drawn', 'typed']);
 export type SignatureMethod = z.infer<typeof SignatureMethodSchema>;
 
-const SignerKeySchema = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const SignerInputSchema = z
   .object({
     /** The caller's own label, unique in the request, for example `buyer`. */
@@ -283,6 +401,8 @@ export const SignerInputSchema = z
   .strict();
 export type SignerInput = z.infer<typeof SignerInputSchema>;
 
+/** True or false for a checkbox, and an empty text for what was left empty. */
+const AnswerSchema = z.union([z.string().max(LIMITS.valueChars), z.boolean()]);
 export const SignerSchema = z.object({
   id: idSchema('signer'),
   key: z.string(),
@@ -294,6 +414,8 @@ export const SignerSchema = z.object({
   viewedAt: IsoInstantSchema.nullable(),
   signedAt: IsoInstantSchema.nullable(),
   declinedAt: IsoInstantSchema.nullable(),
+  /** What this signer filled in, by key. Only when one request is read, and only after they signed. */
+  answers: z.record(z.string(), AnswerSchema).optional(),
 });
 export type Signer = z.infer<typeof SignerSchema>;
 
@@ -303,7 +425,6 @@ const metadataRecord = z
     message: `At most ${LIMITS.metadataKeys} metadata entries are allowed`,
   });
 
-const RESERVED_KEYS = ['__proto__','constructor','prototype'];
 /** Check the original keys before the record parser can discard a reserved property, and before it spends time on more than there can be. */
 const withoutReservedKeys=<T extends z.ZodType>(schema:T,kind:string,most:number)=>z.preprocess((value,ctx)=>{
   const keys=value&&typeof value==='object'&&!Array.isArray(value)?Object.keys(value):[];
@@ -313,15 +434,6 @@ const withoutReservedKeys=<T extends z.ZodType>(schema:T,kind:string,most:number
   return value;
 },schema);
 export const MetadataSchema = withoutReservedKeys(metadataRecord,'Metadata key',LIMITS.metadataKeys);
-
-function duplicateIndexes(values: string[]): number[] {
-  const seen = new Set<string>();
-  return values.flatMap((value, index) => {
-    if (seen.has(value)) return [index];
-    seen.add(value);
-    return [];
-  });
-}
 
 const SenderConfirmationSchema = z
   .object({
@@ -336,11 +448,11 @@ const ExpiryDaysSchema = z.number().int().min(1).max(LIMITS.expiryDaysMax);
 function checkBoxes(placement: PlacementInput, people: readonly { key: string; name: string }[], path: string, complete: boolean, ctx: z.RefinementCtx) {
   if (placement.mode !== 'fields') return;
   const keys = new Set(people.map((person) => person.key));
-  placement.fields.forEach((field, index) => {
-    if (!keys.has(field.signer)) {
+  for (const list of ['fields', 'inputs'] as const) placement[list]?.forEach(({ signer }, index) => {
+    if (!keys.has(signer)) {
       ctx.addIssue({
         code: 'custom',
-        path: ['placement', 'fields', index, 'signer'],
+        path: ['placement', list, index, 'signer'],
         message: path === 'signers' ? 'No signer has this key' : 'No role has this key',
       });
     }
@@ -401,22 +513,10 @@ export const TemplateRoleSchema = z
   .strict();
 export type TemplateRole = z.infer<typeof TemplateRoleSchema>;
 
-/** `text` is one line and `lines` can have more. A `date` is filled in as 2027-01-31 and a `money` amount as 1250.50. */
-export const BlankKindSchema = z.enum(['text', 'lines', 'date', 'money']);
-export type BlankKind = z.infer<typeof BlankKindSchema>;
-const BlankKeySchema = SignerKeySchema.refine((key) => !RESERVED_KEYS.includes(key), 'This key is reserved. Choose another key');
-/** As with the boxes for signing: points from the top-left corner of the page as a reader sees it. */
-const blankSide = (side: 'width' | 'height') => z.number()
-  .min(LIMITS.blankBoxMinPt[side], `Box ${side} must be at least ${LIMITS.blankBoxMinPt[side]} points`)
-  .max(LIMITS.blankBoxPt[side], `Box ${side} must be at most ${LIMITS.blankBoxPt[side]} points`);
-export const BlankBoxSchema = z
-  .object({ page: z.number().int().min(1), x: z.number().min(0), y: z.number().min(0), width: blankSide('width'), height: blankSide('height') })
-  .strict();
-export type BlankBox = z.infer<typeof BlankBoxSchema>;
 /** A place in the PDF of a template that gets its text when somebody uses the template. */
 export const BlankSchema = z
   .object({
-    key: BlankKeySchema,
+    key: InputShape.key,
     label: lineSchema(200).min(1),
     kind: BlankKindSchema,
     required: z.boolean().default(true),
@@ -450,17 +550,19 @@ const TemplateContentShape = {
   /** What is filled in before anybody signs. Leaving it out is the same as none. */
   blanks: z.array(BlankSchema).max(LIMITS.blanks).optional(),
 };
-const overlaps = (a: BlankBox, b: BlankBox) =>
-  a.page === b.page && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 function checkBlanks(blanks: Blank[], placement: PlacementInput, ctx: z.RefinementCtx) {
   for (const index of duplicateIndexes(blanks.map((blank) => blank.key)))
     ctx.addIssue({ code: 'custom', path: ['blanks', index, 'key'], message: 'Each blank needs a different key' });
-  if (blanks.reduce((sum, blank) => sum + blank.boxes.length, 0) > LIMITS.blankBoxes) {
-    ctx.addIssue({ code: 'custom', path: ['blanks'], message: `All blanks together can have at most ${LIMITS.blankBoxes} boxes` });
+  const inputs = placement.mode === 'fields' ? placement.inputs ?? [] : [];
+  if (blanks.length + inputs.length > LIMITS.blanks)
+    ctx.addIssue({ code: 'custom', path: ['blanks'], message: `There can be at most ${LIMITS.blanks} blanks and inputs together` });
+  if ([...blanks, ...inputs].reduce((sum, blank) => sum + blank.boxes.length, 0) > LIMITS.blankBoxes) {
+    ctx.addIssue({ code: 'custom', path: ['blanks'], message: `All blanks together can have at most ${LIMITS.blankBoxes} boxes${inputs.length ? ', with those that signers fill in' : ''}` });
     return;
   }
   const taken: { box: BlankBox; what: string }[] = placement.mode === 'fields'
-    ? placement.fields.map((box, index) => ({ box, what: `signature box ${index + 1}` })) : [];
+    ? [...placement.fields.map((box, index) => ({ box, what: `signature box ${index + 1}` })),
+      ...inputs.flatMap(({ label, boxes }) => boxes.map((box) => ({ box, what: `the box for ${label}` })))] : [];
   for (const [index, blank] of blanks.entries()) {
     if (blank.symbol !== undefined && blank.kind !== 'money')
       ctx.addIssue({ code: 'custom', path: ['blanks', index, 'symbol'], message: 'Only an amount of money has a symbol' });
@@ -902,7 +1004,11 @@ export const EvidenceEventSchema = z.object({
   /** The exact words recorded with acceptance and the supplied name, for `created` or `sent` (sender) and `signed` (signer). */
   statement: z.object({ version: z.string(), text: z.string(), agreedBy: z.string() }).nullable(),
   /** Present only for signed evidence. Drawn marks record the hash of the PNG rather than its bytes. */
-  signature: z.object({method:SignatureMethodSchema,typedName:z.string().nullable(),imageSha256:Sha256Schema.nullable(),nameDifferenceStatement:z.string().nullable()}).nullable(),
+  signature: z.object({method:SignatureMethodSchema,typedName:z.string().nullable(),imageSha256:Sha256Schema.nullable(),nameDifferenceStatement:z.string().nullable(),
+    /** What the signer filled in: every key they were asked for, also what they did not tick or left empty. */
+    initials:z.string().optional(),answers:z.record(z.string(),AnswerSchema).optional(),
+    /** The answers of earlier signers that the page showed. */
+    earlierAnswersSha256:Sha256Schema.optional()}).nullable(),
   /** Present only for completed evidence. */
   files: z.object({sealedSha256:Sha256Schema,certificateSha256:Sha256Schema}).nullable(),
   reason: z.string().nullable(),
@@ -931,6 +1037,18 @@ export const SigningOutcomeSchema = z.object({
 }).strict();
 export type SigningOutcome = z.infer<typeof SigningOutcomeSchema>;
 
+/** One printed line: where its letters start and stand, from the top-left corner of the page, and how wide it is. */
+export const AnswerLineSchema = z.object({ page: z.number().int(), x: z.number(), y: z.number(), size: z.number(), width: z.number(), text: z.string() });
+export type AnswerLine = z.infer<typeof AnswerLineSchema>;
+/** What is left out is left empty. Nothing is ticked unless it says true. */
+const AnswersSchema = withoutReservedKeys(z.record(SignerKeySchema, AnswerSchema), 'The key', LIMITS.blanks);
+const InitialsSchema = lineSchema(40);
+export const PreviewAnswersSchema = z.object({ answers: AnswersSchema.optional(), initials: InitialsSchema.optional() }).strict();
+export type PreviewAnswersInput = z.infer<typeof PreviewAnswersSchema>;
+/** Exactly what would be printed, and what is wrong with the rest. An answer that is still missing is not a mistake here. */
+export const AnswersPreviewSchema = z.object({ lines: z.array(AnswerLineSchema), issues: z.array(z.object({ path: z.string(), message: z.string() })) });
+export type AnswersPreview = z.infer<typeof AnswersPreviewSchema>;
+
 export const SigningViewSchema = z.object({
   title: z.string(),
   senderName: z.string(),
@@ -952,13 +1070,23 @@ export const SigningViewSchema = z.object({
     if((field.type==='name'||field.type==='date')&&field.text===undefined)
       ctx.addIssue({code:'custom',path:['text'],message:'A name or date box requires its printed text'});
   })),
-  /** Other signers' boxes and the exact printed name for name fields. */
+  /** Other signers' boxes, the exact printed name for name fields, and the initials of everybody with a lower order. */
   otherFields: z.array(z.object({ ...FieldBoxShape, signerName: z.string(), text: z.string().optional() })
     .superRefine((field, ctx) => {
       if (field.type === 'name' && field.text === undefined)
         ctx.addIssue({ code: 'custom', path: ['text'], message: 'A name box requires its printed text' });
     })),
-  consent: z.object({ version: z.string(), text: z.string() }),
+  /** What this signer fills in. Absent when nobody is asked for anything. */
+  inputs: z.array(z.object(InputShape)).optional(),
+  /** Only when this signer has boxes for initials. The proposal comes from the name, or is null when that cannot be printed. */
+  initials: z.object({ proposal: z.string().nullable() }).optional(),
+  /** What others fill in. `answer` is there for everybody with a lower order. People with the same order do not see each other's. */
+  otherInputs: z.array(z.object({ signerName: z.string(), label: z.string(), kind: InputKindSchema, boxes: InputShape.boxes, answer: AnswerSchema.optional() })).optional(),
+  /** What everybody with a lower order typed, as it will be printed, with their initials. */
+  earlierLines: z.array(AnswerLineSchema).optional(),
+  /** Send it back with the signature. It stands for all answers of earlier signers. */
+  earlierAnswersSha256: Sha256Schema.optional(),
+  consent: z.object({ version: ConsentVersionSchema, text: z.string() }),
   expiresAt: IsoInstantSchema,
 });
 export type SigningView = z.infer<typeof SigningViewSchema>;
@@ -976,7 +1104,11 @@ export const SubmitSignatureSchema = z
         /** Required when typedName differs from the signer's name after NFKC normalisation, lowercasing, trimming and replacing runs of whitespace with one space. */
         nameDifferenceAccepted: z.literal(true).optional() }).strict(),
     ]),
-    consent: z.object({ version: z.literal(SIGNER_CONSENT_VERSION), accepted: z.literal(true) }).strict(),
+    /** The version that the view showed. The other one is refused. */
+    consent: z.object({ version: ConsentVersionSchema, accepted: z.literal(true) }).strict(),
+    ...PreviewAnswersSchema.shape,
+    /** The value from the view. Required when the view has one. */
+    earlierAnswersSha256: Sha256Schema.optional(),
     /** The presented PDF hash the page showed, so acceptance binds to the document read. */
     documentSha256: Sha256Schema,
     printedDate: z.string().endsWith(' UTC', 'The printed date must end in UTC'),
