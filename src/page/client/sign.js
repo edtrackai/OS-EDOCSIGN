@@ -82,7 +82,6 @@ export async function signing(call) {
   copy(documentView.more);
   if(ownFields.length){
     const actions=element('div',undefined,documentView.more);actions.className='actions';
-    const fieldLabel=element('span','',actions);fieldLabel.setAttribute('role','status');
     let index=-1;
     button('Next box',actions,async()=>{
       index=(index+1)%ownFields.length;const field=ownFields[index];
@@ -90,6 +89,7 @@ export async function signing(call) {
         fieldLabel.textContent='Box '+(index+1)+' of '+ownFields.length+', '+field.type+', page '+field.page;
       }
     });
+    const fieldLabel=element('span','',actions);fieldLabel.setAttribute('role','status');
   }
   filling.build(steps,documentView,filling.boxes);
   const preview=element('section',undefined,steps);

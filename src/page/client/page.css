@@ -112,7 +112,7 @@ fieldset { max-width: 100%; }
 .signing input:focus-visible, .signing select:focus-visible { outline-offset: 0; }
 .signing .hint { color: var(--muted); }
 .signing .hint button { min-height: 24px; padding: 0 .25rem; border: 0; text-decoration: underline; background: none; }
-.next-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .6rem; background: var(--surface); border-top: 1px solid var(--line); }
+.next-bar { position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-inline: calc(-1 * clamp(.75rem, 3vw, 2rem)); padding: .6rem clamp(.75rem, 3vw, 2rem); background: var(--surface); border-top: 1px solid var(--line); }
 .next-bar p { margin: 0; font-weight: 600; }
 .next-bar button { flex: none; min-width: 6rem; }
 .next-bar.away { visibility: hidden; }
