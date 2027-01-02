@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.16.0
+
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 10 to 11. Everything that exists is kept. Earlier versions do not start with it any more, because they would send documents for an account that is closed. With the script, `sudo osedocsign upgrade 0.16.0` does all of it.
+- A customer can leave. Software with many customers can close the account of one, open it again and erase it, with the scope `accounts:manage` that it already has. In a closed account nothing new begins, and finished files stay available. See [When a customer leaves](docs/connect.md#when-a-customer-leaves).
+- An erase needs the id and the name of the account, happens 30 days later by default (`ERASE_AFTER_DAYS`) and not before the download links end that signers were promised, and can be called back until then. It takes everything of the customer. One row stays, without anything about a person.
+- New answer `account_closed` (409) of every call that would start something in a closed account.
+- `GET /v1/accounts/{accountReference}` shows where an account stands and how much is in it. `GET /v1/documents/{documentId}/file` gives the PDF of a template back, so that a customer can take everything along.
+- The operator has the commands `account`, `close-account`, `reopen-account`, `erase-account` and `closed-accounts`, and `delete-template`, which erases a template with all its versions and PDFs.
+- After a restore on the same server, customers who were erased since the backup come back shut, and `send-waiting` names them. No planned erase happens by itself after a restore.
+- The certificate no longer promises that the sender can get a file from the service for ever.
+- On the page for signing, a second press after **Next** signs only when the last step could be seen for a moment, also when the page hangs.
+- In a language that writes amounts with a comma, the page for signing shows the amount in that way too, beside the English one that is printed.
+- A file with the texts of a page is confirmed with a fingerprint. After any change it is a draft again until somebody confirms the new words.
+- A trial with a draft of a language is marked in every email and on the certificate too. The evidence has `statement.draft` then.
+- `compose.yaml`, which is for trials, starts PostgreSQL like the server script does. Another program of the computer with the number 999 can no longer read the database.
+- `docs/operators.md` says how to compare a download with the project.
+
 ## 0.15.0
 
 - Other languages for the people who sign. Each can read the page, the refusals and the emails in their own language, and change it at the top of the page. What they filled in stays, and they tick the agreement again in the new language. Without the new setting `SIGNING_LANGUAGES` everything stays in English.

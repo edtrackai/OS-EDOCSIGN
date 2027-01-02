@@ -401,6 +401,73 @@ return signing.call("POST", "/v1/office-sessions/confirm", customer, {"personId"
 - A computer that was asleep for longer than that also has to open the screens again. Saved documents stay, and so do boxes that were placed but not saved, until the tab is closed.
 - Confirmations have a limit of their own: 600 each minute for a customer and 1200 for a key.
 
+## When the name of a customer changes
+
+Send the new name once, with the id that you already use for them. In the call for the account there is no customer beside it:
+
+```js
+await signing.call('PUT', '/v1/accounts/customer-7', { body: { name: 'New Name Ltd' } });
+```
+
+The certificates of everything that is sent from then on have the new name. What was sent before keeps the old one, because that is what people signed.
+The emails and pages show the name that each document was sent with (`senderName`). In the office screens people see it before they send and can change it;
+if your software sends by itself, or opens the screens with a `start`, give it the new name there too.
+
+## When a customer leaves
+
+Your server needs the scope `accounts:manage` for this, and nobody can do it in the office screens.
+
+**1. Stop your own jobs for this customer first**: whatever sends documents, opens screens or repeats failed calls.
+
+**2. Close the account.**
+
+```js
+const account = await signing.call('POST', '/v1/accounts/customer-7/close', { body: { requests: 'finish' } });
+```
+
+Keep `account.id` in your database. After an erase it is the only way to find what is left of the account.
+
+From this moment nothing new begins: every call that makes or sends something answers 409 `account_closed`, also the one that usually makes an account when it is
+first needed. Office screens are closed, nobody can sign in, tables to many people stop, and there are no more reminders. You decide about documents that are out for signing:
+
+- `finish`: people can still sign them until their own end date, and the next person in turn is still invited.
+- `cancel`: all of them are cancelled. The links stop working at once, and within minutes everybody who got an invitation is told by email, as for every cancelled document.
+  A document that everybody has signed already is still finished. To change from `finish` to `cancel`, close the account again.
+
+Finished files stay available through the links that people received, for the 90 days they were promised. Your webhooks for this customer still arrive, and your server can read everything.
+`POST /v1/accounts/customer-7/reopen` opens the account again. What was cancelled, stopped or signed out stays so.
+
+**3. Fetch what you or your customer have to keep.** The calls for reading are enough, each with the customer beside it. Your key needs `requests:read`, and for the templates
+`templates:read` and `documents:read`, which the usual key of a product does not have:
+
+- `GET /v1/signature-requests?limit=100`, and with `cursor` the next pages: every document with its people, answers and hashes.
+- `GET /v1/signature-requests/{id}/files/{file}` for `sealed`, `certificate` and `proof` of the finished ones, and for `original` and `presented`.
+- `GET /v1/signature-requests/{id}/evidence`: what happened, and when.
+- `GET /v1/templates`, `GET /v1/templates/{id}` and `GET /v1/documents/{documentId}/file`: the templates and their PDFs.
+
+Keep the proof keys of the service (`/.well-known/esign-proof-keys.json`) with them, so that the files can be [checked](../README.md#verify-completed-files) later without the service.
+
+**4. Erase the account**, with its id and its name once more, so that a mix-up erases nobody:
+
+```js
+const { eraseAt } = await signing.call('POST', '/v1/accounts/customer-7/erase', { body: { accountId, name: 'Customer Ltd' } });
+```
+
+It is refused while documents are still out for signing. Otherwise it happens 30 days later, or after the number of days that the operator has set, which is at least 7. It also waits for the end of the last
+download link that somebody was promised; with `endFileLinks: true` it does not. Asking again never makes it later. Until `eraseAt` you can still open the account, and then nothing is erased.
+
+`GET /v1/accounts/customer-7` shows at any time what would go: how many documents were sent (`documents`), how many of them are `finished` and still `open`,
+when the last one was sent (`lastSentAt`), and until when people were promised their links (`fileLinksUntil`).
+
+When the time has come, everything of this customer is erased: documents, certificates, evidence, templates, logo, people, tables, webhooks and whatever waits to be sent. From the first moment of that
+no email and no webhook goes out any more, and it cannot be taken back. Only one row stays, without anything about a person: the id of the account, when and by which key it was closed and erased, and the number of documents.
+`GET /v1/accounts/{accountId}`, with the id you kept, answers with it: `status` is then `erased`. There is no webhook for it.
+
+**Your own id for the customer is erased too**, because it can be a name or an email address. So the same id makes a new, empty account when it is used again. That is right when
+a customer comes back. When a forgotten job does it, documents are sent in an account that nobody looks at; this is why your jobs stop first.
+
+Backups of the signing service still have the customer until they run out: see [Erase a customer](operators.md#erase-a-customer).
+
 ## The logo and colour of your customer
 
 Each customer can have a logo and one colour, which their signers see on the pages and in the emails. Give your key the
@@ -447,4 +514,5 @@ account with `PUT /v1/accounts/customer-7` and `{"name":"Customer Ltd"}`, withou
 - [ ] A "Send for signing" button checks that this person may use this record, and pressing it twice shows one document.
 - [ ] The webhook secrets are saved in your database, and a webhook without a right signature gets the answer 400.
 - [ ] Sessions are ended when somebody signs out or loses access, or they end by themselves with `confirmEveryMinutes`.
+- [ ] You know what your software does [when a customer leaves](#when-a-customer-leaves).
 - [ ] You have read [what is not included](../README.md#not-included-and-not-tested) and tried the whole journey with disposable documents.

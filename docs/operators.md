@@ -242,15 +242,27 @@ Restore only files that you or somebody you trust made: whoever wrote the file k
 A backup also brings back what was removed after it was made: revoked keys, deleted webhooks and erased documents. Look at your
 notes and remove them again.
 
+**Customers who were erased after the backup are back too, and open.** An empty server cannot know about them. Before `send-waiting`, compare `sudo osedocsign products` and the accounts of your software
+with your notes, or ask the software: it has kept the id of every account that it asked to erase. Erase these once more, which tells nobody and does not wait for anything:
+
+```sh
+sudo osedocsign operator erase-account ACCOUNT_ID --again
+```
+
+An erase that was only planned when the backup was made does not happen by itself after a restore, because it can have been called back since then. `send-waiting` names those accounts.
+
 ### Go back to a backup on the same server
 
 `sudo ls /opt/osedocsign/backups` shows the backups, and `sudo osedocsign restore /opt/osedocsign/backups/NAME` restores one of them, or an exported file. The script first tries the backup out
 in a database of its own that reaches nothing else, checks it, and then shows what would be missing and which revoked keys,
-deleted webhooks, erased documents, removed people and lost devices would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
+deleted webhooks, erased documents and customers, removed people and lost devices would come back. Nothing changes until you type the address of the service. Here too, nothing is sent until
 `send-waiting`.
 
 The database from before is not deleted. `sudo osedocsign use-old` lists the ones that were put aside, `use-old NAME` uses one again, and `delete-old NAME` deletes it. If
 documents were erased for a person who asked for it, they are also in the database that was put aside: delete that one too.
+
+Customers who were erased after the backup come back shut: their links do not work, nothing is sent for them, and their software gets `account_closed`. `send-waiting` names each one with the command that
+erases it again. If an account was erased by mistake and is the reason for the restore, open it with `operator reopen-account`; the emails and webhooks that waited for it are gone.
 
 ### Upgrade and going back
 
@@ -271,6 +283,8 @@ sudo bash /opt/osedocsign/versions/VERSION/server/osedocsign.sh restore /opt/ose
 sudo osedocsign send-waiting
 ```
 
+Going back to a version before 0.16.0 also brings customers back who were erased since then, and opens the closed ones, because those versions know nothing about it. Erase them again after the next upgrade.
+
 The programs and images of earlier versions stay. When you are sure that you do not need one any more:
 `sudo docker image rm osedocsign:VERSION` and delete its folder in `versions/`.
 
@@ -284,12 +298,15 @@ sudo osedocsign operator end-failed ACCOUNT_ID REQUEST_ID "Reason"
 sudo osedocsign operator delete-request ACCOUNT_ID REQUEST_ID "Reason"
 sudo osedocsign operator delete-document ACCOUNT_ID DOCUMENT_ID "Reason"
 sudo osedocsign operator delete-batch ACCOUNT_ID BATCH_ID "Reason"
+sudo osedocsign operator delete-template ACCOUNT_ID TEMPLATE_ID "Reason"
 sudo osedocsign operator reissue-links
 ```
 
 `ACCOUNT_ID` and the ID of the request are on each certificate, and your software gets them from the API. [Later in this guide](#failed-jobs) is what
 each of them does. The script stops and starts the service for the ones that need it. A deleted document stays in the backups that were made before, for up to
 14 days in the daily ones and for good in the ones that you made.
+
+A whole customer is closed and erased with [commands of its own](#erase-a-customer).
 
 ### Several installations, and additions of your own
 
@@ -641,6 +658,7 @@ Review retention obligations and ensure you have any necessary backup first.
 node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-request "$account_id" "$request_id" "Reason for deletion"
 node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-document "$account_id" "$document_id" "Reason for deletion"
 node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-batch "$account_id" "$batch_id" "Reason for deletion"
+node --env-file=.env --env-file=.env.admin dist/cli/index.js delete-template "$account_id" "$template_id" "Reason for deletion"
 ```
 
 Deletion refuses while outcome notices are waiting or failed. Wait for delivery or retry failed jobs. To override, append `--without-notices` and review the count of people who may miss a notice before confirming. Type the exact record ID when each command prompts you. The request deletion
@@ -652,13 +670,42 @@ its own PDF and texts. To erase what was filled in, delete those requests too.
 Your users' software can open the office screens with names and texts from its own record. They wait in the session and are
 erased when the draft is made or the session is ended, and otherwise with the whole session after about a day. Both commands also erase everything that is waiting
 in the account at that moment; whoever has such a link open gets the list of documents, and can press the button again.
-`delete-document` refuses while a request uses the PDF, and for good once any version of a template uses it, also when that
-template was put away: versions of a template are permanent.
+`delete-document` refuses while a request uses the PDF, or any version of a template, also when that template was put away.
+`delete-template` erases a template with all its versions and their PDFs. It refuses while a table that was made from it is not finished, also a stopped one. Documents that were made from it stay as they are, and so does a
+PDF that one of them still uses; the command says how many of those there are.
 A table that was sent to many people holds names, addresses and texts of its rows until 30 days after each was sent, and of the ones that did not go out until 30 days after it ended.
 `delete-request` also takes them out of the row it came from. `delete-batch` deletes a whole table that is not being sent any more; the documents that were made from it
 stay, and each can be deleted by itself. For those 30 days each row also has a fingerprint, by which the service notices that somebody sends the same again. It can only be compared with the link key of this service.
 Copies already delivered to third parties or held in backups remain subject
 to your retention and erasure processes.
+
+## Erase a customer
+
+The software of a product does this [by itself](connect.md#when-a-customer-leaves), with its own key. These commands are for an account that belongs to no such software, and for when the software cannot do it.
+The service goes on working. Without the script, write `node --env-file=.env dist/cli/index.js` instead of `sudo osedocsign operator`, and add `--env-file=.env.admin` for `closed-accounts` and `--again`.
+
+```sh
+sudo osedocsign operator account ACCOUNT_ID
+sudo osedocsign operator close-account ACCOUNT_ID finish
+sudo osedocsign operator erase-account ACCOUNT_ID
+sudo osedocsign operator reopen-account ACCOUNT_ID
+sudo osedocsign operator closed-accounts
+```
+
+- `account` shows the name of the account, how many documents it sent, how many of these are finished or still out for signing, when the last one was sent, and until when people were promised their download links.
+- `close-account` ends everything that is open. With `finish` documents that are out for signing can still be finished; with `cancel` instead they are cancelled, and the people who were invited are told.
+- `erase-account` shows the same as `account`, asks for the name, and then plans the erase: after `ERASE_AFTER_DAYS`, 30 unless you changed it, and not before the last of those links ends. You can write another number of days
+  after the id. With `0` it happens at once, if no such link is left; `--end-file-links` at the end does not wait for them. `--again` instead of the days erases at once, also an account that is open, and tells nobody, also not people who still have something to sign. It is only for an account that was erased before and [came back with a backup](#restore-on-an-empty-server).
+- `reopen-account` opens it again and takes a planned erase back, until the erase has begun.
+- `closed-accounts` lists every account that is closed, will be erased or was erased, and who asked for it: the id of a key, or `operator`.
+
+The account of a product that has customers of its own can be neither closed nor erased. Erase its customers one by one, and end its keys.
+
+The service erases in small steps beside its other work. If it stops in the middle, it goes on at the next start. An email or webhook that is being sent at that moment ends first, which can take up to ten minutes.
+If `account_work_failed` is in the log, an erase does not get on: the line names the account and the cause, and it is tried again every ten seconds.
+
+**Backups keep the customer until they run out**: 14 days for the daily ones of the script, and for good in every backup or export that you made yourself, in databases that a restore put aside, and in the one that each upgrade makes.
+Delete those when the erase has to be complete, and tell your customer until when the daily ones exist. The database itself can use the disk space again, but does not give it back to the computer.
 
 ## Backup and restore
 
@@ -712,6 +759,9 @@ otherwise the rest of them goes out at once, also what was sent after the backup
 `end-sign-ins` ends everything that was open when the backup was made: office screens, sign-ins and codes. People who were removed since then, and devices that were lost, are back; see
 them with `person list` and remove them again before you let anybody in.
 
+Accounts that were erased since the backup are back, and open. Run `closed-accounts` on the database in use before you replace it, and erase them again in the restored one with `erase-account ACCOUNT_ID --again` before it may send anything.
+The start with `--outgoing-work=hold` also takes back every erase that was planned in the backup. Ask for those again that are still wanted.
+
 Verify a known completed request and its downloaded file hashes using the original account's key and the restored service URL. Stop the restored service when done. Preserve compromised public keys, the link key, webhook encryption key and proof seed along with any retired keys.
 
 ## Upgrade
@@ -722,11 +772,12 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, versions 0.11.0 and 0.12.0 use version 8, version 0.13.0 uses version 9, and versions from 0.14.0 on use version 10. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, versions 0.11.0 and 0.12.0 use version 8, version 0.13.0 uses version 9, versions 0.14.0 and 0.15.0 use version 10, and versions from 0.16.0 on use version 11. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
+No version before 0.16.0 starts with its database, because they would send documents for an account that is closed.
 Version 0.14.0 starts with the database of 0.15.0, but knows no other languages than English. Before you go back to it, finish or cancel every request with a signer in another language:
 it would show that signer an English page, and its certificate would have the words that somebody agreed to without the English ones beside them.
 No version before 0.14.0 starts with its database, because they do not know which documents of a table are still to be sent.
