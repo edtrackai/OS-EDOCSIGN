@@ -532,21 +532,29 @@ about.other_answers
 files.about
   text: Signed files for {name}, sender named in the request: {sender}
 files.times
-  text: Completion recorded {completed}. Download by {expires}.
+  text: Finished on {completed}. You can download the files here until {expires}, so please save them.
 files.proof_note
   text: The separate Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact original document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.
 files.sealed
   text: Signed document (PDF)
+files.about_sealed
+  text: The document with all signatures. This is the file that you need.
 files.certificate
   text: Certificate (PDF)
+files.about_certificate
+  text: Shows who signed and when. Please keep it with the document.
 files.proof
   text: Proof (JSON)
+files.about_proof
+  text: A small file for computers. With it, a specialist can check later that nobody has changed the document or the certificate. You do not have to open it.
+files.proof_more
+  text: What the proof shows exactly
 files.size
   text: {size} KiB
 files.download
   text: Download {file}
 files.matches
-  text: File matches the recorded hash. Download requested.
+  text: The file is complete and was not changed on the way. Your browser is saving it.
 
 # --- Emails -----------------------------------------------------------------
 

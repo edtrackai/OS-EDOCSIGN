@@ -764,20 +764,32 @@ files.about
   English: Signed files for {name}, sender named in the request: {sender}
   text: Fișiere semnate pentru {name}, expeditorul numit în cerere: {sender}
 files.times
-  English: Completion recorded {completed}. Download by {expires}.
-  text: Finalizare înregistrată la {completed}. Descărcați până la {expires}.
+  English: Finished on {completed}. You can download the files here until {expires}, so please save them.
+  text: Finalizat la {completed}. Puteți descărca fișierele de aici până la {expires}, așa că vă rugăm să le salvați.
 files.proof_note
   English: The separate Ed25519 proof shows that the holder of this service’s proof key signed the fingerprints of the exact original document, presented PDF, sealed PDF and certificate together with the completion time recorded by the service. It does not show when or whether the files were sent to anyone.
   text: Dovada Ed25519 separată arată că deținătorul cheii de dovadă a acestui serviciu a semnat amprentele digitale exacte ale documentului original, ale PDF-ului prezentat, ale PDF-ului sigilat și ale certificatului, împreună cu ora finalizării înregistrată de serviciu. Nu arată când sau dacă fișierele au fost trimise cuiva.
 files.sealed
   English: Signed document (PDF)
   text: Document semnat (PDF)
+files.about_sealed
+  English: The document with all signatures. This is the file that you need.
+  text: Documentul cu toate semnăturile. Acesta este fișierul de care aveți nevoie.
 files.certificate
   English: Certificate (PDF)
   text: Certificat (PDF)
+files.about_certificate
+  English: Shows who signed and when. Please keep it with the document.
+  text: Arată cine a semnat și când. Păstrați-l împreună cu documentul.
 files.proof
   English: Proof (JSON)
   text: Dovadă (JSON)
+files.about_proof
+  English: A small file for computers. With it, a specialist can check later that nobody has changed the document or the certificate. You do not have to open it.
+  text: Un fișier mic pentru calculatoare. Cu el, un specialist poate verifica mai târziu că nimeni nu a schimbat documentul sau certificatul. Nu trebuie să îl deschideți.
+files.proof_more
+  English: What the proof shows exactly
+  text: Ce arată exact dovada
 files.size
   English: {size} KiB
   text: {size} KiB
@@ -785,8 +797,8 @@ files.download
   English: Download {file}
   text: Descărcați: {file}
 files.matches
-  English: File matches the recorded hash. Download requested.
-  text: Fișierul corespunde amprentei digitale înregistrate. Descărcarea a fost cerută.
+  English: The file is complete and was not changed on the way. Your browser is saving it.
+  text: Fișierul este complet și nu a fost schimbat pe drum. Browserul îl salvează.
 
 # --- Emails -----------------------------------------------------------------
 

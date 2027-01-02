@@ -4,6 +4,7 @@ import { showLanguages } from './language.js';
 import { errorMessage, printableTime, saveBytes, verifyFile } from './logic.js';
 import { speak, words } from './words.js';
 
+const ABOUT = { sealed: 'files.about_sealed', certificate: 'files.about_certificate', proof: 'files.about_proof' };
 export async function files(call) {
   const view = await call('openFiles');
   await speak(view.language);
@@ -14,10 +15,16 @@ function show(call, view) {
   // Only for this window. The emails are already sent.
   showLanguages(async code => { await speak(code); show(call, view); return ''; });
   element('p', words('files.times', { completed: printableTime(view.completedAt), expires: printableTime(view.expiresAt) }), content);
-  element('p', words('files.proof_note'), content);
   for (const entry of view.files) {
     const section = element('section',undefined,content), label = words('files.' + entry.file);
     element('h2',label,section);
+    element('p',words(ABOUT[entry.file]),section);
+    if (entry.file === 'proof') {
+      // Exact, and only for those who want to know.
+      const exactly = element('details',undefined,section);
+      element('summary',words('files.proof_more'),exactly);
+      element('p',words('files.proof_note'),exactly);
+    }
     element('p',words('files.size', { size: Math.ceil(entry.size/1024) }),section);
     const feedback = element('p','',section);
     feedback.setAttribute('role','status');
