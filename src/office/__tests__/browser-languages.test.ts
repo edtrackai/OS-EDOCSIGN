@@ -255,3 +255,15 @@ check('a table can name the language of each signer', async () => {
   const first = await visit(await until(() => b.f.mailbox('ada@example.com'))); await read(first, 'ż-pl ');
   await first.context().close(); await page.close();
 });
+
+check('a name that cannot be printed leads to drawing it, in every language', async () => {
+  const { id, link } = await invite('pl'), page = await visit(link);
+  await read(page, 'ż-pl '); await fillIn(page, 'ż-pl ');
+  const typed = page.locator('input[autocomplete=name]');
+  await typed.fill('王'); await typed.press('Tab');
+  for (const tick of await page.locator('input[type=checkbox]:visible').all()) await tick.check();
+  await page.getByRole('button', { name: /^ż-pl Sign document/ }).click();
+  await page.getByText(/^ż-pl Your typed name cannot be printed using the available letters/).waitFor();
+  expect([await page.locator('#drawing').isVisible(), (await signer(id)).status]).toEqual([true, 'viewed']);
+  await page.context().close();
+}, /422|400/);
