@@ -281,7 +281,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     button('Change the details', change, () => form(draft));
     button('Change where they sign', change, () => where(draft));
     const last = element('section', undefined, content);
-    element('p', 'The PDF, the title and the message are kept for good, also when the template is put away. Check that there are no personal details in them that may have to be deleted one day.', last);
+    element('p', 'The PDF, the title, the message and the names of the blanks are kept for good, also when the template is put away. Check that there are no personal details in them that may have to be deleted one day.', last);
     const doing = action(last);
     button('Save the template', last, () => {
       if (change.inert) return;

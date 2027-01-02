@@ -282,13 +282,16 @@ test.skipIf(!databaseUrl)('making a PDF takes an upload place, and a call that g
   try {
     const { blanks: _blanks, ...plain } = content;
     const old = await boss.ok('createOfficeTemplate', {}, plain) as Template;
-    // Two people of the company send a file that never ends.
-    for (const { token, call } of [boss, bob]) {
+    // Two people of the company send a file that never ends, and again when the check below was there first.
+    const hold = (token: string) => {
       const upload = request(t.base + '/office/documents?filename=slow.pdf', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/pdf', 'idempotency-key': randomUUID(), 'content-length': 1000 } });
       upload.on('error', () => {});
+      upload.once('response', answer => { answer.resume(); hold(token); });
       upload.write('%PDF');
       slow.push(upload);
-      await new Promise(resolve => upload.once('socket', socket => socket.once('connect', resolve)));
+    };
+    for (const { token, call } of [boss, bob]) {
+      hold(token);
       // Nobody can send two files at once, so this is refused as soon as the first has its place.
       await until(async () => { const second = await call('uploadOfficeDocument', {}, t.f.bytes); await second.arrayBuffer(); return second.status === 503 || undefined; });
     }

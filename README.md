@@ -368,7 +368,7 @@ To send it, call `POST /v1/signature-requests/from-template` with a key that has
 - `reference` is your own name for the template. It is unique in the account and can never be changed. When one key serves many customers, each customer has templates of their own, and the same reference can name one in each.
 - A change makes a new version with `POST /v1/templates/{templateId}/versions`. Send the version you changed as `baseVersion`; the answer is `template_changed` if somebody else saved in the meantime. Versions are permanent, and the request, its evidence and the certificate name the one that was used.
 - A new version does not withdraw an earlier one: software, and somebody who already has the template open, can still use that version by its number. To stop all versions, put the template away.
-- The PDF, title and message of every version are kept for good. Do not put personal details in them.
+- The PDF, title, message and blanks of every version are kept for good. Do not put personal details in them. What is filled in later is never kept in a template.
 - A template is put away and taken back, never deleted. While it is put away, nobody can use or change it. An account can have 200 templates, with the ones that were put away.
 
 #### Blanks
