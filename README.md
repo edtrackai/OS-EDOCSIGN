@@ -454,8 +454,8 @@ People who sign can read the page and the emails in another language than Englis
 `SIGNING_LANGUAGES`. Without that setting nothing changes. The document, its title, your message and your questions are never translated.
 
 There are two languages so far, Polish (`pl`) and Romanian (`ro`), both as **drafts that nobody has confirmed**. On a real address the service does not use a draft:
-it writes `signing_language_not_confirmed` to its log and goes on in English. With `BASE_URL` on your own computer a draft can be tried, and every page says that it
-is one. [Translating for people who sign](docs/translating.md) says how a language is corrected, confirmed or added.
+it writes `signing_language_not_confirmed` to its log and goes on in English. With `BASE_URL` on your own computer a draft can be tried, and every page, every email
+and the certificate say that it is one. [Translating for people who sign](docs/translating.md) says how a language is corrected, confirmed or added.
 
 - `signers[].language` when a request is made, for example `"language":"pl"`. With a template, it stands with the person in `people` or `extraPeople`. So does it in the rows of a batch.
 - A table under **Send to many** can have a column for the language of each person, with the code or the name of it: `pl`, `Polski` or `Polish`. Without one, or where it is empty, the language of the account counts. The office screens show this only when a language is switched on.

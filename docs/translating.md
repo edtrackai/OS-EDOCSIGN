@@ -82,7 +82,7 @@ the list in `src/languages/__tests__/statements.test.ts`. When only an English t
 ## Look at your translation
 
 Start the service [on your own computer](../README.md#running-it) with `SIGNING_LANGUAGES=pl` in `.env`. Only there, a draft can be used.
-Every page then says that it is a draft. Look at the page for signing on a narrow screen too, and fill in something wrong on purpose.
+Every page, every email and the certificate then say that it is a draft. Look at the page for signing on a narrow screen too, and fill in something wrong on purpose.
 
 ## A new language
 

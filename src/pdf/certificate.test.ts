@@ -71,6 +71,7 @@ function expectFacts(input: SealInput, sealed: Uint8Array, lines: Line[], certif
     if (signer.signature.method === 'drawn') has(record, 'Drawing SHA-256: ' + sha256(signer.signature.imagePng));
     else if (signer.signature.typedName !== signer.signature.typedName.normalize('NFC')) has(record, 'Exact typed Unicode code points: ' + [...signer.signature.typedName].map(char => 'U+' + char.codePointAt(0)!.toString(16).toUpperCase()).join(' '));
     const language = event.statement!.language;
+    if (event.statement!.draft) has(block, 'Language of the page at signingPolishThis was a trial: nobody had confirmed the translation that this signer was shown. Not for real signatures.'); else expect(block).not.toContain('trial');
     if (language) has(block, 'Language of the page at signing' + 'Polish'); else expect(block).not.toContain('Language');
     if (signature.nameDifferenceStatement) has(block, 'Confirmed by this signer' + (language ? ' in Polish' : '') + quoted(signature.nameDifferenceStatement)); else expect(block).not.toContain('Confirmed');
     const released = input.evidence.find(({ type, signerId }) => type === 'document_delivered' && signerId === signer.signerId);
@@ -128,6 +129,13 @@ it.each(Object.keys(cases).flatMap(name => [[name, false], [name, true]] as cons
   if (!certified) expect(sha256((await engine.seal(input)).certificate)).toBe(sha256(certificate));
   const pictures = (await PDFDocument.load(certificate)).context.enumerateIndirectObjects().filter(([, object]) => object instanceof PDFRawStream && object.dict.has(PDFName.of('SMask')));
   expect(pictures).toHaveLength(input.signers.filter(({ signature }) => signature.method === 'drawn').length);
+}, 30_000);
+
+it('marks a signature that was made with a draft of a language', async () => {
+  const input = await cases.polish!();
+  for (const event of input.evidence) if (event.statement?.language) event.statement.draft = true;
+  const { sealed, certificate } = await engine.seal(input);
+  expectFacts(input, sealed, (await read(certificate)).lines);
 }, 30_000);
 
 it('says near the top when the sender accepted the statement, when the document is from a batch and went out later', async () => {

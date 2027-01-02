@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
 import { ENGLISH, sayEnglish } from '../languages/index.js';
 import type { Say } from '../languages/say.mjs';
-import { noLanguages, notSwitchedOn, statementIn, wordsSha256, type Languages } from '../languages/languages.js';
+import { DRAFT_EMAIL, noLanguages, notSwitchedOn, statementIn, wordsSha256, type Languages } from '../languages/languages.js';
 import { lookColours } from '../look/colours.js';
 import { logoCid, mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
@@ -430,11 +430,12 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       '<a href="'+address+'" style="display:inline-block;padding:10px 18px;color:'+colours.buttonText+';font-weight:bold;text-decoration:none">'+escapeHtml(linkLabel)+'</a></td></tr></table>':
       '<p><a href="'+address+'">'+escapeHtml(linkLabel)+'</a></p>';
     const written='<p style="overflow-wrap:anywhere;word-break:break-word">'+escapeHtml(text).replaceAll('\n','<br>')+'</p>'+(url?link(escapeHtml(url))+'<p style="word-break:break-all;overflow-wrap:anywhere">'+escapeHtml(url)+'</p>':''),language=languageOf(s);
+    const trial=Boolean(language?.draft);
     const message={
       messageId,to:{name:s.name,email:s.email},subject,
-      text:url?text+'\n'+url:text,
+      text:(trial?DRAFT_EMAIL+'\n\n':'')+(url?text+'\n'+url:text),
       // Links, hashes and long words break, so that a phone never has to show a page wider than its screen.
-      html:language?'<div lang="'+language.code+'">'+written+'</div>':written,
+      html:language?(trial?'<p lang="'+ENGLISH+'">'+DRAFT_EMAIL+'</p>':'')+'<div lang="'+language.code+'">'+written+'</div>':written,
     };
     if(!logo)return mailer.send(message,signal);
     try{await mailer.send({...message,html:top+message.html,logo:logo.png},signal);}

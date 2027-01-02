@@ -448,7 +448,7 @@ export const ANSWERS_CONSENT_VERSION = '2027-01-02.v2';
 /** One of the two above. In another language it has the language and a number at the end, for example `2026-12-31.v1/pl.1`. */
 const ConsentVersionSchema = z.string().max(64).regex(/^[\w.-]+(?:\/[a-z]{2,3}\.\d{1,6})?$/, 'Use the version from the view');
 /** Words that somebody agrees to. In another language than English, with the English wording that they were translated from. */
-export interface AgreedWords { version: string; text: string; language?: string; english?: { version: string; text: string } }
+export interface AgreedWords { version: string; text: string; language?: string; english?: { version: string; text: string }; draft?: true }
 export function signerConsent(signerName: string, asks: boolean): { version: string; text: string } {
   return asks ? { version: ANSWERS_CONSENT_VERSION,
     text: `I confirm that I am ${signerName.trim()}, that I have read and agree to this document together with what other signers filled in and was shown to me, that what I filled in is correct, and that I intend my electronic signature to be my legal signature, in the same way as signing on paper.` }
@@ -1262,7 +1262,9 @@ export const EvidenceEventSchema = z.object({
   /** User-agent text reported by the client. */
   userAgent: z.string().max(1024).nullable(),
   /** The exact words recorded with acceptance and the supplied name, for `created` or `sent` (sender) and `signed` (signer). */
-  statement: z.object({ version: z.string(), text: z.string(), agreedBy: z.string(), ...TranslatedSchema.partial().shape }).nullable(),
+  statement: z.object({ version: z.string(), text: z.string(), agreedBy: z.string(), ...TranslatedSchema.partial().shape,
+    /** Only in a trial on the operator's own computer: nobody had confirmed the words in this language. */
+    draft: z.literal(true).optional() }).nullable(),
   /** Present only for signed evidence. Drawn marks record the hash of the PNG rather than its bytes. */
   signature: z.object({method:SignatureMethodSchema,typedName:z.string().nullable(),imageSha256:Sha256Schema.nullable(),nameDifferenceStatement:z.string().nullable(),
     /** About the words in `nameDifferenceStatement`, when they are not in English. */

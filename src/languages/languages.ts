@@ -70,10 +70,11 @@ export function readLanguage(code: string, at = folder, drafts = false): Languag
   const used = (drafts ? undefined : editions.find(({ confirmed }) => confirmed)) ?? editions[0];
   if (!used) return undefined;
   const words = speaker(used.texts, code);
+  const draft = !confirmed || !used.confirmed;
   return {
-    code, name, draft: !confirmed || !used.confirmed, texts, say: speaker(texts, code, sayEnglish),
+    code, name, draft, texts, say: speaker(texts, code, sayEnglish),
     notes: { notTranslated: words('note.not_translated'), records: words('note.records') },
-    statement: (kind, signerName) => ({ version: `${versions[kind]}/${code}.${used.edition}`, text: words('statement.' + kind, { name: signerName.trim() }), language: code, english: { version: versions[kind], text: speaker(englishStatements, ENGLISH)('statement.' + kind, { name: signerName.trim() }) } }),
+    statement: (kind, signerName) => ({ version: `${versions[kind]}/${code}.${used.edition}`, text: words('statement.' + kind, { name: signerName.trim() }), language: code, ...(draft ? { draft } : {}), english: { version: versions[kind], text: speaker(englishStatements, ENGLISH)('statement.' + kind, { name: signerName.trim() }) } }),
   };
 }
 /** The languages that the operator switched on. A draft is left out, and English used instead, except where drafts can be tried. */
@@ -85,6 +86,8 @@ export function createLanguages(codes: readonly string[], drafts: boolean, logge
     return [];
   }));
 }
+/** Stands first in every email of a trial with a draft, and always in English. */
+export const DRAFT_EMAIL = 'This is a trial: nobody has confirmed the translation below. Not for real signatures.';
 /** What is said about a language that is off. Nobody gets English without a word instead. */
 export const notSwitchedOn = (languages: Languages) => 'This language is not switched on. Available: ' + [ENGLISH, ...languages.keys()].join(', ');
 /** The fingerprint of everything that a signer sees in another language beside the button. The same version can have other words after somebody changed a file. */

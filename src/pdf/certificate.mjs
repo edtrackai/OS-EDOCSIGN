@@ -259,6 +259,7 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
         picture(image, width, height);
       }
       if (signed?.statement?.language) fact('Language of the page at signing', languages.of(signed.statement.language));
+      if (signed?.statement?.draft) write('note', 'This was a trial: nobody had confirmed the translation that this signer was shown. Not for real signatures.');
       if (difference) text(translated ? `Confirmed by this signer in ${languages.of(translated.language)}` : 'Confirmed by this signer', quoted(difference));
       write('note', delivered ? `The service released the complete document for download by this signer: ${readable(delivered.occurredAt)}. This does not show that the signer received or read it.`
         : 'No release of the complete document recorded before this signature.');

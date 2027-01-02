@@ -47,7 +47,13 @@ test.skipIf(!databaseUrl)('the drafts can be tried on this computer up to the fi
       await until(async () => (await client.getRequest(id)).status === 'completed' || undefined);
       const certificate = (await words(await client.download(id, 'certificate'))).replace(/\s+/g, ' ');
       expect(certificate).toContain(view.consent.text);
-      expect(certificate).toContain('Language of the page at signing ' + name);
+      expect(certificate).toContain(`Language of the page at signing ${name} This was a trial: nobody had confirmed the translation that this signer was shown.`);
+      // Every email says it first, also where nobody reads the language.
+      const mails = await until(() => { const own = f.mail.filter(({ to }) => to.email === email); return own.length >= 2 ? own : undefined; });
+      for (const { text, html } of mails) {
+        expect(text).toMatch(/^This is a trial: nobody has confirmed the translation below\. Not for real signatures\.\n\n\S/);
+        expect(html).toMatch(new RegExp(`^<p lang="en-GB">This is a trial: [^<]+</p><div lang="${language}">`));
+      }
     }
   } finally { await f.close(); }
 }, 60_000);
