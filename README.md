@@ -218,7 +218,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.16.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.17.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install

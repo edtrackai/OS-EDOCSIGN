@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.17.0
+
+Somebody who had never seen the project built it into a small program with nothing but the guide. This version repairs what cost them time or trust.
+
+- **The emails read like letters.** The invitation greets the person, says who asks, for what and until when, and that nothing is signed until they confirm it at the end. It says once and calmly that the sender chose the name and that the service has not checked it. The other emails are written in the same way, and the long codes of the files stand on the certificate and not in the email any more.
+- Placing a box takes one press on the page. The controls are beside the document, or in a bar below it on a phone, and a new box appears where you can see it.
+- The list of documents shows who signs, so documents with the same title can be told apart.
+- After the last signature the page finds out by itself when the signed files are ready. The page for the files explains them in plain words.
+- `docs/connect.md` begins with a short way from nothing to the first signed document in your own software. Its commands are tried word for word before every release.
+- `insufficient_scope` names the permission that the key does not have, and the connection files for Node, PHP and Python pass on the sentence of the service with every error.
+- When the address of your software is missing in `OFFICE_FRAME_ORIGINS`, a sentence says so in place of an empty frame.
+- The mail catcher of the local trial keeps working, with its emails, when the service is stopped, restarted or gets a changed setting.
+- The local trial looks at its ports before it builds anything, and `TRIAL_PORT` and `TRIAL_MAIL_PORT` choose others. After a start that failed half-way, run the same command again. It keeps the keys and every document.
+- `sudo osedocsign check-mail you@example.com` sends a test email and says in plain words what is wrong.
+- The guide for operators begins with "Your first day": which server, emails that arrive, a backup in another place, and how to hear that the service is down.
+- The database does not change.
+
 ## 0.16.0
 
 - **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 10 to 11. Everything that exists is kept. Earlier versions do not start with it any more, because they would send documents for an account that is closed. With the script, `sudo osedocsign upgrade 0.16.0` does all of it.
