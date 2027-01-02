@@ -474,7 +474,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       people.forEach(({role},index)=>{if(!made.roles.some(({key})=>key===role))throw below(`people.${index}.role`,'The template has no role with this key');});
       const values=Object.fromEntries(Object.entries(given).filter((entry):entry is [string,string]=>entry[1]!==null));
       at('',()=>pdf.assertValueFormats(made.blanks??[],values));
-      return {...rest,template:use,people:people.map(({role,name,email})=>({role,name:name??'',email:email??''})),values};
+      return {...rest,template:use,// The roles say who is who, so the order means nothing. Sorted, the same people are the same start.
+        people:people.map(({role,name,email})=>({role,name:name??'',email:email??''})).sort((a,b)=>a.role<b.role?-1:1),values};
     },
     async planStart(c,tx){
       const start=await tx.lockOfficeStart(c.sessionId);

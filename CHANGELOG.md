@@ -7,6 +7,7 @@
 - The screens tell the page around them when a document was sent, with the message `osedocsign:sent` and the id of the request. The browser file in `examples/connect` passes it on.
 - The example software has a record with two such buttons, and the guide has samples for PHP and Python.
 - `values` and `metadata` with more keys than there can be are refused before they are read.
+- `GET /openapi.json` is limited to 60 calls per minute for each address, and has an `ETag`.
 - No migration is needed when you come from 0.4.0 or 0.5.0, and sessions without `start` work as before.
 
 ## 0.5.0

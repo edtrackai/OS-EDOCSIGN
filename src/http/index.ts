@@ -2,6 +2,7 @@ import express, { type Request, type Response, type Router, type NextFunction } 
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { canonical } from '../canonical.js';
 import * as c from '../contract/index.js';
 import { registerHttpDrain } from '../server.js';
 import { pageAssets } from './page-assets.js';
@@ -31,8 +32,9 @@ export interface LinkBodyLimits { readonly total: number; readonly perAddress: n
 export interface OfficeLimits { readonly total: number; readonly perAccount: number; readonly perPerson: number; readonly ms: number }
 export interface OfficeUploadLimits { readonly total: number; readonly perAccount: number; readonly ms: number; readonly idleMs: number }
 
-const descriptionJson = JSON.stringify(openapi());
+const descriptionBytes = Buffer.from(JSON.stringify(openapi()));
 const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
+const descriptionTag = JSON.stringify(sha(descriptionBytes));
 /**
  * Whoever sends a body makes everybody wait while it is read and checked, also without a login. So each route takes no more
  * than its largest lawful body, and the number of values is counted before anything is made from them.
@@ -303,15 +305,6 @@ function cleanFilename(value: string): string {
   return value.split(/[\\/]/).pop()?.replace(/[^a-zA-Z0-9._ -]/g, '_').replace(/^\.+/, '').trim().slice(0, 200) || 'document.pdf';
 }
 
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
-  if (value !== null && typeof value === 'object') {
-    return '{' + Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item)).join(',') + '}';
-  }
-  return JSON.stringify(value);
-}
-
 function bearer(req: Request): string {
   return /^Bearer ([^\s,]+)$/i.exec(req.get('authorization') ?? '')?.[1] ?? '';
 }
@@ -379,7 +372,6 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
   }
   registerHttpDrain(app,async()=>{draining=true;while(active.size)await Promise.allSettled(active.keys());},()=>[...active.values()]);
   const keyDocument=JSON.stringify({keys:proofSigner.keys()});
-  const description=descriptionJson;
   let ready:Promise<c.EsignError|null>|undefined;
   let readyUntil=0;
   app.disable('x-powered-by');
@@ -784,7 +776,13 @@ export function createHttpApp({ signing, keys, office, templates, webhooks, stor
     if(failure)throw failure;
     res.json({ status: 'ok' });
   }));
-  app.get(c.SYSTEM_ROUTES.openapi, validateSystemRequest, (_req, res) => res.type('application/json').send(description));
+  app.get(c.SYSTEM_ROUTES.openapi, validateSystemRequest, tracked(async (req, res) => {
+    await limit('openapi:' + rateAddress(origin(req).ip), 60);
+    res.set({ ETag: descriptionTag, 'Cache-Control': 'no-cache' });
+    // Express ignores this header from Node's own fetch, which adds no-cache to it.
+    if (req.get('if-none-match')?.includes(descriptionTag)) { res.status(304).end(); return; }
+    res.type('application/json').send(descriptionBytes);
+  }));
   app.get(c.SYSTEM_ROUTES.proofKeys,validateSystemRequest,(_req,res)=>res.type('application/json').send(keyDocument));
   app.use(pageAssets());
   app.use(pages);

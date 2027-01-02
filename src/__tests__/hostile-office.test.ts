@@ -55,6 +55,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
         case 'startOffice': return { code: 'a'.repeat(43) };
         // A correction of a filled-in draft, which fills its PDF in again.
         case 'createOfficeDraft': if (g.chance(0.3)) return { ...own.input('Own title'), documentId: filled.documentId, replaces: filled.id, values: { ...values, note: 'Note ' + g.int(1000) } };
+          if (g.chance(0.2)) return { ...own.input('Own title'), ...(g.chance(0.5) ? { documentId: g.pick([...hidden.map(each => each.documentId), theirs.documentId]) } : {}), fromStart: true };
           return { ...own.input('Own title'), ...(g.chance(0.3) ? { replaces: g.pick([mine.id, ...hidden.map(each => each.id)]) } : {}) };
         case 'saveOfficePlacement': return { revision: mine.placementRevision, placement: { mode: 'signature_page' } };
         case 'createOfficeTemplate': return boss.template('Own template', g.chance(0.5));
@@ -69,7 +70,7 @@ it.skipIf(!databaseUrl)('a sender’s session survives generated requests, and n
     };
     for (let n = 0; n < count; n++) {
       if (n % 40 === 0) { await s.forgetLimits(); mine = await own.draft('Own title'); template = await boss.make('Own template'); filled = await own.fill(formed.id); }
-      if (n % 10 === 0) starter = await ready();
+      if (n % 20 === 0) starter = await ready();
       const name = n < names.length * 2 ? names[n % names.length]! : g.pick(names);
       // Each route gets one call that is right before the others, so that none is only ever refused.
       const route = OFFICE_ROUTES[name], plain = n < names.length;

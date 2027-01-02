@@ -159,7 +159,8 @@ export function openapi() {
         ? {type:'object',description:'OpenAPI 3.1 description of this service.'}
         : schema(z.object({status:z.literal('ok')}))}}},
       400:errorResponse(400,['invalid_request']),500:errorResponse(500,['internal_error']),
-      ...(name==='ready'?{503:{...errorResponse(503,['unavailable']),headers:{'Retry-After':{schema:{type:'integer',minimum:1}}}}}:{}),
+      ...(name==='openapi'?{304:{description:'Not changed since the answer with this ETag.'},429:errorResponse(429,['rate_limited'])}:{}),
+      ...(name==='ready'||name==='openapi'?{503:{...errorResponse(503,['unavailable']),headers:{'Retry-After':{schema:{type:'integer',minimum:1}}}}}:{}),
     } } };
   }
   return {

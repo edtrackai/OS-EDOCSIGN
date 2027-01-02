@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { canonical } from '../canonical.js';
 import { EsignError, LIMITS, officeUrl } from '../contract/index.js';
 import type { Clock, FoundOfficeSession, IdGenerator, OfficeSessionService, SigningService, Store, StoredOfficeSession } from '../contract/index.js';
 
@@ -43,7 +44,7 @@ export function createOfficeSessionService({ store, clock, ids, baseUrl, checkSt
         await tx.insertOfficeSession({
           id: ids.next('officeSession'), accountId: caller.accountId, apiKeyId: caller.apiKeyId,
           ...(caller.keyAccountId === undefined ? {} : { keyAccountId: caller.keyAccountId }), person, role, metadata,
-          ...(start ? { start, startKey: 'office-start:' + hash(JSON.stringify([person.id, start, metadata])) } : {}),
+          ...(start ? { start, startKey: 'office-start:' + hash(canonical([person.id, start, metadata])) } : {}),
           codeHash: hash(code), codeExpiresAt, createdAt, tokenHash: null, startedAt: null, lastUsedAt: null, endedAt: null,
         });
       });

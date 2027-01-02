@@ -211,7 +211,7 @@ const roles = [{ key: 'one', label: 'Signer', order: 1 }];
 export const blanks = [{ key: 'rent', label: 'Rent', kind: 'money', symbol: '£', boxes: [{ page: 1, x: 40, y: 200, width: 200, height: 20 }] }, { key: 'note', label: 'Note', kind: 'lines', required: false, boxes: [{ page: 1, x: 40, y: 240, width: 200, height: 60 }] }];
 export const values = { rent: '1250.50', note: 'Flat 4\nMain Street' };
 const box = { signer: 'one', type: 'signature', page: 1, x: 40, y: 60, width: 160, height: 50 };
-function validBody(name: string, side: Prepared): unknown {
+function validBody(name: string, side: Prepared, g?: ReturnType<typeof generator>): unknown {
   switch (name) {
     case 'createRequest': return { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, metadata: { a: 'b' },
       signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] }, send: false,
@@ -224,7 +224,8 @@ function validBody(name: string, side: Prepared): unknown {
     case 'replacePlacement': return { placement: { mode: 'fields', fields: [box, { ...box, signer: 'two', y: 200 }] } };
     case 'saveAccount': return { name: 'Customer Ltd' };
     case 'createOfficeSession': return { person: { id: 'user-1', name: 'Office user', email: 'office@example.com' }, role: 'manager', metadata: { a: 'b' },
-      start: { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
+      start: g?.chance(0.5) ? { documentId: side.documentId, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5, signers: [{ key: 'one', name: 'Signer', email: 'signer@example.com', order: 1 }], placement: { mode: 'fields', fields: [box] } }
+        : { template: { id: side.template.id, version: 1 }, people: [{ role: 'one', name: 'Signer', email: 'not complete' }], values, title: 'Title', message: 'Hello', senderName: 'Sender', expiresInDays: 5 } };
     case 'endOfficeSessions': return { personId: 'user-1' };
     case 'rotateWebhookSecret': return { revokePrevious: false };
     case 'voidRequest': return { reason: 'No longer needed' };
@@ -304,7 +305,7 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
       body = g.chance(0.3) ? bytes.subarray(0, g.int(bytes.length)) : bytes;
       headers['content-type'] = g.chance(0.9) ? 'application/pdf' : g.pick(['text/plain', 'application/pdf; charset=x', 'multipart/form-data; boundary=x', '/']);
     } else if (route.method !== 'GET' && route.method !== 'DELETE' || g.chance(0.05)) {
-      const valid = validBody(route.name, side);
+      const valid = validBody(route.name, side, g);
       if (valid !== undefined || g.chance(0.1)) {
         body = JSON.stringify(g.chance(['replacePlacement','submitSignature'].includes(route.name)?0.85:0.65) ? valid ?? {} : spoil(g, valid ?? {})) ?? '';
         if (g.chance(0.05)) body = g.pick(['', '{', '[' .repeat(50000), '{"a":1}{"a":2}', '"', 'null', '\u0000', '{"title":1,"title":2}', '\ufeff{}']);
@@ -314,7 +315,12 @@ export async function bombard(s: Service, kind: 'api' | 'link', seed: number, co
     }
     if (body !== undefined) headers['content-length'] = String(Buffer.byteLength(body));
     const what = `seed ${seed} case ${caseNumber} ${route.name} ${route.method} ${JSON.stringify(path)}`;
-    try { s.check(await s.call(route.method, path, headers, body), what, route); }
+    try {
+      const answer = await s.call(route.method, path, headers, body);
+      s.check(answer, what, route);
+      // The answer is only a link, so nothing in it would show that it opens something of the other side.
+      if (route.name === 'createOfficeSession' && side === foreign && typeof body === 'string' && [side.documentId, side.template.id].some(each => body.includes(`"${each}"`))) expect(answer.status, what).toBeGreaterThanOrEqual(400);
+    }
     catch(error) {
       const details=JSON.stringify({contentType:headers['content-type'],bodyBytes:body===undefined?0:Buffer.byteLength(body),bodySha256:body===undefined?undefined:createHash('sha256').update(body).digest('hex'),body:typeof body==='string'?body:undefined});
       console.error(what,details);

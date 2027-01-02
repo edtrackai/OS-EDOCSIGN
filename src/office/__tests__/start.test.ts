@@ -70,7 +70,7 @@ const correct = (old: OfficeRequest, extra: Record<string, unknown> = {}) => ({ 
   signers: old.signers.map(({ key, name, email, order }) => ({ key, name, email, order })), ...extra });
 
 test.skipIf(!databaseUrl)('a template opens ready to send, and the same button finds the same document however it went on', async () => {
-  const { t, press, stored, requests, template, close } = await setup();
+  const { t, client, document, press, stored, requests, template, close } = await setup();
   try {
     // Two people of the same company and two presses at once.
     const both = await Promise.all([press(), press()]);
@@ -113,6 +113,14 @@ test.skipIf(!databaseUrl)('a template opens ready to send, and the same button f
     expect(fresh.status).toBe('draft');
     expect((await made(user, 'make-it-again')).request.id).toBe(fresh.id);
     expect((await made(await press())).request.id).toBe(fresh.id);
+    // The same data in another order is the same document.
+    await press(undefined, { metadata: { a: '1', b: '2' } }).then(made);
+    const turned = await made(await press({ values: Object.fromEntries(Object.entries(values).reverse()), people: [{ email: ben.email, name: ben.name, role: ben.role }], template: { id: template.id } }, { metadata: { b: '2', a: '1' } }));
+    expect(turned).toMatchObject({ again: true, request: { metadata: { a: '1', b: '2' }, status: 'draft' } });
+    await client.createTemplate({ reference: 'pair', name: 'Pair', documentId: document.id, title: 'Pair', placement: { mode: 'signature_page' }, roles: [{ key: 'b', label: 'B', order: 1 }, { key: 'a', label: 'A', order: 2 }] } as never);
+    const pair = [{ role: 'b', name: 'Bo', email: 'bo@example.com' }, { role: 'a', name: 'Al', email: 'al@example.com' }];
+    const one = (await made(await press({ template: { reference: 'pair' }, people: pair }))).request, two = (await made(await press({ template: { reference: 'pair' }, people: pair.toReversed() }))).request;
+    expect([two.id, two.signers.map(({ name, order }) => [name, order])]).toEqual([one.id, [['Bo', 1], ['Al', 2]]]);
     // Other data is another document.
     expect((await made(await press(undefined, { metadata: { record: '8' } }))).request).toMatchObject({ metadata: { record: '8' }, status: 'draft' });
     expect(t.f.logs.join('\n')).not.toMatch(/Main Street|Ben Tenant/);
@@ -187,9 +195,12 @@ test.skipIf(!databaseUrl)('a PDF of the software opens once for the person, and 
     for (const person of [people.ann, { id: 'boss', name: 'Boss' }]) for (const role of ['sender', 'manager'])
       expect(await wrong({ documentId: his.id, title: 'His' }, { person, role })).toEqual([404, 'not_found', ['start.documentId']]);
     expect((await made(await press({ documentId: his.id, title: 'His', signers: [signer] }, { person: people.bob }))).request.mine).toBe(true);
+    // Neither is the PDF that was filled in for a colleague.
+    const filled = (await made(await press(undefined, { person: people.bob }))).request;
+    expect(await wrong({ documentId: filled.documentId, title: 'His lease' })).toEqual([404, 'not_found', ['start.documentId']]);
     const stranger = await t.f.account(t.service), theirs = await stranger.client.uploadPdf(t.f.bytes, 'theirs.pdf');
     expect(await wrong({ documentId: theirs.id, title: 'Theirs' })).toEqual([404, 'not_found', ['start.documentId']]);
-    expect(await requests()).toBe(before + 1);
+    expect(await requests()).toBe(before + 2);
   } finally { await close(); }
 }, 120_000);
 

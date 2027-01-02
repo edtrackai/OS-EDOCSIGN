@@ -155,8 +155,8 @@ deletion erases the original and presented files as well as its record.
 When the request was made by filling in a template, its PDF holds the texts that were filled in. Nobody uploaded that PDF, so
 `delete-request` also deletes it, unless another request uses it. A draft that was corrected stays as a cancelled request with
 its own PDF and texts. To erase what was filled in, delete those requests too.
-Your users' software can open the office screens with names and texts from its own record. They wait in the session until the draft
-is made or the session ends, and are gone with the session after about a day. Both commands also erase everything that is waiting
+Your users' software can open the office screens with names and texts from its own record. They wait in the session and are
+erased when the draft is made or the session is ended, and otherwise with the whole session after about a day. Both commands also erase everything that is waiting
 in the account at that moment; whoever has such a link open gets the list of documents, and can press the button again.
 `delete-document` refuses while a request uses the PDF, and for good once any version of a template uses it, also when that
 template was put away: versions of a template are permanent.

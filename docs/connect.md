@@ -304,7 +304,8 @@ That call is only a hint for the person in front of the screen. A browser can be
 says. Your server learns what really happened from the [webhook](#4-get-the-results) or the API, where the request has
 your `metadata`. Once your record knows that the document was sent or signed, show that instead of the button.
 
-What you put into `start` waits in the signing service until the draft is made or the session ends, and is then erased.
+What you put into `start` waits in the signing service and is erased when the draft is made or the session is ended. From a link that
+nobody opened, or a session that was only left open, it is gone after about a day.
 It is never in the link and never in a log. The PDF and the draft itself stay, as with every other document.
 
 ## Sessions
