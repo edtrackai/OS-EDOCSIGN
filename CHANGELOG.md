@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.0
+
+- A digital signature inside the finished PDFs, which ordinary PDF programs can check. The sealed PDF and its certificate get it when you set `PDF_SIGNING_CERTIFICATE`, with your own key file (`PDF_SIGNING_KEY`) or through a small program that asks a cloud service or other hardware for it (`PDF_SIGNING_URL`, `PDF_SIGNING_TOKEN`). `examples/pdf-signer` has one for Google Cloud KMS.
+- `PDF_TIMESTAMP_URL` adds a time that somebody else confirms.
+- Every signature and every timestamp is checked before a finished file is saved. A document is never finished without its signature when one is set.
+- The certificate and the evidence name the signing certificate. In the API this is the new optional `signingCertificate` of the `completed` event.
+- The service warns 30 days before the certificate ends. With an expired one, nothing can be sent (`signing_certificate_invalid`), and what everybody has signed can be finished after the renewal.
+- Without these settings every finished file stays the same, byte for byte, and nothing else changes for you.
+- The worker that reads PDFs no longer gets the settings of the service, which hold its keys and passwords. It never used them.
+- Webhooks have a place of their own in the queue, so that slow finishing cannot hold them up.
+- No migration is needed when you come from 0.4.0 or later.
+
 ## 0.6.0
 
 - A "Send for signing" button on the records of your own software. `POST /v1/office-sessions` takes an optional `start`: a template with people and texts, or a PDF that your software made. The office screens open with that document ready to check and send. When something is missing, they open the form with what is known and mark the first problem.

@@ -20,7 +20,7 @@ Not included:
 - Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
 - Automatic reminders or bulk sending, and blanks in a document that the signers fill in themselves. The caller can resend individual requests.
 - Languages other than English.
-- A PDF digital signature that Adobe Reader recognises as valid. The service supplies a separate Ed25519 proof file.
+- The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
 - Outcome notices to people who were never contacted about a request. An invitation skipped before its sending attempt is recorded does not count as contact. Once the sending attempt is recorded, delivery may have begun and the person can receive an outcome notice.
 
@@ -264,6 +264,10 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `OFFICE_FRAME_ORIGINS` | Empty; exact https addresses of the software that may show the office screens, separated by commas |
 | `LISTEN_HOST` | 127.0.0.1; containers may require 0.0.0.0 |
 | `PROOF_SIGNING_KEY` | Required independent random 32-byte Ed25519 seed in base64 |
+| `PDF_SIGNING_CERTIFICATE` | Empty; PEM file with the signing certificate and its chain, in base64. The finished PDFs then get a [digital signature](docs/operators.md#a-digital-signature-inside-the-finished-pdfs) |
+| `PDF_SIGNING_KEY` | Its private key, as a PEM file without a password, in base64 |
+| `PDF_SIGNING_URL`, `PDF_SIGNING_TOKEN` | Instead of the key: address and secret of your own adapter to an outside signer |
+| `PDF_TIMESTAMP_URL` | Empty; RFC 3161 timestamp server for that signature |
 | `PROOF_RETIRED_PUBLIC_KEYS` | Comma-separated raw public keys in base64url; keep keys for existing proofs |
 | `PROOF_COMPROMISED_PUBLIC_KEYS` | JSON array of objects with `publicKey` (raw base64url) and `compromisedAt` (UTC timestamp); defaults to `[]` |
 | `DATABASE_ALLOW_INSECURE` | false; true explicitly permits remote `sslmode=disable` or `sslmode=no-verify` |
@@ -529,7 +533,7 @@ of importance for your own use case:
    signing is legally sufficient.
 2. Independent evidence and long-term validation. The sealed PDF and certificate
    contain recorded evidence and file hashes. There is no independent timestamp
-   authority, digital certificate-based PAdES signature or externally anchored
+   authority or certificate-based PAdES signature unless you set them, and no externally anchored
    tamper-evident audit log. Preserve the original, presented, sealed, certificate
    and evidence files together and control access to backups.
 3. Data retention and privacy operations. There is no automatic deletion of request or document records,
@@ -655,7 +659,8 @@ The Ed25519 proof shows that the holder of this service’s proof key signed the
 fingerprints of the exact original document, presented PDF, sealed PDF and
 certificate together with the completion time recorded
 by the service. It does not show when or whether the files were sent to anyone.
-It is not a PDF digital signature and Adobe Reader will not show a green tick.
+It is not the digital signature inside a PDF that Adobe Reader checks. For that one, set a
+[certificate for the finished PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs).
 The trusted public key is essential to verification. These two commands check the sealed PDF and certificate against the signed hashes. Compare the original and presented PDF hashes with the signed proof payload as well if you retain those files; the demo checks all four.
 
 ### Rotate or report a compromised proof key

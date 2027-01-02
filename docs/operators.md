@@ -119,6 +119,138 @@ encryption key is compromised or lost, stop the service, replace
 `WEBHOOK_ENCRYPTION_KEY`, restart and rotate every endpoint with immediate
 revocation. Previously initiated HTTP deliveries cannot be recalled.
 
+## A digital signature inside the finished PDFs
+
+Without these settings, the finished PDFs are checked with our separate proof file only. With them, the sealed PDF and its
+certificate also carry a digital signature (PAdES) of your organisation, which ordinary PDF programs can check. It shows that
+nothing was changed, and who finished the document. It is the seal of your organisation and not the personal signature of
+the people who signed. It is also not a "qualified" signature in the sense of the European rules.
+
+### Choose a certificate
+
+| You have | You set | What people see |
+|---|---|---|
+| A certificate that you made yourself | `PDF_SIGNING_CERTIFICATE`, `PDF_SIGNING_KEY` | Nothing was changed, but the program does not know you |
+| A certificate from your company's own authority | the same | Trusted on computers that know this authority |
+| A bought certificate for signing documents, with its key in certified hardware or a cloud service | `PDF_SIGNING_CERTIFICATE`, `PDF_SIGNING_URL`, `PDF_SIGNING_TOKEN` | Trusted wherever the program knows the seller |
+
+For Adobe's own list of trusted sellers (AATL), the key has to be in certified hardware. The trusted lists of the European
+Union have their own rules. Ask the seller which programs trust the certificate before you buy it.
+
+### With a key in a file
+
+Write the names of your organisation into `examples/pdf-signer/certificate.cnf`. Then make a key and a certificate for five years:
+
+```sh
+umask 077
+openssl req -x509 -newkey rsa:3072 -sha256 -days 1825 -nodes -config examples/pdf-signer/certificate.cnf -keyout seal.key -out seal.pem
+```
+
+Put both into the private environment file, each on one line:
+
+```sh
+echo "PDF_SIGNING_CERTIFICATE=$(openssl base64 -A -in seal.pem)" >> .env
+echo "PDF_SIGNING_KEY=$(openssl base64 -A -in seal.key)" >> .env
+```
+
+If the settings are already in the file without a value, remove those empty lines first. Restart the service. Keep `seal.key`
+somewhere safe and away from the server, and give `seal.pem` to people who want to check your documents.
+
+With a certificate from an authority, put your certificate first in the file and after each certificate the one that issued it.
+RSA keys of 2048 to 8192 bits and EC keys on P-256 and P-384 work. The service does not start with a key that does not belong to
+the certificate, or with a certificate that may not sign documents, such as one for a website or one of an authority.
+
+### With an outside signer
+
+The service never talks to a cloud provider itself. It asks a small program of your own, the adapter, and that one asks the
+provider. [`examples/pdf-signer/google-kms.mjs`](../examples/pdf-signer/google-kms.mjs) is one for Google Cloud KMS. It was
+tested with a stand-in and not with a real account. The adapter gets a `POST` with `Authorization: Bearer` and your `PDF_SIGNING_TOKEN`:
+
+```json
+{ "algorithm": "ES256", "digest": "…base64…" }
+```
+
+and answers with status 200 and:
+
+```json
+{ "signature": "…base64…" }
+```
+
+- `digest` is a finished hash. Sign exactly these bytes and do not hash them again.
+- `RS256` is an RSA key with SHA-256 and the padding of PKCS#1 version 1.5. `ES256` is P-256 with SHA-256, `ES384` is P-384 with SHA-384. The certificate decides which one is asked for.
+- An EC signature can be in DER, or the two numbers side by side.
+- `PDF_SIGNING_URL` has to be an `https` address. `http` is only allowed on the same computer, for example `http://127.0.0.1:8790/`.
+- Use a long random token, for example from `openssl rand -hex 32`. Whoever has it can have anything signed in your name.
+- Each answer has 15 seconds. The service checks every signature against your certificate before it saves anything.
+
+The service asks for one signature when it starts and two for each document. Providers may charge for each. If the adapter uses
+another key than the certificate, the service does not start. If the adapter cannot be reached, it starts and logs `pdf_signing_trial_failed`.
+
+### With a timestamp
+
+`PDF_TIMESTAMP_URL` is the address of a timestamp server (RFC 3161), which confirms the time. Programs can then still accept the
+signature after your certificate has ended. The server only gets a hash and learns nothing about the document. Many of these servers
+have only an `http` address. Prefer `https` where there is one, because somebody on the way could otherwise answer in its place.
+The service checks that the answer belongs to this signature, that it is not damaged, and that its time is at most ten minutes away
+from its own clock, so keep that clock right. It does not check the server against a list of trusted ones: whether a program trusts
+the time depends on the server that you choose.
+
+### When something does not work
+
+A finished PDF is never saved without its signature or with a wrong one. The service tries again, eight times in about an hour.
+After that the request stays `completing` with the problem `completion_failed`, and nothing that people signed is lost. **When the signer or the
+timestamp server was away for longer than about an hour, repair the cause and run `retry-failed`** (see [Failed jobs](#failed-jobs)).
+The lines `job_retry` and `job_failed` in the log name the cause:
+
+| Code | What to do |
+|---|---|
+| `EPDF_CERTIFICATE_EXPIRED`, `EPDF_CERTIFICATE_TOO_EARLY` | Put in a certificate that is valid today, or set the clock of the server right |
+| `EPDF_SIGNER_UNREACHABLE` | The adapter did not answer in time, or answered with an error of its own (500 and above). Look at its log |
+| `EPDF_SIGNER_REFUSED` | The adapter said no. Compare `PDF_SIGNING_TOKEN` on both sides and the address |
+| `EPDF_SIGNER_ANSWER` | The adapter answered something that is not a signature |
+| `EPDF_SIGNATURE_WRONG` | The adapter uses another key or another algorithm than the certificate |
+| `EPDF_SIGNATURE_TOO_LARGE` | The timestamp is unusually large. Choose another server |
+| `EPDF_TIMESTAMP_UNREACHED`, `EPDF_TIMESTAMP_REFUSED`, `EPDF_TIMESTAMP_ANSWER` | The timestamp server did not answer, refused, or gave a wrong answer or a wrong time. Check the clock of your server, or choose another timestamp server |
+
+### When the certificate ends
+
+From 30 days before, the service logs `pdf_signing_certificate_expires_soon` at the start and once a day, with the days that are left in `count`.
+The first certificate of the chain that ends counts. Afterwards it logs `pdf_signing_certificate_expired`, and:
+
+- nobody can send a new document. The answer is `signing_certificate_invalid` (503). Drafts stay.
+- people can still sign and read what was already sent. Documents that everybody has signed wait to be finished.
+
+Put the new certificate and its key into the settings, restart, and run `retry-failed`. Documents that were finished before keep
+their old signature. Keep the old certificate, because people need it to check them.
+
+If somebody may have stolen the key, or the token of the adapter, stop the service, tell whoever issued the certificate to
+revoke it, and put in a new one. The separate proof file has a key of its own and is not affected.
+
+### How to read the result
+
+In **poppler's `pdfsig`**, a good result has both of these lines:
+
+```text
+  - Signature Validation: Signature is Valid.
+  - Total document signed
+```
+
+Look for the second one. When somebody adds something to a signed file, the first line still says "Signature is Valid", because the signed
+part is as it was. Only "Not total document signed" gives it away. `Certificate issuer is unknown` is normal for a
+certificate that you made yourself.
+
+In **Adobe Reader**, a good result is a green tick and "Signed and all signatures are valid", with "Document has not been modified
+since this signature was applied" in the signature panel. With a certificate that Adobe does not know, it shows a warning sign
+instead and says that the validity is unknown, because it cannot confirm who you are. The panel still says whether the document was modified. Whoever wants to
+trust you can add `seal.pem` to the trusted certificates in their Adobe Reader. We describe Adobe Reader from its
+documentation and have not tested these files in it yet.
+
+People can add a signature of their own to a finished PDF later, and yours stays valid. The file is then another one than the
+one you have: **our separate proof file covers every byte**, so a file with anything added no longer fits it. When in doubt, check the file with the proof, as
+described in [Proof verification](#proof-verification-and-key-changes).
+
+A finished PDF cannot be uploaded to be signed again. The answer is `document_already_signed`, because stamping it would break the signature.
+
 ## Failed jobs
 
 Inspect the service logs for `job_failed` and correct the cause. The retry
@@ -216,7 +348,7 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, and versions 0.4.0 to 0.6.0 use version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, and versions 0.4.0 to 0.7.0 use version 6. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
@@ -227,3 +359,4 @@ Version 0.5.0 starts with it too. It refuses the calls behind a "Send for signin
 Going back to 0.5.0 after 0.6.0 was used has three more effects. The names and texts that were prepared for a session stay after it has ended,
 until the daily clean-up removes the session. `delete-request` does not clear the ones that are still waiting, so wait a day before you rely on it. And when
 somebody corrects such a document in 0.5.0, the button shows the cancelled draft once 0.6.0 runs again; **Make it again** works from there.
+Version 0.6.0 starts with it as well, without the PDF signature: what it finishes has none, and what was finished before keeps its own.
