@@ -151,6 +151,7 @@ beforeEach(() => {
   vi.stubGlobal('ImageData',class {constructor(readonly data:Uint8ClampedArray,readonly width:number,readonly height:number){}});
   vi.stubGlobal('document', { documentElement: { classList: { add() {}, remove() {} } }, createTextNode: (text: string) => text,addEventListener(){},removeEventListener(){} });
   ui.windowEvents.clear();
+  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
   vi.stubGlobal('window',{addEventListener:(name:string,fn:()=>void)=>ui.windowEvents.set(name,fn),removeEventListener:(name:string)=>ui.windowEvents.delete(name)});
   vi.stubGlobal('location',{pathname:'/sign/test'});
 });
