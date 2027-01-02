@@ -915,7 +915,10 @@ async function seal(pdf, geometries) {
       if (!signer) unreadable();
       const page = pdf.getPage(box.page - 1);
       if (box.type === 'signature') await signatureMark(pdf, page, g, box, font, signer, images);
-      else textMark(page, g, box, font, box.type === 'name' ? printedName(signer.name) : formatDate(signer.signedAt));
+      else if (box.type === 'name') textMark(page, g, box, font, printedName(signer.name));
+      else if (box.type === 'date') textMark(page, g, box, font, formatDate(signer.signedAt));
+      // A finished document must never say something that nobody meant.
+      else refuse('internal_error');
     }
   } else {
     for (let i = 0; i < input.signers.length; i += 4) {

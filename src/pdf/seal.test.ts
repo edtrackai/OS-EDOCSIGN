@@ -31,3 +31,8 @@ it('refuses a fake PNG', async () => {
   const input = await fixture(); input.signers[0]!.signature = {method:'drawn',imagePng:new Uint8Array([1,2,3])};
   await expect(engine.seal(input)).rejects.toMatchObject({code:'document_unreadable'});
 }, 25000);
+it('refuses a kind of box that it does not know, instead of printing something else', async () => {
+  const input = await fixture();
+  input.placement = {mode:'fields',fields:[{id:'box',signerId:'one',type:'stamp' as 'date',page:1,x:40,y:60,width:160,height:20}]};
+  await expect(engine.seal(input)).rejects.toMatchObject({code:'internal_error'});
+}, 25000);
