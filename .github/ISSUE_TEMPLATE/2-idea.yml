@@ -1,0 +1,26 @@
+name: An idea
+description: Something that is missing, or that could be easier.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Simple words are fine. Everybody can read this page, so please leave out names of real people, contracts and keys.
+
+        [Not included and not tested](https://github.com/edtrackai/OS-EDOCSIGN#not-included-and-not-tested) says what we know is missing. You can still ask for it.
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: Tell us about your work and where you get stuck. That helps more than a finished solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Leave this empty if you do not know.
+  - type: textarea
+    id: now
+    attributes:
+      label: What do you do now instead?
