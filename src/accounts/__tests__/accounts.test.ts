@@ -213,6 +213,18 @@ test.skipIf(!databaseUrl)('many questions about a large closed account count it 
     expect(answers.map(answer => [answer.id, answer.documents])).toEqual([...Array(30).fill([id, 1]), [other, 0]]);
     await accounts.find(f.one, 'c');
     expect([counts, most]).toEqual([2, 1]);
+    // Whoever decides about an erase sees what is true now: not a number that was kept, and not one that was being counted before something changed.
+    const asked = () => accounts.forOperator.find(id);
+    await f.query("UPDATE esign.requests SET data=jsonb_set(data,'{request,status}','\"completed\"') WHERE account_id=$1", [id]);
+    expect([(await asked()).finished, (await accounts.find(f.one, 'c')).finished]).toEqual([1, 1]);
+    counts = 0;
+    const before = asked();
+    while (!running) await new Promise(resolve => setTimeout(resolve, 5));
+    await Promise.all([before, asked(), asked(), asked()]);
+    expect([counts, most]).toEqual([2, 1]);
+    counts = 0;
+    expect((await accounts.erase(f.one, 'c', { accountId: id, name: 'Lettings', endFileLinks: true })).finished).toBe(1);
+    expect(counts).toBe(1);
     // Closed once more it is counted again, and what went wrong is not kept.
     await f.accounts.reopen(f.one, 'c');
     await f.accounts.close(f.one, 'c', { requests: 'finish' });
