@@ -23,7 +23,7 @@ const left = 56, right = pageWidth - 56, top = pageHeight - 56, bottom = 66, han
  * A text from outside always stands in quotation marks. Everything inside it that looks like them is printed as plain ones,
  * so that it cannot end its own quotation and go on like a sentence of the service.
  */
-const marks = /[\u201c-\u201f\u02ba\u02dd\u02ee\u2033\u2036\u275d\u275e\u2e42\u301d-\u301f\uff02]|[\u2018-\u201b\u02b9\u02bb-\u02bd\u2032\u2035]{2}/g;
+const marks = /[\u201c-\u201f\u02ba\u02dd\u02ee\u2033\u2034\u2036\u2037\u2057\u275d\u275e\u2e42\u301d-\u301f\uff02]|[\u2018-\u201b\u02b9\u02bb-\u02bd\u1fbd\u1fbf\u1ffe\u2032\u2035\u275b\u275c]{2}/g;
 const quoted = text => `“${text.replace(marks, '"')}”`;
 
 /** Any space between words is printed as one, so that nobody can move words to another place on the page. */
@@ -140,33 +140,67 @@ function readable(instant) {
 }
 /** More of the same than this is shortened: the first one, how many there were in between, and the last one. */
 const repeated = 5;
+/** So many events can be printed in the time and the room that a certificate has, even with the longest texts. One with a person counts twice. */
+const mostPrinted = 650;
+/** Only events that agree in all of this are the same. With too many different ones, less and less has to agree. */
+const sameness = [['apiKeyId', 'person', 'reason', 'ip', 'userAgent'], ['apiKeyId', 'person', 'reason', 'ip'], ['apiKeyId', 'person', 'reason'], []];
+/** Every link has its own number. That alone does not make a visit another one. */
+const numbered = new Set(['link_opened', 'document_delivered']);
 /**
  * The events to print, with their numbers. A request can collect tens of thousands of them, by reminders over months or
  * when boxes are saved again and again, and a certificate with all of them would never be finished. What somebody
- * accepted or signed is never shortened.
+ * accepted or signed is never shortened, and a visit from another address or browser is printed like the first one.
+ * Only when that makes too many, the kind of event with the most of them is shortened further.
  */
 function shorten(evidence) {
-  const groups = new Map();
+  const shown = [], kinds = new Map();
   for (const [index, event] of evidence.entries()) {
-    const { type, signerId, apiKeyId, person, documentSha256, statement, signature, files, template } = event;
-    const key = statement || signature || files || template ? index : JSON.stringify([type, signerId, apiKeyId, person, documentSha256]);
-    if (groups.has(key)) groups.get(key).push({ index, event });
-    else groups.set(key, [{ index, event }]);
+    if (event.statement || event.signature || event.files || event.template) { shown.push({ index, event }); continue; }
+    const kind = JSON.stringify([event.type, event.signerId, event.documentSha256]);
+    if (kinds.has(kind)) kinds.get(kind).all.push({ index, event });
+    else kinds.set(kind, { all: [{ index, event }], step: 0 });
   }
-  const shown = [];
-  for (const group of groups.values()) {
-    if (group.length <= repeated) { shown.push(...group); continue; }
-    const between = group.slice(1, -1);
-    shown.push(group[0], { ...between[0], more: between.length, until: between.at(-1).event.occurredAt, all: group.length, from: origin(group) }, group.at(-1));
+  const list = [...kinds.values()], room = printed => printed.reduce((sum, { event }) => sum + (event.person ? 2 : 1), 0);
+  for (const kind of list) kind.printed = shortenKind(kind);
+  for (;;) {
+    const open = list.filter(({ step }) => step < sameness.length - 1);
+    if (!open.length || list.reduce((sum, { printed }) => sum + room(printed), room(shown)) <= mostPrinted) break;
+    const largest = open.reduce((most, kind) => room(kind.printed) > room(most.printed) ? kind : most);
+    largest.step++;
+    largest.printed = shortenKind(largest);
   }
+  for (const { printed } of list) for (const each of printed) shown.push(each);
   return shown.sort((a, b) => a.index - b.index);
 }
-/** Nobody should miss that shortened events came from different places, so this is about the first and the last one too. */
-function origin(group) {
-  const recorded = group.flatMap(({ event }) => event.ip ?? []), different = new Set(recorded), missing = group.length - recorded.length;
-  if (!recorded.length) return 'without a recorded IP address';
-  return `from ${different.size === 1 ? `the IP address ${recorded[0]}` : `${different.size} different IP addresses`}${missing ? `, ${missing} of them without a recorded one` : ''}`;
+function shortenKind({ all, step }) {
+  const groups = new Map();
+  for (const each of all) {
+    const key = JSON.stringify(sameness[step].map(name => name === 'reason' && numbered.has(each.event.type) ? null : each.event[name]));
+    if (groups.has(key)) groups.get(key).push(each);
+    else groups.set(key, [each]);
+  }
+  return [...groups.values()].flatMap(group => group.length <= repeated ? group
+    : [group[0], { ...group[1], more: group.length - 2, until: group.at(-2).event.occurredAt, all: group.length, ...compare(group) }, group.at(-1)]);
 }
+/** What shortened events have in common, and how much they differ. This is about the first and the last one too. */
+function compare(group) {
+  const different = name => [...new Map(group.flatMap(({ event }) => event[name] ? [[JSON.stringify(event[name]), event[name]]] : [])).values()];
+  const without = name => group.filter(({ event }) => !event[name]).length;
+  const some = values => values.slice(0, 20).join(', ') + (values.length > 20 ? ` and ${values.length - 20} more` : '');
+  const ips = different('ip'), missing = without('ip'), keys = different('apiKeyId'), people = different('person'), browsers = different('userAgent'), reasons = different('reason');
+  const count = group.length, place = ips.length === 1 ? `from the IP address ${ips[0]}` : `from ${ips.length} different IP addresses`;
+  const from = !ips.length ? 'without a recorded IP address' : missing ? `${place}. ${missing} of the ${count} times had no recorded address.` : place;
+  const mixed = (name, values) => values.length > 1 || values.length === 1 && without(name) > 0;
+  const differences = [], details = [];
+  if (mixed('person', people)) { differences.push(`Different people named by the connected software: ${people.length}`); details.push(['IDs given by the connected software', some(people.map(({ id }) => quoted(oneSpace(id))))]); }
+  if (mixed('apiKeyId', keys)) { differences.push(`Different API keys used: ${keys.length}`); details.push(['API keys used', some(keys)]); }
+  if (ips.length > 1) details.push(['IP addresses recorded', some(ips)]);
+  if (mixed('userAgent', browsers)) { differences.push(`Different browsers or programs reported: ${browsers.length}`); details.push(['Different user-agents reported by the clients', String(browsers.length)]); }
+  else if (browsers.length) details.push(['User-agent reported by the client', 'the same each time']);
+  if (reasons.length) details.push([reasons.length > 1 ? 'Reasons' : 'Reason', some(reasons.map(reason => quoted(oneSpace(reason))))]);
+  return { from, missing: ips.length ? missing : 0, differences, details, person: people.length === 1 && !without('person') ? people[0] : undefined, apiKeyId: keys.length === 1 && !without('apiKeyId') ? keys[0] : null, anyKey: keys.length > 0 };
+}
+const notPrinted = more => `${more} of them are not printed here. The evidence of this request has each of them, with its time, IP address and browser. The sender can get it from the service.`;
 /** Browsers send up to 1,024 letters, and some of those can need a code of six. Ordinary ones are shorter than this. */
 const agentLetters = 400;
 
@@ -233,13 +267,14 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('section', 'What the service recorded');
-  for (const { index, event, more, until, all, from } of events) together(() => {
+  for (const { index, event, more, until, all, from, missing, differences, ...same } of events) together(() => {
+    const { person, apiKeyId } = more ? same : event;
     write('label', more ? `${readable(event.occurredAt)} to ${readable(until)}` : `${index + 1}.  ${readable(event.occurredAt)}`);
     write('value', capital(describe(event.type)) + (more ? `, ${more} more times` : ''));
     if (event.signerId) quote('who', numbers.has(event.signerId) ? `Signer ${numbers.get(event.signerId)}: ${name(input.signers[numbers.get(event.signerId) - 1].name)}` : `Signer: ${name(event.signerId)}`);
-    if (event.person) quote('who', `Person named by the connected software: ${name(event.person.name)} (${event.person.email === undefined ? name(event.person.id) : quoted(event.person.email)})`);
-    if (event.apiKeyId) write('who', 'An API key was used');
-    if (more) { write('who', `All ${all} times ${from}`); write('who', 'The evidence kept by the service has each of them.'); }
+    if (person) quote('who', `Person named by the connected software: ${name(person.name)} (${person.email === undefined ? name(person.id) : quoted(person.email)})`);
+    if (apiKeyId) write('who', 'An API key was used');
+    if (more) { write('who', missing ? capital(from) : `All ${all} times ${from}`); for (const each of differences) write('who', each); write('who', notPrinted(more)); }
   });
 
   newPage();
@@ -289,17 +324,17 @@ export function writeCertificate(pdf, font, { input, statement, sealedSha256, dr
   }
 
   write('block', 'Events');
-  for (const { index, event, more, until, all, from } of events) together(() => {
-    const { signature, template, files } = event;
+  for (const { index, event, more, until, all, from, details, anyKey, ...same } of events) together(() => {
+    const { signature, template, files } = event, { person, apiKeyId } = more ? same : event;
     write('record', more ? `${more} more events: ${describe(event.type)}` : `Event ${index + 1}: ${describe(event.type)}`);
     if (more) { detail('First of them', `${event.occurredAt} UTC`); detail('Last of them', `${until} UTC`); }
     else { detail('Event ID', event.id); detail('Time', `${event.occurredAt} UTC`); }
     if (event.signerId) detail('Signer ID', event.signerId);
-    if (event.person) detail('ID given by the connected software', name(event.person.id));
-    if (event.apiKeyId) detail('API key used', event.apiKeyId);
-    if (!event.signerId && !event.apiKeyId && !event.statement) detail('Actor identifier', 'Unavailable');
+    if (person) detail('ID given by the connected software', name(person.id));
+    if (apiKeyId) detail('API key used', apiKeyId);
+    if (!event.signerId && !apiKeyId && !anyKey && !event.statement) detail('Actor identifier', 'Unavailable');
     detail('Presented document SHA-256', event.documentSha256);
-    if (more) { detail(`All ${all} events together`, from); write('small', 'The evidence kept by the service has each of them, with its ID, IP address and browser.'); return; }
+    if (more) { detail(`All ${all} events together`, from); for (const [label, value] of details) detail(label, value); write('small', notPrinted(more)); return; }
     detail('IP address recorded', event.ip ?? 'Unavailable');
     for (const line of event.reason?.split('\n') ?? []) detail('Reason', quoted(line));
     if (event.userAgent) {
