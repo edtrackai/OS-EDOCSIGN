@@ -758,8 +758,11 @@ export function createHttpApp({ signing, keys, office, templates, looks, webhook
           return;
         }
         case 'endSignIn': {
-          const { memberId } = parse(c.EndSignInSchema, req.body), token = cookieOf(req, cookie);
-          if (!token || await signIn.service.leave(token, memberId)) setCookie(res, '', '; Max-Age=0');
+          parse(empty, req.body);
+          // Whoever it belongs to by now. "You are signed out" has to be true for the next person at this computer.
+          const token = cookieOf(req, cookie);
+          if (token) await signIn.service.leave(token);
+          setCookie(res, '', '; Max-Age=0');
           send(res, route.status, undefined);
         }
       }

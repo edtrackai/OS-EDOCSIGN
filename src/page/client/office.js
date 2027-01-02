@@ -715,7 +715,7 @@ async function show(session, signOut, peopleScreen) {
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());
   if (peopleScreen && me.role === 'manager') button('People', menu, peopleScreen({ call, enter, action, askFirst, load, me }));
-  if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(me.person.id); });
+  if (signOut) button('Sign out', menu, () => { leaveSession(); bar.hidden = true; turn++; leave?.(); leave = null; signOut(); });
   bar.hidden = false;
   await (me.start ? openStart() : documents());
 }

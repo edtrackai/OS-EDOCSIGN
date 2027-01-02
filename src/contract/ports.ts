@@ -923,8 +923,8 @@ export interface SignInService {
   confirm(signIn: Whereabouts, credential: UsedCredential): Promise<void>;
   /** An email to every manager, because this is how somebody would stay in an account for good. Ends when it is done and never fails. */
   tellManagers(accountId: string, about: 'manager_added' | 'new_device', memberId: string, by: string): Promise<void>;
-  /** Ends it, with every page that was opened from it. With `memberId` only when it is the one of this person. The result says whether the cookie is of no more use. */
-  leave(token: string, memberId?: string): Promise<boolean>;
+  /** Ends it, with every page that was opened from it. */
+  leave(token: string): Promise<void>;
 }
 
 export interface OfficeSessionService {

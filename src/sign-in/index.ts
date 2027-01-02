@@ -195,13 +195,9 @@ export function createSignInService({ store, clock, ids, logger, mailer, linkKey
         await tx.confirmSignIn(at.id, now());
       });
     },
-    async leave(token, memberId) {
+    async leave(token) {
       const found = await find(token);
-      return !found || store.forAccount(found.accountId, async tx => {
-        if (memberId !== undefined && (await tx.getSignIn(found.id))?.memberId !== memberId) return false;
-        await tx.endSignIn(found.id, now());
-        return true;
-      });
+      if (found) await store.forAccount(found.accountId, tx => tx.endSignIn(found.id, now()));
     },
     async ask(typed) {
       const { email } = MemberInputSchema.pick({ email: true }).parse({ email: typed }), sending: Promise<void>[] = [];

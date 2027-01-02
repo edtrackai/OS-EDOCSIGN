@@ -804,8 +804,6 @@ export const SaveDeviceSchema = z.object({ setupCode: SetupCodeSchema.optional()
 export const UseDeviceSchema = z.object({ credential: UsedCredentialSchema }).strict();
 /** Whatever was typed. The service says only whether it works. */
 export const EnterSignInCodeSchema = z.object({ email: z.string().max(400), code: z.string().max(100) }).strict();
-/** Whose page it is. In the meantime somebody else may have signed in with the same browser. */
-export const EndSignInSchema = z.object({ memberId: z.string().max(100).optional() }).strict();
 
 /** Text from the user's own record. It may be wrong or missing, so it is only checked strictly when the draft is made. */
 const looseText = (max: number) => z.string().max(max).regex(/^[^\0\p{Cs}]*$/u, 'Use plain text');

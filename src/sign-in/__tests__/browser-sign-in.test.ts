@@ -98,12 +98,16 @@ test.skipIf(!databaseUrl)('two people with one browser: the page of the first sa
   await page.getByLabel('Title').waitFor();
   expect(await page.getByLabel('Title').inputValue()).toBe('');
   expect(await page.getByText('The document you started is still here.').count()).toBe(0);
-  // Dan signs in in the other tab, and an old page of Eve signs out Eve and not him.
+  // Dan signs in in the other tab and closes it. Somebody signs out on the page of Eve, and then nobody is signed in here any more.
   await enter(other, 'dan@example.com');
+  await other.close();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByText('You are signed out.').waitFor();
-  await other.reload();
-  await other.getByText('Dan Sender (dan@example.com)').waitFor();
+  const next = await page.context().newPage();
+  await next.goto(b.f.config.baseUrl + '/');
+  await next.getByRole('heading', { name: 'Sign in' }).waitFor();
+  expect(await next.locator('#bar').isVisible()).toBe(false);
+  expect((await page.context().cookies()).filter(({ name }) => name === 'osedocsign-sign-in')).toEqual([]);
   expect(sent).toEqual([]);
   expect(b.problems).toEqual([]);
 }, 50_000);

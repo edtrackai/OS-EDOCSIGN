@@ -61,7 +61,7 @@ test.skipIf(!databaseUrl)('the cookie opens the screens from our own page only, 
   } finally { await t.f.close(); }
 }, 30_000);
 
-test.skipIf(!databaseUrl)('one browser has one sign-in: whoever signs in next ends the one before, and an old page signs nobody else out', async () => {
+test.skipIf(!databaseUrl)('one browser has one sign-in: whoever signs in next ends the one before, and after signing out none is left', async () => {
   const t = await setup();
   try {
     const person = async (address: string, cookie = '') => {
@@ -89,12 +89,10 @@ test.skipIf(!databaseUrl)('one browser has one sign-in: whoever signs in next en
     await over(cy);
     // Her other device has a cookie of its own.
     expect(await phone.page()).toBe(200);
-    // The page of Ada is still open in a tab, and she signs out there.
-    const out = await t.post('/sign-in/out', { memberId: ada.opened.view.person.id }, { cookie: again.cookie });
-    expect([out.status, out.headers['set-cookie']]).toEqual([204, undefined]);
-    expect(await again.page()).toBe(200);
-    expect((await t.post('/sign-in/out', { memberId: again.opened.view.person.id }, { cookie: again.cookie })).headers['set-cookie']).toHaveLength(1);
-    await over(again);
+    // The page of Ada is still open in a tab, and somebody signs out there. The browser sends the cookie that it has now.
+    const out = await t.post('/sign-in/out', {}, { cookie: again.cookie });
+    expect([out.status, out.headers['set-cookie']]).toEqual([204, [expect.stringContaining('Max-Age=0')]]);
+    for (const old of [ada, bob, cy, again]) await over(old);
     // With a device.
     const { memberId, setupCode } = await t.service.members.add(t.accountId, { name: 'Mia', email: 'mia@example.com', role: 'manager' }, server), before = t.f.mail.length, device = softDevice(t.f.config.baseUrl);
     await t.post('/sign-in/code', { email: 'mia@example.com' });
