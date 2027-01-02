@@ -137,6 +137,36 @@ touch -d '61 days ago' ~/signing-copies/signing-2026-01-01.backup
 cron
 (cd ~/signing-copies && sha256sum --check --quiet "$space/copies" && [ -e signing-2026-01-01.backup ] && [ ! -e here ]) || wrong 'a copy was changed or deleted'
 rm ~/signing-copies/signing-2026-01-01.backup
+
+step 'Two at the same time, something cut off, and nothing to fetch'
+# The first one waits in the middle of its download until the second one is ready.
+mkdir "$space/slow"
+cat >"$space/slow/sftp" <<'END'
+#!/bin/bash
+if [[ "$*" != *arriving* ]]; then exec /usr/bin/sftp "$@"; fi
+echo half >"${@: -1}"
+touch "$SPACE/half"
+timeout 60 sh -c 'until [ -e "$SPACE/go-on" ]; do sleep 0.2; done'
+END
+chmod 755 "$space/slow/sftp"
+rm ~/signing-copies/"$today"
+SPACE=$space PATH="$space/slow:$PATH" ~/signing-copies/fetch.sh &
+timeout 60 bash -c "until [ -e '$space/half' ]; do sleep 0.2; done"
+~/signing-copies/fetch.sh
+sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today"
+touch "$space/go-on"
+wait $!
+sudo cmp ~/signing-copies/"$today" "/srv/signing-exports/$today" || wrong 'half a file took the name of a copy'
+touch -d '3 days ago' ~/signing-copies/arriving.1
+~/signing-copies/fetch.sh
+if ls ~/signing-copies/arriving.* 2>/dev/null | grep -x "$HOME/signing-copies/arriving.1"; then wrong 'what was cut off stays for ever'; fi
+rm -f ~/signing-copies/arriving.*
+(cd ~/signing-copies && sha256sum signing-*) >"$space/copies"
+sudo mkdir "/srv/signing-exports/aside"
+sudo sh -c 'mv /srv/signing-exports/signing-*.backup /srv/signing-exports/aside/'
+if cron; then wrong 'it does not say that there is nothing'; fi
+grep 'no backup to fetch' ~/signing-copies/problems.txt
+sudo sh -c 'mv /srv/signing-exports/aside/* /srv/signing-exports/; rmdir /srv/signing-exports/aside'
 echo 'short' | sudo tee "/srv/signing-exports/$yesterday" >/dev/null
 cron
 (cd ~/signing-copies && sha256sum --check --quiet "$space/copies") || wrong 'a copy was changed'

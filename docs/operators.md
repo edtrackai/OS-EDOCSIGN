@@ -120,7 +120,7 @@ END
 sudo sshd -t && sudo systemctl reload ssh
 ```
 
-If `sudo sshd -T | grep -i '^allow'` shows a list of users or groups, only these may sign in: add `signing-fetch` to that list, or it is refused.
+If `sudo sshd -T | grep -i '^allow[ug]'` shows a list of users or groups, only these may sign in: add `signing-fetch` to that list, or it is refused.
 
 And on the other computer again. The first time it asks whether it is the right server. Answer `yes`, look around with `ls`, and leave with `bye`:
 
@@ -139,13 +139,16 @@ cd ~/signing-copies
 server=signing-fetch@signing.example.com
 offered=$(echo 'ls -1' | sftp -q -b - -i ~/.ssh/signing-fetch "$server")
 new=''
-for name in $(printf '%s\n' "$offered" | grep -E -x 'signing-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]backup'); do
+names=$(printf '%s\n' "$offered" | grep -E -x 'signing-[0-9]{4}-[0-9]{2}-[0-9]{2}[.]backup') || { date; echo 'The server has no backup to fetch.'; exit 1; }
+for name in $names; do
   if [ -e "$name" ]; then continue; fi
-  rm -f arriving
-  sftp -q -o BatchMode=yes -i ~/.ssh/signing-fetch "$server:$name" arriving
-  mv -n arriving "$name"
+  # A name of its own, because this can run twice at the same time.
+  sftp -q -o BatchMode=yes -i ~/.ssh/signing-fetch "$server:$name" "arriving.$$"
+  mv -n "arriving.$$" "$name"
   new=yes
 done
+# What was cut off, and is not being written any more.
+find . -name 'arriving.*' -mtime +1 -delete
 # Old copies go only when a new one has come.
 if [ -n "$new" ]; then find . -name 'signing-*.backup' -mtime +60 -delete; fi
 END
