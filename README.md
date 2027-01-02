@@ -10,6 +10,7 @@ An open-source, self-hosted service that adds simple electronic signatures to yo
 
 - **Ready-made screens** for [inside your software](docs/connect.md): upload a PDF, place the boxes, send, follow progress, download.
 - **An [HTTP API](#http-api)** for everything that software does by itself, with an OpenAPI description and signed [webhooks](#webhooks).
+- **[Its own sign-in](#people-who-sign-in-here)**, if you switch it on: people whom you add use the same screens without any other software.
 - **A signing page made for phones.** People open a private link from an email, read, and [type or draw](#limits) their signature. No account.
 - **[Things to fill in](#what-signers-fill-in)**: ticks, texts, dates, amounts and initials.
 - **[Templates](#templates)** with [blanks](#blanks) that your records fill in, behind [a button of your own](#a-button-on-a-record-of-your-software).
@@ -205,7 +206,7 @@ Ports 80 and 443 must be open. Allow 4 GB of memory and 10 GB of free disk space
 On the server, run:
 
 ```sh
-curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.12.0.tar.gz
+curl --fail --location --output osedocsign.tar.gz https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v0.13.0.tar.gz
 mkdir osedocsign-download
 tar -xzf osedocsign.tar.gz -C osedocsign-download --strip-components=1
 sudo bash osedocsign-download/server/osedocsign.sh install

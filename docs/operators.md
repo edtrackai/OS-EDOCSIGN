@@ -684,12 +684,13 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, and versions from 0.11.0 on use version 8. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, versions 0.11.0 and 0.12.0 use version 8, and versions from 0.13.0 on use version 9. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
-No version before 0.11.0 starts with its database, because they know neither reminders nor logos: a new link from them would leave the time of the next reminder as it was.
+No version before 0.13.0 starts with its database, because they do not know the people who sign in here. Nothing else changes for anybody who does not switch that on.
+No version before 0.11.0 starts with the database of 0.11.0, because they know neither reminders nor logos: a new link from them would leave the time of the next reminder as it was.
 Documents that were sent before get no reminders until somebody asks for them.
 No version before 0.8.0 starts with the database of 0.8.0. They would let somebody sign without the answers they were asked for. That is only checked when
 a service starts, so stop every old instance before you run the migration.

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0
+
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 8 to 9. Everything that exists is kept. Earlier versions do not start with it any more, because they do not know who may sign in. With the script, `sudo osedocsign upgrade 0.13.0` does all of it.
+- People can sign in to the service itself and use the office screens without other software. It is off: only with `SIGN_IN=email` do these pages and addresses exist. Nobody can register. See [People who sign in here](docs/operators.md#people-who-sign-in-here).
+- Senders sign in with a code from an email and see only the documents they made. Managers sign in with the finger, face or PIN of their own device. To set it up they need a code from an email and a setup code that somebody gives them in person or by phone, so a mailbox alone never opens all documents of a company.
+- Managers add and remove people under **People**, and give somebody a new setup code when a device is lost. Each of these needs their device again after ten minutes, and all managers get an email about a new manager or a new device.
+- One browser has one sign-in. It ends after 2 hours without use and after 8 hours in any case, and at once when the person is removed.
+- On a server made with the script, the installation asks whether people sign in here, and there are the commands `company` and `person`. A restore signs everybody out, and nobody can sign in until `send-waiting`, which shows who is back.
+- Without the script: `person add`, `person list`, `person remove` and `person new-device`, and after a restore by hand `end-sign-ins`.
+- The evidence and the certificate say when a person signed in here and how, by email code or by device. For connected software they say the same as before.
+- Connected software cannot use an id for a person that looks like the ones of these people: `mem_` and 26 letters or figures.
+- Nobody has tried this on a real iPhone, Android phone or Mac yet, only with the virtual device of Chrome.
+
 ## 0.12.0
 
 - **Security: everybody should upgrade. Look first whether somebody could have read your keys.** In 0.10.0, 0.11.0 and every container from before, the service ran with the user number 1000 and its database with 999. Another person or program with one of these numbers on your server could read the keys and passwords, without `sudo`. Run `getent passwd 1000 999`. If it shows nobody, or only yourself and you may use `sudo` anyway, and no web site or other program runs as that user, the upgrade is enough: `sudo osedocsign upgrade 0.12.0`. Otherwise **the upgrade alone is not enough**: afterwards also change the keys, as [When somebody may have read the keys](docs/operators.md#when-somebody-may-have-read-the-keys) says. Without the script, build the container again. The service now has the number 61071, which nobody gets by itself. With the script, the database also refuses programs that only share its number.
