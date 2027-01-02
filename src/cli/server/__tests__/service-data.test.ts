@@ -29,6 +29,13 @@ it('finds every kind of damage in the stored documents, and wrong keys', async (
   expect(whole.problems).toEqual([]);
   expect(whole.lines[0]).toMatch(/^Checked 1 documents, 1 finished requests/);
 
+  // Names that are refused today may be stored since earlier. They are no damage.
+  const names = (name: string, title: string) => withAdmin(client => client.query(`UPDATE esign.requests SET data=jsonb_set(jsonb_set(jsonb_set(data,'{request,senderName}',to_jsonb($1::text)),'{request,title}',to_jsonb($2::text)),
+    '{request,signers,0,name}',to_jsonb($1::text))`, [name, title]));
+  await names('\u3164', '\u2800');
+  expect((await checkDatabase(f.config)).problems).toEqual([]);
+  await names('Signer', 'Test document');
+
   const damage = async (change: string, back: string, problem: string) => {
     await withAdmin(client => client.query(change));
     expect((await checkDatabase(f.config)).problems.join('\n')).toContain(problem);
@@ -70,6 +77,17 @@ it('keeps work waiting while nothing may go out, and shows who would get it', as
   expect(lines[0]).toMatch(/^1 email, 1 webhook message and 0 documents to finish are waiting\.$/);
   expect(lines[1]).toBe('  invitation to waiting@example.com: Test document');
   expect(f.mail).toHaveLength(before);
+
+  // A reminder that is due has no job yet: only a service that may send makes one, and then it leaves at once.
+  const remind = (at: string) => withAdmin(client => client.query(`UPDATE esign.requests SET data=jsonb_set(jsonb_set(data,'{remindAt}',to_jsonb($1::text)),'{signerSecrets,0,reminder}',
+    jsonb_build_object('sent',0,'tries',0,'nextAt',$1::text)) WHERE data->'request'->'signers'->0->>'email'='waiting@example.com'`, [at]));
+  await remind('2099-01-01T00:00:00.000Z');
+  expect(await waiting()).toEqual(lines);
+  await remind('2026-01-01T00:00:00.000Z');
+  const due = await waiting();
+  expect(due[0]).toMatch(/^2 emails, 1 webhook message /);
+  expect(due.slice(1).sort()).toEqual(['  invitation to waiting@example.com: Test document', '  reminder to waiting@example.com: Test document']);
+  await withAdmin(client => client.query("UPDATE esign.requests SET data=data #- '{remindAt}' #- '{signerSecrets,0,reminder}'"));
   await f.stop(service);
   service = await f.start();
   await until(() => f.mailbox('waiting@example.com'));

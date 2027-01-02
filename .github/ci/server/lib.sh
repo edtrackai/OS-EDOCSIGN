@@ -117,8 +117,9 @@ no_foreign_tools() { [ ! -e "$space/used-tools" ] || wrong "the script used: $(s
 
 # --- using the service from outside ---
 client() { NODE_EXTRA_CA_CERTS=${authority:-$folder/local-authority.crt} BASE_URL=$address SPACE=$space node --dns-result-order=ipv4first "$here/client.mjs" "$@"; }
-product_key() { # A key that may do what the test does. Into $space/key
-  server new-key "${1:-My product}" --scopes accounts:manage,documents:write,requests:write,requests:read,webhooks:manage,sessions:create | sed -n 's/^Key: //p' >"$space/key"
+# shellcheck disable=SC2120 # The checks that read this file give them.
+product_key() { # [PRODUCT] [SCOPE]: a key that may do what the test does, and one thing more. Into $space/key
+  server new-key "${1:-My product}" --scopes accounts:manage,documents:write,requests:write,requests:read,webhooks:manage,sessions:create${2:+,$2} | sed -n 's/^Key: //p' >"$space/key"
   [ -s "$space/key" ] || wrong 'no key was shown'
 }
 

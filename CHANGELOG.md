@@ -12,6 +12,7 @@
 - An account can have a logo and one colour. People see them on the pages for signing, for placing boxes and for the finished files, in the office screens and in the emails. `PUT /v1/account/look` sets the colour and `PUT /v1/account/look/logo` the logo, with a key that has the new scope `look:manage`.
 - The service reads the logo in a closed-off process, makes a new picture of it and never passes the uploaded file on. Every colour can be used: where it would be hard to read, the pages use a darker or lighter tone.
 - The name of the sender always stands next to the logo. Warnings, the words that people agree to, the finished PDF and the certificate look the same for everybody. Without a logo and a colour nothing changes.
+- On a server made with the script, `status` and `send-waiting` also count reminders that are due, `send-waiting` names them, and a restore says whose logo and colour change back.
 
 ## 0.10.0
 

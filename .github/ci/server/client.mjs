@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { crc32, deflateSync } from 'node:zlib';
 import { PDFDocument } from 'pdf-lib';
 import { createClient, sha256, signFromLink } from '../../../examples/outside-client/client.mjs';
 import { verifyProof } from '../../../examples/outside-client/proof.mjs';
@@ -42,14 +43,25 @@ async function invitation(id) {
     }
   }
 }
-async function send(asks) {
+/** A picture with one colour. */
+function png(red) {
+  const part = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]), whole = Buffer.alloc(body.length + 8);
+    whole.writeUInt32BE(data.length); body.copy(whole, 4); whole.writeUInt32BE(crc32(body), body.length + 4);
+    return whole;
+  };
+  const size = Buffer.alloc(13); size.writeUInt32BE(120, 0); size.writeUInt32BE(40, 4); size.set([8, 2], 8);
+  const line = Buffer.concat([Buffer.alloc(1), Buffer.alloc(360, Buffer.from([red, 74, 128]))]);
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), part('IHDR', size), part('IDAT', deflateSync(Buffer.concat(Array(40).fill(line)))), part('IEND', Buffer.alloc(0))]);
+}
+async function send(asks, more = {}) {
   await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
   const pdf = await PDFDocument.create();
   pdf.addPage().drawText('Document ' + name);
   const document = await client.uploadPdf(await pdf.save(), name + '.pdf');
   return client.createRequest({ documentId: document.id, title: 'Document ' + name, senderName: 'Sender',
     signers: [{ key: 'one', name: 'Signer', email: `${name}@example.com` }], senderConfirmation: { version: '2026-12-31.v1', accepted: true, confirmedBy: 'Sender' },
-    ...(asks ? { placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 1, x: 50, y: 600, width: 180, height: 50 }],
+    ...more, ...(asks ? { placement: { mode: 'fields', fields: [{ signer: 'one', type: 'signature', page: 1, x: 50, y: 600, width: 180, height: 50 }],
       inputs: [{ signer: 'one', key: 'plate', label: 'Number plate', kind: 'text', boxes: [{ page: 1, x: 50, y: 400, width: 200, height: 20 }] }] } } : {}) });
 }
 async function files(id) {
@@ -83,6 +95,29 @@ switch (command) {
     const { id } = await send();
     await writeFile(file, JSON.stringify({ id }));
     console.log(`sent ${name}`);
+    break;
+  }
+  // Whoever does not sign gets reminders.
+  case 'remind': {
+    const { id } = await send(false, { remindEveryDays: 2 });
+    await writeFile(file, JSON.stringify({ id }));
+    await until('the invitation', () => invitation(id));
+    console.log(`sent ${name} with reminders`);
+    break;
+  }
+  // The colour and the logo of the customer. Each colour comes with another picture.
+  case 'look': {
+    await createClient({ baseUrl, apiKey }).saveAccount('customer-1', 'Customer Ltd');
+    await client.saveLook(name);
+    await client.saveLogo(png(parseInt(name.slice(1, 3), 16)));
+    console.log(`the look is ${name}`);
+    break;
+  }
+  case 'look-is': {
+    const look = await client.getLook();
+    assert.equal(look.accentColor, name);
+    assert.ok(look.logo.width >= 120);
+    console.log(`the look is still ${name}`);
     break;
   }
   // A document in which the signer fills something in. It is signed, and may have to wait for the finished files.

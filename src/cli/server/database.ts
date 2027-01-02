@@ -133,13 +133,23 @@ export async function waiting(database?: string): Promise<string[]> {
       .map(row => [row.kind, row.count]));
     // A document is finished by a job of its own kind when signers filled something in.
     const documents = Object.entries(counts).reduce((sum, [kind, count]) => kind.startsWith('finalise_') ? sum + count : sum, 0);
-    const emails = (counts.invite_signer ?? 0) + (counts.notify_outcome ?? 0), events = (counts.deliver_event ?? 0) + (counts.fan_out_event ?? 0);
+    // A reminder becomes a job only in a service that may send. Counting those jobs too would count it twice.
+    const reminders = (await client.query<{ count: number }>(`SELECT count(*)::int AS count FROM esign.requests r CROSS JOIN LATERAL jsonb_array_elements(r.data->'signerSecrets') s
+      WHERE (r.data->>'remindAt')::timestamptz<=now() AND (s#>>'{reminder,nextAt}')::timestamptz<=now()`)).rows[0]!.count;
+    const emails = (counts.invite_signer ?? 0) + (counts.notify_outcome ?? 0) + reminders, events = (counts.deliver_event ?? 0) + (counts.fan_out_event ?? 0);
     const lines = [`${plural(emails, 'email')}, ${plural(events, 'webhook message')} and ${plural(documents, 'document')} to finish are waiting.`];
-    const people = (await client.query(`SELECT person->>'email' AS email,r.data->'request'->>'title' AS title,j.data->>'kind' AS kind
+    const people = (await client.query<{ email: string; title: string; kind: string }>(`SELECT email,title,kind FROM (
+      SELECT person->>'email' AS email,r.data->'request'->>'title' AS title,j.data->>'kind' AS kind,j.due,j.id
       FROM esign.jobs j JOIN esign.requests r ON r.account_id=j.account_id AND r.id=j.data->>'requestId'
       CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
-      WHERE NOT j.failed AND j.data->>'kind' IN ('invite_signer','notify_outcome') AND person->>'id'=j.data->>'signerId' ORDER BY j.due,j.id LIMIT 21`)).rows;
-    for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${kind === 'invite_signer' ? 'invitation' : 'result'} to ${printable(email)}: ${printable(title)}`);
+      WHERE NOT j.failed AND j.data->>'kind' IN ('invite_signer','notify_outcome') AND person->>'id'=j.data->>'signerId'
+      UNION ALL
+      SELECT person->>'email',r.data->'request'->>'title','remind_signer',(s#>>'{reminder,nextAt}')::timestamptz,r.id
+      FROM esign.requests r CROSS JOIN LATERAL jsonb_array_elements(r.data->'signerSecrets') s
+      CROSS JOIN LATERAL jsonb_array_elements(r.data->'request'->'signers') person
+      WHERE (r.data->>'remindAt')::timestamptz<=now() AND (s#>>'{reminder,nextAt}')::timestamptz<=now() AND person->>'id'=s->>'signerId'
+      ) waiting ORDER BY due,id,email LIMIT 21`)).rows;
+    for (const { email, title, kind } of people.slice(0, 20)) lines.push(`  ${{ invite_signer: 'invitation', remind_signer: 'reminder' }[kind] ?? 'result'} to ${printable(email)}: ${printable(title)}`);
     if (people.length > 20) lines.push('  and more');
     return lines;
   }, database);
@@ -152,6 +162,7 @@ const text = z.string().nullable();
 const DescriptionSchema = z.object({
   keys: z.array(z.object({ id: z.string(), label: text, account: text, revoked: z.boolean() })), endpoints: z.array(z.object({ id: z.string(), url: text })),
   requests: z.array(z.object({ id: z.string(), status: text })), documents: z.array(z.object({ id: z.string() })), deletions: z.array(z.object({ id: z.string(), kind: z.string() })),
+  looks: z.array(z.object({ id: z.string(), account: text, look: z.string() })),
 });
 export type Description = z.infer<typeof DescriptionSchema>;
 export function parseDescription(input: string): Description {
@@ -167,6 +178,7 @@ export const describeDatabase = (name?: string): Promise<Description> => withAdm
     deletions: await rows('SELECT kind,id FROM esign.deletions ORDER BY id'),
     requests: await rows("SELECT id,data->'request'->>'status' AS status FROM esign.requests"),
     documents: await rows('SELECT id FROM esign.documents'),
+    looks: await rows("SELECT l.account_id AS id,a.data->>'name' AS account,concat_ws(' ',l.accent_color,md5(l.logo)) AS look FROM esign.looks l LEFT JOIN esign.accounts a ON a.account_id=l.account_id AND a.id=l.account_id ORDER BY 1"),
   };
 }, name);
 
@@ -188,5 +200,8 @@ export function compareDatabases(before: Description, after: Description): strin
   list('These webhooks were deleted and will be back:', [...restored.endpoints].filter(([id]) => !current.endpoints.has(id)).map(([id, url]) => `${id} ${url}`));
   list('These records were erased and will be back. Erase them again with: osedocsign operator delete-request (or delete-document)',
     [...current.deletions].filter(([id]) => restored.requests.has(id) || restored.documents.has(id)).map(([id, kind]) => `${kind} ${id}`));
+  const looks = new Map(after.looks.map(row => [row.id, row.look]));
+  list('The logo and the colour of these accounts will be as they were:', [...before.looks, ...after.looks.filter(row => !before.looks.some(({ id }) => id === row.id))]
+    .filter(row => (looks.get(row.id) ?? '') !== (before.looks.find(({ id }) => id === row.id)?.look ?? '')).map(row => `${row.id} ${row.account}`));
   return lines.length ? lines : ['The backup holds everything that the live database holds.'];
 }

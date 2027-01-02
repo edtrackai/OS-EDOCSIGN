@@ -180,7 +180,14 @@ it('says what a restore brings back and what it loses', async () => {
   await row(live, 'requests', 'req_open', request('completed')); await row(incoming, 'requests', 'req_open', request('in_progress'));
   await row(incoming, 'requests', 'req_erased', request('completed'));
   await withAdmin(client => client.query("INSERT INTO esign.deletions VALUES('acc_old','request','req_erased',now(),'asked'),('acc_old','request','req_long_gone',now(),'asked')"), live);
+  const look = (name: string, account: string, colour: string, logo: string) => withAdmin(client => client.query('INSERT INTO esign.looks(account_id,accent_color,logo) VALUES($1,$2,$3)', [account, colour, logo]), name);
+  for (const name of [live, incoming]) await look(name, 'acc_same', '#174a80', 'logo');
+  await look(live, 'acc_logo', '#174a80', 'new'); await look(incoming, 'acc_logo', '#174a80', 'old');
+  await look(live, 'acc_look_later', '#174a80', 'new'); await look(incoming, 'acc_look_gone', '#174a80', 'old');
   const text = (await compared()).join('\n');
+  const looks = text.slice(text.indexOf('The logo and the colour of these accounts will be as they were:'));
+  for (const account of ['acc_logo', 'acc_look_later', 'acc_look_gone']) expect(looks).toContain(account);
+  expect(looks).not.toContain('acc_same');
   expect(text).toContain('1 request made after the backup will be missing, 1 of them signed and finished.');
   expect(text).toContain('1 request finished after the backup will be unfinished again.');
   expect(text).toMatch(/revoked and will work again.*\n {2}key_leaked old, server/);

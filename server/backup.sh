@@ -14,7 +14,7 @@ fail() { echo "$*" >&2; exit 1; }
 megabytes() { echo $((($1 + 1048575) / 1048576)); }
 
 make_backup() {
-  local kind=$1 size free need stamp name snapshot counts manifest table expected found
+  local kind=$1 size free need stamp name snapshot counts looks manifest table expected found tables
   [[ $kind =~ ^[a-z0-9.-]+$ ]] || fail 'Wrong kind of backup'
   # One at a time, also when the daily one and a command meet.
   exec 9>.lock
@@ -24,7 +24,7 @@ make_backup() {
   size=$(psql -XAtqc 'SELECT pg_database_size(current_database())')
   free=$(df -PB1 . | awk 'NR==2 {print $4}')
   # The database once by itself and once inside the finished file, and some room for everything else.
-  need=$((2 * size + 200 * 1048576))
+  need=$((size * 23 / 10 + 200 * 1048576))
   ((free >= need)) || fail "Not enough space for a backup: $(megabytes "$free") MB are free and it needs $(megabytes "$need") MB. No old backup was removed."
 
   stamp=$(date -u +%Y%m%dt%H%M%Sz)
@@ -47,8 +47,20 @@ SELECT json_build_object('format',1,'service',:'version'::text,'databaseVersion'
   'accounts',(SELECT count(*) FROM esign.accounts),'documents',(SELECT count(*) FROM esign.documents),
   'requests',(SELECT count(*) FROM esign.requests),'finished',(SELECT count(*) FROM esign.requests WHERE data->'request'->>'status'='completed'));
 SQL
+  # A backup before an upgrade is made by the new version, and the old database has no logos yet.
+  cat >&"$write_to" <<'SQL'
+SELECT to_regclass('esign.looks') IS NOT NULL AS looks \gset
+\if :looks
+SELECT count(*) FROM esign.looks;
+\else
+SELECT 'none';
+\endif
+SQL
   read -r counts <&"$read_from" || fail 'The database has no documents table'
   read -r manifest <&"$read_from" || fail 'The database did not answer'
+  read -r looks <&"$read_from" || fail 'The database did not answer'
+  tables=(accounts keys documents requests evidence)
+  if [ "$looks" != none ]; then tables+=(looks) counts+=" $looks"; fi
   printf '%s\n' "$manifest" >"$work/manifest.json"
   pg_dump --format=custom --snapshot="$snapshot" --file="$work/database.dump"
   echo 'COMMIT;' >&"$write_to"
@@ -59,7 +71,7 @@ SQL
   tar -C "$work" --owner=0 --group=0 --mode=600 -cf "$work/$name" manifest.json service.env server.env database.dump SHA256SUMS
 
   # Look at it again: every row of these tables is there, all of the dump can be read, and the file holds what was put into it.
-  for table in accounts keys documents requests evidence; do
+  for table in "${tables[@]}"; do
     expected=${counts%% *}
     counts=${counts#* }
     found=$(pg_restore --data-only --schema=esign --table="$table" --file=- "$work/database.dump" |

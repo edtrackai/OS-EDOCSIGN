@@ -106,7 +106,7 @@ password out; whoever has such a file has everything. `check-backup` restores a 
 its proof, and writes to nobody. On another computer that has Docker and the downloaded program it is
 `sudo bash osedocsign-download/server/osedocsign.sh check-backup signing.backup`.
 
-Making an export needs free space for about twice the size of the database.
+Making an export needs free space for about two and a half times the size of the database.
 
 ### Restore on an empty server
 
@@ -129,7 +129,7 @@ sudo osedocsign send-waiting
 
 Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
 
-`send-waiting` lists the emails and webhooks that wait and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
+`send-waiting` lists the emails and webhooks that wait, with the reminders that became due since the backup, and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
 
 Restore only files that you or somebody you trust made: whoever wrote the file knows its keys and decides what is in it.
 

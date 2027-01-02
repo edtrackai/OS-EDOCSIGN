@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
 # from VERSION: the database of a published version comes to this one, by an upgrade and by a restore, and goes back.
-# These versions were published without the server script. Here they get that and its commands, and everything else is as it was published.
+# Versions before 0.10.0 were published without the server script. They get it and its commands as 0.10.0 has them, and everything else is
+# as it was published. From 0.10.0 on nothing is changed.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 published=$1
 case $published in 0.7.0) before=6 ;; *) before=7 ;; esac
 version=$(sed -n 's/^  "version": "\(.*\)",$/\1/p' "$repository/package.json")
-git -C "$repository" fetch --quiet --depth 1 https://github.com/edtrackai/OS-EDOCSIGN.git "refs/tags/v$published"
+published_source() { # VERSION FOLDER
+  local from=https://github.com/edtrackai/OS-EDOCSIGN.git
+  mkdir "$2"
+  # The commit of 0.10.0 itself, for as long as its tag is not there.
+  git -C "$repository" fetch --quiet --depth 1 "$from" "refs/tags/v$1" ||
+    { [ "$1" = 0.10.0 ] && git -C "$repository" fetch --quiet --depth 1 "$from" ccdaf4d236676167252ee96cd10f700a7dd7e51c; }
+  git -C "$repository" archive FETCH_HEAD | tar -C "$2" -x
+  grep -q "^  \"version\": \"$1\"," "$2/package.json"
+}
 old=$space/source-$published
 new=$space/source-$version
-mkdir "$old" "$new"
-git -C "$repository" archive FETCH_HEAD | tar -C "$old" -x
+published_source "$published" "$old"
+mkdir "$new"
 git -C "$repository" archive HEAD | tar -C "$new" -x
-cp -R "$new/server" "$old/"
-cp -R "$new/src/cli" "$new/src/index.ts" "$old/src/"
-cp "$new/src/webhooks/index.ts" "$old/src/webhooks/"
+if [ ! -d "$old/server" ]; then
+  scripts=$space/source-0.10.0
+  published_source 0.10.0 "$scripts"
+  cp -R "$scripts/server" "$old/"
+  cp -R "$scripts/src/cli" "$scripts/src/index.ts" "$old/src/"
+  cp "$scripts/src/webhooks/index.ts" "$old/src/webhooks/"
+fi
 now=$(sed -n "s/^export const SCHEMA_VERSION = \([0-9]*\);/\1/p" "$new/src/store/index.ts")
 grep -q "^export const SCHEMA_VERSION = $before;" "$old/src/store/index.ts"
 database_is() { [ "$(docker exec osedocsign-db-1 psql -U postgres -d osedocsign -Atc 'SELECT version FROM esign.schema_version')" = "$1" ] || wrong "the database does not have version $1"; }
@@ -33,8 +46,40 @@ client send waiting
 server export --plain "$space/export.backup"
 docker start test-mail >/dev/null
 
+how=(--from "$new")
+if [ "$published" = 0.10.0 ]; then
+  step 'The upgrade as people type it. The new version does not start, and the printed command goes back'
+  how=()
+  # As GitHub will give the new version. Everything else is downloaded as always.
+  tar -C "$space" --transform "s#^source-$version#OS-EDOCSIGN-$version#" -czf "$space/new.tar.gz" "source-$version"
+  cat >"$space/tools/curl" <<SH
+#!/bin/bash
+if [[ "\$*" != *' https://github.com/edtrackai/OS-EDOCSIGN/archive/refs/tags/v$version.tar.gz' ]]; then exec $(command -v curl) "\$@"; fi
+while [ "\$1" != --output ]; do shift; done
+cp "$space/new.tar.gz" "\$2"
+SH
+  cat >"$space/tools/docker" <<SH
+#!/bin/bash
+if [ -e "$space/once" ] && [[ "\$*" == *'up --detach'* ]]; then rm "$space/once"; echo 'It failed on purpose' >&2; exit 1; fi
+exec $(command -v docker) "\$@"
+SH
+  chmod 755 "$space/tools/curl" "$space/tools/docker"
+  : >"$space/once"
+  refuses "To go back to version $published" server upgrade "$version"
+  [ ! -e "$space/once" ] || wrong 'the start did not fail'
+  database_is "$now"
+  back=$(grep -a -o "$folder/versions/$published/server/osedocsign.sh restore .*" "$output" | tail -n 1)
+  read -r script word file <<<"$back"
+  server "$word" "$file" --confirm "$address"
+  unset script
+  server status | grep "Version $published"
+  database_is "$before"
+  client same first
+  server send-waiting --confirm 'the old server is off'
+fi
+
 step 'Upgrade'
-server upgrade "$version" --from "$new"
+server upgrade "$version" "${how[@]}"
 server status | grep "Version $version"
 database_is "$now"
 client same first
@@ -44,13 +89,18 @@ if [ "$published" != 0.7.0 ]; then client answer asked-before; client finished a
 client ask asked
 client answer asked
 client finished asked
+# What the old database has no place for: a backup must hold it from now on.
+cp "$space/key" "$space/first-key"
+product_key 'My product' look:manage
+client look '#174a80'
+client remind reminded
 if [ "$before" != "$now" ]; then
   if docker run --rm --network osedocsign_inside --env-file "$folder/settings/service.env" "osedocsign:$published" >"$space/said" 2>&1; then wrong 'the old program started with the newer database'; fi
   grep -q command_failed "$space/said" || { cat "$space/said"; wrong 'it stopped for another reason'; }
 fi
 
 step 'Go back with the backup that the upgrade made'
-backup=$(ls "$folder"/backups/before-upgrade-from-"$published"-*)
+backup=$(ls "$folder"/backups/before-upgrade-from-"$published"-* | tail -n 1)
 newer=$(server backup | sed -n 's/^Backup: //p')
 script=$folder/versions/$published/server/osedocsign.sh
 if [ "$before" != "$now" ]; then refuses 'which is newer than this one' server restore "$newer" --confirm "$address"; fi
@@ -58,6 +108,9 @@ server restore "$backup" --confirm "$address"
 unset script
 server status | grep "Version $published"
 database_is "$before"
+# The key from after the upgrade is gone with the rest, as the restore said. The one from before works again.
+grep -A 1 'These keys were made after the backup and will stop working' "$output" | grep 'My product'
+cp "$space/first-key" "$space/key"
 client same first
 client status asked not_found
 client status open in_progress
