@@ -32,6 +32,7 @@ export function linkClient(location, busy = () => {}) {
     if (!token || !requestId) throw { code: 'link_invalid' };
     const route = routes[name];
     const binary = ['readSigningDocument','readPlacementDocument','readSignedFile'].includes(name);
+    const picture = name.endsWith('Logo');
     const progress = options.progress ?? busy;
     try {
       const send = () => fetch(route.path.replace(':requestId', encodeURIComponent(requestId)).replace(':file',encodeURIComponent(options.file ?? '')), {
@@ -44,6 +45,7 @@ export function linkClient(location, busy = () => {}) {
         const problem = await response.json().catch(() => ({}));
         throw { code: problem.error?.code ?? 'unknown', issues: problem.error?.issues };
       }
+      if (picture) return await response.blob();
       if (binary) {
         return await readBytes(response, progress);
       }

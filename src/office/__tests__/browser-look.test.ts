@@ -1,0 +1,146 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import type { Page } from 'playwright-core';
+import { until } from '../../__tests__/integration-fixture.js';
+import { SENDER_CONFIRMATION } from '../../contract/index.js';
+import { databaseUrl } from '../../store/__tests__/database.js';
+import { officeBrowser } from './browser-fixture.js';
+
+// The logo and the colour of the sender: they are there when they can be, and nothing ever waits for them or moves.
+let b: Awaited<ReturnType<typeof officeBrowser>>;
+beforeAll(async () => {
+  if (!databaseUrl) return;
+  b = await officeBrowser();
+  const page = await b.software(); await b.screens(page); await page.close();
+}, 60_000);
+afterAll(async () => { await b?.close(); }, 30_000);
+const check = (name: string, run: () => Promise<void>, expected?: RegExp) => test.skipIf(!databaseUrl)(name, async () => {
+  b.state.problems.length = 0;
+  try { await run(); expect(b.state.problems.filter(problem => !expected?.test(problem))).toEqual([]); } catch (error) { await b.failed('look-' + name.replace(/\W+/g, '-').slice(0, 40)); throw error; }
+}, 90_000);
+
+/** Draws a logo like those that companies have, on ground that can be seen through. */
+async function draw(width: number, height: number, code: string) {
+  const page = await b.browser.newPage();
+  const url = await page.evaluate(`(() => { const canvas = document.createElement('canvas'); canvas.width = ${width}; canvas.height = ${height};
+    const g = canvas.getContext('2d'); ${code}; return canvas.toDataURL('image/png'); })()`) as string;
+  await page.close();
+  return Buffer.from(url.split(',')[1]!, 'base64');
+}
+const wide = () => draw(600, 140, "g.fillStyle = '#0b5d4e'; g.beginPath(); g.arc(70, 70, 60, 0, 7); g.fill(); g.fillStyle = '#fff'; g.fillRect(45, 62, 50, 16); g.fillStyle = '#1d2a33'; g.font = 'bold 76px sans-serif'; g.fillText('Northgate', 155, 96)");
+const square = () => draw(200, 200, "g.fillStyle = '#c2410c'; g.beginPath(); g.roundRect(0, 0, 200, 200, 36); g.fill(); g.fillStyle = '#fff'; g.font = 'bold 130px sans-serif'; g.fillText('H', 52, 146)");
+const white = () => draw(480, 120, "g.fillStyle = '#fff'; g.font = 'bold 84px sans-serif'; g.fillText('Harbour', 8, 88)");
+
+async function invite(name: string) {
+  const document = await b.client.uploadPdf(Buffer.from(b.f.bytes), 'agreement.pdf'), email = name + '@example.com';
+  const { id } = await b.client.createRequest({ documentId: document.id, title: 'Agreement', senderName: 'Example Ltd', senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'S' },
+    signers: [{ key: 'a', name: 'Ada Signer', email, order: 1 }], placement: { mode: 'signature_page' } } as never);
+  return { id, link: await until(() => b.f.mailbox(email)) };
+}
+async function visit(link: string, { width = 390, dark = false, before }: { width?: number; dark?: boolean; before?: (page: Page) => Promise<unknown> } = {}) {
+  const page = await b.browser.newPage({ viewport: { width, height: 800 }, colorScheme: dark ? 'dark' : 'light' });
+  page.setDefaultTimeout(8_000);
+  page.on('pageerror', error => b.state.problems.push('error: ' + error.message));
+  // A rule of the page that stops a picture or a style is written here.
+  page.on('console', message => { if (message.type() === 'error') b.state.problems.push(message.text()); });
+  await before?.(page);
+  await page.goto(link);
+  return page;
+}
+const ready = (page: Page) => page.locator('.reading p[role=status]').first().filter({ hasText: /^Page \d+ of \d+\. / }).waitFor();
+const shown = (page: Page) => page.locator('.logo img').waitFor();
+async function sign(page: Page) {
+  const step = () => page.locator('#next-step').textContent();
+  for (let n = 0; n < 9 && (await step())!.startsWith('Read'); n++) { const before = await step(); await page.getByRole('button', { name: 'Next', exact: true }).click(); await until(async () => await step() !== before || undefined); }
+  await page.getByRole('textbox', { name: 'Your name' }).fill('Ada Signer');
+  await page.getByRole('checkbox', { name: /^I confirm that I am/ }).check();
+  await page.getByRole('button', { name: 'Sign document' }).click();
+}
+const styles = (page: Page, what: string, name: string) => page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(what)}))[${JSON.stringify(name)}]`);
+
+check('shows the logo next to the sender and the colour on the button, from opening to the finished files', async () => {
+  await b.client.saveLogo(await wide()); await b.client.saveLook('#0b5d4e');
+  const { id, link } = await invite('all');
+  const page = await visit(link);
+  await ready(page); await shown(page);
+  expect(await page.locator('#from').textContent()).toContain('Example Ltd');
+  expect(await page.locator('.logo img').getAttribute('alt')).toBe('');
+  expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(11, 93, 78)');
+  expect(await styles(page, 'button.primary', 'color')).toBe('rgb(255, 255, 255)');
+  expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+  await sign(page);
+  await page.getByRole('heading', { name: /signed|signature/i }).waitFor();
+  expect(await page.locator('.logo img').count()).toBe(1);
+  await page.reload();
+  await page.getByRole('heading', { name: /signed|signature|complete/i }).waitFor(); await shown(page);
+  await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
+  const files = await visit(await until(() => b.f.mail.find(mail => mail.to.email === 'all@example.com' && mail.text.includes('/files/'))?.text.match(/http:\S+\/files\/\S+/)?.[0]));
+  await files.getByRole('heading', { name: 'Signed document (PDF)' }).waitFor(); await shown(files);
+  const draft = await b.client.createRequest({ documentId: (await b.client.getRequest(id)).documentId, title: 'Draft', senderName: 'Example Ltd', senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'S' }, send: false,
+    signers: [{ key: 'a', name: 'Ada Signer', email: 'draft@example.com', order: 1 }] });
+  const place = await visit((await b.client.createPlacementSession(draft.id)).url, { width: 1280 });
+  await shown(place);
+  await page.close(); await files.close(); await place.close();
+});
+
+for (const [what, answer] of [['never comes', 'hang'], ['fails', 'fail'], ['is not a picture', 'text']] as const)
+  check(`somebody signs to the end when the logo ${what}, and nothing moves`, async () => {
+    await b.client.saveLogo(await square()); await b.client.saveLook('#ffd400');
+    const { id, link } = await invite('logo-' + answer);
+    let asked = 0;
+    const page = await visit(link, { before: page => page.route('**/logo', route => { asked++; return answer === 'hang' ? undefined : answer === 'fail' ? route.fulfill({ status: 503, body: '{}' }) : route.fulfill({ contentType: 'image/png', body: 'no picture' }); }) });
+    await ready(page);
+    expect(asked).toBe(1);
+    expect(await page.locator('.logo').evaluate(node => (node as unknown as { clientHeight: number }).clientHeight)).toBe(44);
+    expect(await page.locator('.logo img').count()).toBe(0);
+    // Black letters on yellow.
+    expect(await styles(page, 'button.primary', 'color')).toBe('rgb(0, 0, 0)');
+    await sign(page);
+    await until(async () => (await b.client.getRequest(id)).status === 'completed' || undefined);
+    await page.close();
+  }, /503/);
+
+check('a late logo moves nothing', async () => {
+  await b.client.saveLogo(await wide());
+  const { link } = await invite('late');
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const page = await visit(link, { before: page => page.route('**/logo', async route => { await held; await route.continue(); }) });
+  await ready(page);
+  const places = () => page.evaluate("JSON.stringify([...document.querySelectorAll('h1, #status, .logo, .reading, .steps, button, input')].map(node => { const { x, y, width, height } = node.getBoundingClientRect(); return [node.id || node.className || node.textContent, x, y, width, height].join(); }))");
+  const before = await places();
+  release(); await shown(page);
+  expect(await places()).toBe(before);
+  await page.close();
+});
+
+check('an account without a look has pages as before', async () => {
+  await b.client.deleteLogo(); await b.client.saveLook(null);
+  const { link } = await invite('plain');
+  let asked = 0;
+  const page = await visit(link, { before: page => page.route('**/logo', route => { asked++; return route.continue(); }) });
+  await ready(page);
+  expect([asked, await page.locator('.logo').count(), await page.evaluate("document.documentElement.getAttribute('style')")]).toEqual([0, 0, null]);
+  expect(await styles(page, 'button.primary', 'backgroundColor')).toBe('rgb(23, 74, 128)');
+  await page.close();
+});
+
+check('shows both in the office screens', async () => {
+  for (const [name, logo, colour] of [['wide', wide, '#0b5d4e'], ['square', square, '#c2410c'], ['white', white, '#ffd400']] as const) {
+    await b.client.saveLogo(await logo()); await b.client.saveLook(colour);
+    const page = await b.software({ width: name === 'square' ? 390 : 1280 }), frame = await b.screens(page);
+    await frame.locator('#who .logo img').waitFor();
+    expect(await frame.locator('#who').textContent()).toContain('Example Ltd');
+    await b.shot(page, 'look-office-' + name);
+    await page.close();
+    // Every picture that somebody has to look at, when they are asked for.
+    if (!process.env.OFFICE_SCREENSHOTS) continue;
+    const { link } = await invite('shot-' + name);
+    for (const width of [360, 390, 1280]) for (const dark of [false, true]) {
+      const signing = await visit(link, { width, dark });
+      await ready(signing); await shown(signing);
+      await signing.screenshot({ path: `${process.env.OFFICE_SCREENSHOTS}/look-${name}-${width}-${dark ? 'dark' : 'light'}.png` });
+      if (width === 390) { await signing.getByRole('textbox', { name: 'Your name' }).fill('Ada Signer'); await signing.getByRole('checkbox', { name: /^I confirm that I am/ }).check(); await signing.screenshot({ path: `${process.env.OFFICE_SCREENSHOTS}/look-${name}-${width}-${dark ? 'dark' : 'light'}-end.png` }); }
+      await signing.close();
+    }
+  }
+});

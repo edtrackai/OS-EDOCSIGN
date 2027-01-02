@@ -5,6 +5,7 @@ import { saveBytes, singleAction, verifyFile } from './logic.js';
 import { carryBoxes, describeBoxes, describeEvent, describeReminders, describeSigner, endsBefore, fileName, localTime, officeMessage, orderOf, remindChoices, remindName, roleBoxes, signersFrom, statusNames, statusOf, templatePeople, templateProblem, titleFrom, turnsOf } from './office-logic.js';
 import { asksSomething, openBoxes } from './inputs.js';
 import { templateScreens } from './office-templates.js';
+import { showLook } from './look.js';
 
 const bar = document.querySelector('#bar'), who = document.querySelector('#who'), menu = document.querySelector('#menu');
 // The token is kept here only. It is never written to storage, so closing the page forgets it.
@@ -25,6 +26,7 @@ async function call(name, { requestId = '', templateId = '', documentId = '', fi
       throw { code: problem.error?.code ?? 'unknown', message: problem.error?.message, issues: problem.error?.issues };
     }
     if (name === 'readOfficeFile' || name === 'readOfficeDocument') return await readBytes(response, progress);
+    if (name === 'officeLogo') return await response.blob();
     return response.status === 204 ? null : await response.json();
   } catch (error) {
     if (error?.code === 'office_session_ended') { ended(); throw { code: 'ended' }; }
@@ -694,6 +696,7 @@ async function open() {
     return;
   }
   who.textContent = me.accountName + ' · ' + me.person.name + (me.role === 'manager' ? ' (manager)' : '');
+  showLook(me.look, who, () => call('officeLogo'));
   button('Documents', menu, documents);
   button('New document', menu, () => newDocument(), true);
   if (me.role === 'manager') button('Templates', menu, () => templates.list());

@@ -1,5 +1,5 @@
-:root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; --surface: #fff; --ink: #20252b; --muted: #495563; --accent: #174a80; --edge: #68737f; --background: #eef1f4; }
-@media (prefers-color-scheme: dark) { :root { --surface: #20262d; --ink: #f1f4f7; --muted: #c2cbd5; --accent: #a9d3ff; --edge: #9ba8b5; --background: #14191e; } }
+:root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; --surface: #fff; --ink: #20252b; --muted: #495563; --accent: var(--own-light, #174a80); --edge: #68737f; --background: #eef1f4; }
+@media (prefers-color-scheme: dark) { :root { --surface: #20262d; --ink: #f1f4f7; --muted: #c2cbd5; --accent: var(--own-dark, #a9d3ff); --edge: #9ba8b5; --background: #14191e; } }
 * { box-sizing: border-box; }
 body { margin: 0; color: var(--ink); background: var(--background); overflow-wrap: anywhere; }
 main { max-width: 70rem; margin: auto; padding: clamp(.75rem, 3vw, 2rem); }
@@ -15,7 +15,7 @@ label { display: flow-root; }
 input[type=checkbox] { float: left; height: 24px; min-height: 0; margin: .6rem .6rem .6rem 0; }
 input[type=checkbox] + span { display: block; overflow: hidden; padding-block: .6rem; }
 button { border: 1px solid var(--accent); color: var(--accent); background: var(--surface); padding: .45rem .8rem; border-radius: .3rem; cursor: pointer; }
-button.primary { background: var(--accent); color: var(--surface); }
+button.primary { background: var(--own-button, var(--accent)); color: var(--own-button-text, var(--surface)); }
 button:disabled { opacity: .65; cursor: default; }
 :focus-visible { outline: 3px solid #bf6c00; outline-offset: 3px; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-block: .75rem; }
@@ -27,6 +27,11 @@ button:disabled { opacity: .65; cursor: default; }
 #drawing { display: block; width: 100%; max-width: 600px; height: auto; background: white; border: 1px solid var(--edge); touch-action: none; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: .5rem; }
 [hidden] { display: none !important; }
+/* The logo of the sender, next to their name. */
+.with-logo { display: flex; align-items: center; gap: .75rem; }
+.with-logo p { min-width: 0; }
+.logo { flex: none; max-width: 45%; border-radius: .25rem; overflow: hidden; }
+.logo img { display: block; width: 100%; height: 100%; }
 
 summary { min-height: 24px; cursor: pointer; }
 

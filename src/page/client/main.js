@@ -6,6 +6,7 @@ import { signing } from './sign.js';
 import { placement } from './place.js';
 import { files } from './files.js';
 import { captureLink } from './session.js';
+import { showLook } from './look.js';
 
 captureLink(window.location);
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
@@ -15,7 +16,14 @@ window.addEventListener('hashchange', () => {
     location.reload();
   }
 });
-const call = linkClient(window.location, message => { status.textContent = message; });
+const client = linkClient(window.location, message => { status.textContent = message; });
+const logo = location.pathname.startsWith('/sign/') ? 'signingLogo' : location.pathname.startsWith('/files/') ? 'filesLogo' : 'placementLogo';
+async function call(name, ...rest) {
+  const answer = await client(name, ...rest);
+  // Later answers come while somebody works on the page, which must not move then.
+  if (answer?.look && !content.querySelector('input, canvas')) showLook(answer.look, document.querySelector('#from'), () => client(logo));
+  return answer;
+}
 let starting=false;
 async function start() {
   if(starting)return;

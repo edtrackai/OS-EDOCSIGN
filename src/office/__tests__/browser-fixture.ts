@@ -13,7 +13,7 @@ export async function officeBrowser() {
   // One key for the whole product, as the guide says. The person's company gets its account when it is first needed.
   const product = await service.keys.createAccount('Example product');
   const { plaintext: apiKey } = await service.keys.createKey({ accountId: product.id, label: 'Office', expiresAt: null,
-    scopes: ['accounts:manage', 'sessions:create', 'sessions:create_manager', 'requests:read', 'templates:read', 'requests:write', 'documents:write', 'templates:write'] });
+    scopes: ['accounts:manage', 'sessions:create', 'sessions:create_manager', 'requests:read', 'templates:read', 'requests:write', 'documents:write', 'templates:write', 'look:manage'] });
   const customer = { id: 'customer-1', name: 'Example Ltd' };
   const client = createClient({ baseUrl: f.config.baseUrl, apiKey, account: customer.id });
   const state = { user: { person: { id: 'ann', name: 'Ann Sender', email: 'ann@example.com' } } as SignedInUser | null, opened: 0, problems: [] as string[] };
