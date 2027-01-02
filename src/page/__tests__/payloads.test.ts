@@ -538,7 +538,7 @@ it('keeps a stale placement draft until the sender chooses which version to save
 });
 
 it('shows the notes that belong to a statement in another language right above it, and sends its language back',async()=>{
-  const {call}=fakeLink(),sent:unknown[]=[],notes={notTranslated:'Note one',records:'Note two'},agreed={version:'2026-12-31.v1/pl.1',text:'Words in Polish'};
+  const {call}=fakeLink(),sent:unknown[]=[],notes={notTranslated:'Note one',records:'Note two'},agreed={version:'2026-12-31.v1/pl.1',text:'Words in Polish',wordsSha256:'a'.repeat(64)};
   await signing(async(name,body)=>{if(name==='submitSignature')sent.push(body);const answer=await call(name,body);return name==='openSigning'?{...answer as object,language:'pl',notes,consent:agreed}:answer;});
   const shown=ui.elements.map(n=>n.textContent),first=shown.indexOf('Note one');
   expect(shown.slice(first,first+2)).toEqual(['Note one','Note two']);
@@ -546,12 +546,12 @@ it('shows the notes that belong to a statement in another language right above i
   expect(shown.some(text=>text.startsWith('The certificate records'))).toBe(false);
   control('Your name').value=view.signerName;await control('Your name').fire('input');
   await consent();await click('Sign document');
-  expect(sent).toMatchObject([{consent:{version:agreed.version,language:'pl',accepted:true}}]);
+  expect(sent).toMatchObject([{consent:{version:agreed.version,language:'pl',wordsSha256:agreed.wordsSha256,accepted:true}}]);
 });
 
 it('sends the language and the version of the words on the page, also when another window has chosen a language since',async()=>{
   const {call}=fakeLink(),sent:{consent:object}[]=[];let opened=0;
-  const shown=(code:string)=>({language:code,notes:{notTranslated:'Note '+code,records:'Records '+code},nameDifferenceStatement:'Other name '+code,consent:{version:'2026-12-31.v1/'+code+'.1',text:'Words '+code}});
+  const shown=(code:string)=>({language:code,notes:{notTranslated:'Note '+code,records:'Records '+code},nameDifferenceStatement:'Other name '+code,consent:{version:'2026-12-31.v1/'+code+'.1',text:'Words '+code,wordsSha256:(code==='pl'?'a':'b').repeat(64)}});
   await signing(async(name,body)=>{
     if(name==='submitSignature'){sent.push(body as {consent:object});if(sent.length===1)throw {code:'date_changed'};}
     const answer=await call(name,body);return name==='openSigning'?{...answer as object,...shown(opened++?'ro':'pl')}:answer;
@@ -562,7 +562,7 @@ it('sends the language and the version of the words on the page, also when anoth
   const texts=ui.elements.map(n=>n.textContent);
   expect([texts.includes('Words pl'),texts.includes('Other name pl'),texts.some(text=>/ ro$/.test(text))]).toEqual([true,true,false]);
   await consent();await click('Sign document');
-  expect(sent.map(each=>each.consent)).toEqual(Array(2).fill({version:'2026-12-31.v1/pl.1',language:'pl',accepted:true}));
+  expect(sent.map(each=>each.consent)).toEqual(Array(2).fill({version:'2026-12-31.v1/pl.1',language:'pl',wordsSha256:'a'.repeat(64),accepted:true}));
 });
 
 it('shows the exact name difference statement provided by the service',async()=>{

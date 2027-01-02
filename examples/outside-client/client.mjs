@@ -139,7 +139,7 @@ export async function signFromLink(link, signature, filledIn = {}) {
         headers: { ...headers, 'content-type': 'application/json' },
         body: JSON.stringify({
           signature: signature ?? { method: 'typed', typedName: view.signerName },
-          consent: { version: view.consent.version, ...(view.language ? { language: view.language } : {}), accepted: true },
+          consent: { version: view.consent.version, ...(view.language ? { language: view.language, wordsSha256: view.consent.wordsSha256 } : {}), accepted: true },
           documentSha256: view.documentSha256, printedDate: view.printedDate,
           ...filledIn, ...(view.earlierAnswersSha256 ? { earlierAnswersSha256: view.earlierAnswersSha256 } : {}),
         }),

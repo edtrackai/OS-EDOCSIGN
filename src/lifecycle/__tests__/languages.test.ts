@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { databaseUrl } from '../../store/__tests__/database.js';
+import { wordsSha256 } from '../../languages/languages.js';
 import { madeLanguages } from '../../languages/__tests__/made.js';
 import { CreateSignatureRequestSchema, SENDER_CONFIRMATION, SIGNER_CONSENT_VERSION, type SubmitSignatureInput } from '../../contract/index.js';
 import { collect, fixture, origin } from './fixture.js';
@@ -7,8 +8,9 @@ import { collect, fixture, origin } from './fixture.js';
 const languages = madeLanguages('pl', 'ro');
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const choose = (f: Fixture, id: string, language: string | undefined, person = 0) => f.db.store.forAccount(f.caller.accountId, async tx => { const r = (await tx.lockRequest(id))!; r.request.signers[person]!.language = language; await tx.updateRequest(r); });
-const answer = (f: Fixture, consent: object, typedName = 'Signer 0'): SubmitSignatureInput => ({ signature: { method: 'typed', typedName, ...(typedName === 'Signer 0' ? {} : { nameDifferenceAccepted: true }) },
-  consent: { accepted: true, ...consent } as SubmitSignatureInput['consent'], documentSha256: f.doc.presentedSha256, printedDate: '2026-01-01 UTC' });
+/** With the fingerprint that a page in this language got, unless a test names another one. */
+const answer = (f: Fixture, consent: { version: string; language?: string; wordsSha256?: string | undefined; text?: string }, typedName = 'Signer 0'): SubmitSignatureInput => ({ signature: { method: 'typed', typedName, ...(typedName === 'Signer 0' ? {} : { nameDifferenceAccepted: true }) },
+  consent: { accepted: true, ...(consent.language ? { wordsSha256: wordsSha256(languages.get(consent.language), false, 'Signer 0') } : {}), ...consent } as SubmitSignatureInput['consent'], documentSha256: f.doc.presentedSha256, printedDate: '2026-01-01 UTC' });
 const signed = async (f: Fixture, id: string) => (await f.service.listEvidence(f.caller, id)).find(event => event.type === 'signed');
 const reload = (path: string) => ({ code: 'invalid_request', issues: [{ path, message: 'Reload the document before signing.' }] });
 
@@ -24,7 +26,7 @@ it.skipIf(!databaseUrl)('shows a statement in the language of the signer, and re
     // A second window in another language changes what is stored. The first one still signs what it shows.
     await choose(f, r.id, 'ro');
     expect((await f.open(r.id, t)).language).toBe('ro');
-    await f.service.submitSignature(r.id, t, answer(f, { version: polish.consent.version, language: 'pl' }, 'Another'), origin);
+    await f.service.submitSignature(r.id, t, answer(f, { version: polish.consent.version, language: 'pl', wordsSha256: polish.consent.wordsSha256 }, 'Another'), origin);
     expect(await signed(f, r.id)).toMatchObject({ statement: { version: '2026-12-31.v1/pl.1', text: polish.consent.text, language: 'pl', english: before.consent, agreedBy: 'Signer 0' },
       signature: { nameDifferenceStatement: polish.nameDifferenceStatement, nameDifference: { version: '2026-12-31.name.v1/pl.1', language: 'pl', english: { version: '2026-12-31.name.v1', text: before.nameDifferenceStatement } } } });
     // The evidence keeps its words, whatever is stored or switched on later. What the certificate says is only from there.
@@ -40,7 +42,7 @@ it.skipIf(!databaseUrl)('refuses any pair of version and language that it did no
   try {
     const r = await f.create([1]); await f.invite(); const t = f.token(0);
     await choose(f, r.id, 'pl'); await f.open(r.id, t);
-    const refused = (consent: object) => expect(f.service.submitSignature(r.id, t, answer(f, consent), origin)).rejects;
+    const refused = (consent: Parameters<typeof answer>[1]) => expect(f.service.submitSignature(r.id, t, answer(f, consent), origin)).rejects;
     await refused({ version: '2026-12-31.v1/pl.2', language: 'pl' }).toMatchObject(reload('consent.version'));
     await refused({ version: SIGNER_CONSENT_VERSION, language: 'pl' }).toMatchObject(reload('consent.version'));
     await refused({ version: '2026-12-31.v1/pl.1' }).toMatchObject(reload('consent.version'));
@@ -52,6 +54,27 @@ it.skipIf(!databaseUrl)('refuses any pair of version and language that it did no
     await f.service.submitSignature(r.id, t, answer(f, { version: '2026-12-31.v1/pl.1', language: 'pl' }), origin);
     // The name is the one on the invitation, so nothing is said about a different one.
     expect((await signed(f, r.id))?.signature).toEqual({ method: 'typed', typedName: 'Signer 0', imageSha256: null, nameDifferenceStatement: null });
+  } finally { await f.db.close(); }
+});
+
+it.skipIf(!databaseUrl)('refuses a signature when the words have changed since they were shown, also under the same version', async () => {
+  const mine = new Map(languages), polish = mine.get('pl')!, f = await fixture(undefined, undefined, undefined, mine);
+  try {
+    const r = await f.create([1]); await f.invite(); const t = f.token(0);
+    expect((await f.open(r.id, t)).consent).not.toHaveProperty('wordsSha256');
+    await choose(f, r.id, 'pl');
+    const { consent: { version, wordsSha256: shown } } = await f.open(r.id, t), send = (wordsSha256?: string) => f.service.submitSignature(r.id, t, answer(f, { version, language: 'pl', wordsSha256 }), origin);
+    expect(shown).toMatch(/^[0-9a-f]{64}$/);
+    const other = (kind: string): typeof polish => ({ ...polish, statement: (each, name) => { const words = polish.statement(each, name); return each === kind ? { ...words, text: 'Other words' } : words; } });
+    for (const changed of [other('ordinary'), other('name'), { ...polish, notes: { ...polish.notes, records: 'Other words' } }, { ...polish, notes: { ...polish.notes, notTranslated: 'Other words' } }]) {
+      mine.set('pl', changed);
+      await expect(send(shown)).rejects.toMatchObject(reload('consent.wordsSha256'));
+    }
+    mine.set('pl', polish);
+    await expect(send()).rejects.toMatchObject(reload('consent.wordsSha256'));
+    expect(await signed(f, r.id)).toBeUndefined();
+    await send(shown);
+    expect((await signed(f, r.id))?.statement).toMatchObject({ version, language: 'pl' });
   } finally { await f.db.close(); }
 });
 

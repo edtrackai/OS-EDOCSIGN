@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
 import { ENGLISH, sayEnglish } from '../languages/index.js';
 import type { Say } from '../languages/say.mjs';
-import { noLanguages, notSwitchedOn, statementIn, type Languages } from '../languages/languages.js';
+import { noLanguages, notSwitchedOn, statementIn, wordsSha256, type Languages } from '../languages/languages.js';
 import { lookColours } from '../look/colours.js';
 import { logoCid, mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
@@ -67,7 +67,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
   /** What stands on the page for signing in the language of this signer, with the version that goes back with the signature. */
   const agreedView=(s:Signer,asks:boolean):AgreedView=>{
     const language=languageOf(s),{version,text}=statementIn(language,asks?'answers':'ordinary',s.name);
-    return {nameDifferenceStatement:statementIn(language,'name',s.name).text,consent:{version,text},
+    return {nameDifferenceStatement:statementIn(language,'name',s.name).text,consent:{version,text,...(language?{wordsSha256:wordsSha256(language,asks,s.name)}:{})},
       ...(language?{language:language.code,notes:language.notes}:{})};
   };
   const now = () => clock.now().toISOString();
@@ -905,6 +905,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(parsed.consent.language!==undefined&&parsed.consent.language!==ENGLISH&&!language)throw reload('consent.language');
         const consent=statementIn(language,asks?'answers':'ordinary',s.name);
         if(parsed.consent.version!==consent.version)throw reload('consent.version');
+        // Also the same version with other words, when somebody changed a file and started the service again.
+        if(parsed.consent.wordsSha256!==wordsSha256(language,asks,s.name))throw reload('consent.wordsSha256');
         const earlierAnswersSha256=asks?earlierAnswers(r,s,await tx.listEvidence(id)).sha256:undefined;
         if(parsed.earlierAnswersSha256!==earlierAnswersSha256)throw reload('earlierAnswersSha256');
         // Everything that can be refused is refused before the drawing is looked at.

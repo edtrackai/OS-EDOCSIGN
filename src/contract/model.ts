@@ -1326,7 +1326,9 @@ export type AnswersPreview = z.infer<typeof AnswersPreviewSchema>;
 export const AgreedViewSchema = z.object({
   nameDifferenceStatement: z.string(),
   /** What the signer agrees to, in the language of the page. */
-  consent: z.object({ version: ConsentVersionSchema, text: z.string() }),
+  consent: z.object({ version: ConsentVersionSchema, text: z.string(),
+    /** Only with another language: the fingerprint of the statement, of the one about another name, and of the notes. Send it back with the signature. */
+    wordsSha256: Sha256Schema.optional() }),
   /** The language of the page, when it is not English. Send it back with the signature. */
   language: LanguageSchema.optional(),
   /** Only with another language: two notes that stand right above what the signer agrees to. */
@@ -1388,8 +1390,8 @@ export const SubmitSignatureSchema = z
         /** Required when typedName differs from the signer's name after NFKC normalisation, lowercasing, trimming and replacing runs of whitespace with one space. */
         nameDifferenceAccepted: z.literal(true).optional() }).strict(),
     ]),
-    /** The version and the language that the view showed. Without a language it is English. Any other pair than the one in use is refused. */
-    consent: z.object({ version: ConsentVersionSchema, language: LanguageSchema.optional(), accepted: z.literal(true) }).strict(),
+    /** The version, the language and the fingerprint that the view showed. Without a language it is English. Anything else than what is in use is refused. */
+    consent: z.object({ version: ConsentVersionSchema, language: LanguageSchema.optional(), wordsSha256: Sha256Schema.optional(), accepted: z.literal(true) }).strict(),
     ...PreviewAnswersSchema.shape,
     /** The value from the view. Required when the view has one. */
     earlierAnswersSha256: Sha256Schema.optional(),

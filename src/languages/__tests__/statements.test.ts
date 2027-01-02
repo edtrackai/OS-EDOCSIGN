@@ -78,6 +78,19 @@ it('uses nothing when one of the statements is missing, outdated or wrong', () =
     expect(readLanguage('pl', makeFolder({ 'pl.txt': texts('pl'), 'statements/pl.1.txt': file }))).toBeUndefined();
 });
 
+it('does not start with a language whose name is more than a name', () => {
+  expect(() => readLanguage('pl', makeFolder({ 'pl.txt': texts('pl').replace('name: Polski', 'name: x.com'), 'statements/pl.1.txt': statements('pl') }))).toThrow('The line "name:" needs');
+});
+
+it('never uses a statement that the certificate would print differently, also when people have confirmed it', () => {
+  for (const words of ['„podpis”', 'اتفاق', 'x′′']) {
+    const file = (state: string) => statements('pl', state).replace('text: ż-pl I confirm', `text: ż-pl ${words} I confirm`), { fingerprint } = readStatements('pl', file('draft'));
+    const edition = file(`confirmed on 2027-01-02 by A, B, fingerprint ${fingerprint}`);
+    expect(readStatements('pl', edition)).toMatchObject({ confirmed: true, complete: false, faults: ['statement.ordinary: the certificate cannot print this letter for letter'] });
+    expect(readLanguage('pl', makeFolder({ 'pl.txt': texts('pl'), 'statements/pl.1.txt': edition })), words).toBeUndefined();
+  }
+});
+
 it('keeps the last confirmed edition in use while somebody works on a new one', () => {
   const folder = makeFolder({ 'pl.txt': texts('pl'), 'statements/pl.9.txt': statements('pl'), 'statements/pl.10.txt': statements('pl'), 'statements/pl.11.txt': statements('pl', 'draft', 'ź') });
   const version = (drafts: boolean) => readLanguage('pl', folder, drafts)!.statement('ordinary', 'A').version;

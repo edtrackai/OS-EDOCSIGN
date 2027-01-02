@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { ANSWERS_CONSENT_VERSION, NAME_DIFFERENCE_VERSION, nameDifferenceStatement, SIGNER_CONSENT_VERSION, signerConsent, type AgreedWords, type Logger } from '../contract/index.js';
-import { english, ENGLISH, headerOf, readTranslation, sayEnglish } from './index.js';
+import { printsExactly } from '../pdf/certificate.mjs';
+import { formatValue } from '../pdf/blanks.js';
+import { english, ENGLISH, headerOf, nameOf, readTranslation, sayEnglish } from './index.js';
 import { speaker, type Say, type Texts } from './say.mjs';
 
 export type StatementKind = 'ordinary' | 'answers' | 'name';
@@ -18,6 +20,7 @@ export const englishStatements: Texts = {
 /** Reads one edition of the statements in a language. It has the same form as the other translations, but here everything has to be there. */
 export function readStatements(language: string, file: string) {
   const { texts, faults, missing, outdated, written } = readTranslation(language, file, englishStatements);
+  for (const [name, words] of Object.entries(texts)) if (!printsExactly(String(words), formatValue)) faults.push(`${name}: the certificate cannot print this letter for letter`);
   // Only from the file itself, so that a confirmed edition stays as it is when the English words get a new version.
   const fingerprint = createHash('sha256').update(JSON.stringify(written)).digest('hex');
   const { confirmed, fingerprint: kept } = stateOf(file);
@@ -60,7 +63,7 @@ export function readLanguage(code: string, at = folder, drafts = false): Languag
   if (!used) return undefined;
   const words = speaker(used.texts, code);
   return {
-    code, name: headerOf(file).name ?? code, draft: !stateOf(file).confirmed || !used.confirmed, texts, say: speaker(texts, code, sayEnglish),
+    code, name: nameOf(file), draft: !stateOf(file).confirmed || !used.confirmed, texts, say: speaker(texts, code, sayEnglish),
     notes: { notTranslated: words('note.not_translated'), records: words('note.records') },
     statement: (kind, signerName) => ({ version: `${versions[kind]}/${code}.${used.edition}`, text: words('statement.' + kind, { name: signerName.trim() }), language: code, english: { version: versions[kind], text: speaker(englishStatements, ENGLISH)('statement.' + kind, { name: signerName.trim() }) } }),
   };
@@ -76,6 +79,9 @@ export function createLanguages(codes: readonly string[], drafts: boolean, logge
 }
 /** What is said about a language that is off. Nobody gets English without a word instead. */
 export const notSwitchedOn = (languages: Languages) => 'This language is not switched on. Available: ' + [ENGLISH, ...languages.keys()].join(', ');
+/** The fingerprint of everything that a signer sees in another language beside the button. The same version can have other words after somebody changed a file. */
+export const wordsSha256 = (language: Language | undefined, asks: boolean, signerName: string) => language && createHash('sha256').update(JSON.stringify(
+  [language.statement(asks ? 'answers' : 'ordinary', signerName).text, language.statement('name', signerName).text, language.notes.notTranslated, language.notes.records])).digest('hex');
 /** What a signer agrees to, in one of the languages that are switched on, and otherwise in English. */
 export const statementIn = (language: Language | undefined, kind: StatementKind, signerName: string): AgreedWords => language?.statement(kind, signerName)
   ?? (kind === 'name' ? { version: NAME_DIFFERENCE_VERSION, text: nameDifferenceStatement(signerName) } : signerConsent(signerName, kind === 'answers'));

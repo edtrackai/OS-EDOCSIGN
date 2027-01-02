@@ -244,7 +244,7 @@ export async function signing(call) {
     const submit=button(words('signing.sign'),actions,()=>{
       if(busy||finished||submit.disabled)return;
       const signature=method.value==='typed'?{method:'typed',typedName:typed.value.trim(),...(difference.checked&&!differenceLabel.hidden?{nameDifferenceAccepted:true}:{})}:{method:'drawn',imagePng:canvas.toDataURL('image/png')};
-      return act('submitSignature',{signature,consent:{version:view.consent.version,...(view.language?{language:view.language}:{}),accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate,...filling.given(),...(view.earlierAnswersSha256?{earlierAnswersSha256:view.earlierAnswersSha256}:{})},feedback);
+      return act('submitSignature',{signature,consent:{version:view.consent.version,...(view.language?{language:view.language,wordsSha256:view.consent.wordsSha256}:{}),accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate,...filling.given(),...(view.earlierAnswersSha256?{earlierAnswersSha256:view.earlierAnswersSha256}:{})},feedback);
     },true);
     submit.setAttribute('aria-describedby',requirements.id);
     const declinePanel=element('section',undefined,steps);declinePanel.hidden=true;
