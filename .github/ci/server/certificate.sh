@@ -42,6 +42,7 @@ mv "$folder" "$space/lost"
 override "$folder"
 script=$space/lost/versions/98.0.0/server/osedocsign.sh server --folder "$folder" restore "$space/export.backup" --local
 cmp <(grep ^PDF_ "$space/good") <(grep ^PDF_ "$folder/settings/service.env") || wrong 'the certificate is another one'
+remember_secrets "$folder/settings"
 client same before
 client same upgraded
 server send-waiting --confirm 'the old server is off'
@@ -66,6 +67,9 @@ client certificate outside
 server allow https://app.example.com
 client sign again
 client certificate again
+server operator reissue-links
+client sign links
+client certificate links
 server stop
 server start
 client sign last

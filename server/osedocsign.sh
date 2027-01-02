@@ -244,6 +244,13 @@ start_service() {
   wait_app
 }
 
+# Everything but the database. A container that shares the network of the app, such as an adapter, has to start again with it.
+stop_service() {
+  local name others=()
+  while read -r name; do case $name in '' | db | app | backup) ;; *) others+=("$name") ;; esac; done <<<"$(compose ps --all --services)"
+  compose stop app backup "${others[@]}"
+}
+
 # --- reaching it from outside -----------------------------------------------------------------------------------------
 
 reach() {
@@ -454,7 +461,7 @@ finish_swap() {
   [ -d "$here" ] || here=$folder/settings.next
   use_settings "$here"
   start_database
-  compose stop app backup
+  stop_service
   if has_database "$name"; then tools swap-database "$name" "$aside" >/dev/null; fi
   if [ -d "$folder/settings.next" ]; then
     if [ "$kind" = replaces ] && [ -d "$settings" ] && [ ! -d "$folder/settings-${aside#osedocsign_}" ]; then mv "$settings" "$folder/settings-${aside#osedocsign_}"; fi
@@ -521,8 +528,8 @@ command_install() {
   say 'Starting the database.'
   start_database
   tools prepare-database
-  # Installing again meets a service that works already. It and the migration could wait for each other.
-  compose stop app
+  # Installing again meets a service and a backup that work already. They and the migration could wait for each other.
+  stop_service
   tools migrate-database
   say 'Starting the service.'
   start_service || die "The service did not start. After correcting the cause run the installation again: $folder/osedocsign install"
@@ -796,7 +803,7 @@ command_restore() {
     confirm "$OSEDOCSIGN_ADDRESS"
   fi
   set_current
-  compose stop app backup
+  stop_service
   aside=osedocsign_before_$(date -u +%Y%m%dt%H%M%Sz)
   manifest madeAt >"$folder/.restored"
   printf 'swapping osedocsign_incoming %s %s\n' "$aside" "$kind" >"$folder/restoring.new"
@@ -861,7 +868,7 @@ command_use_old() {
   say "What changes on $OSEDOCSIGN_ADDRESS:"
   tools compare-databases osedocsign "$old" || warn 'The two could not be compared.'
   confirm "$OSEDOCSIGN_ADDRESS"
-  compose stop app backup
+  stop_service
   printf 'swapping %s osedocsign_before_%s replaces\n' "$old" "$(date -u +%Y%m%dt%H%M%Sz)" >"$folder/restoring.new"
   mv "$folder/restoring.new" "$folder/restoring"
   rm -f "$folder/.restored"
@@ -917,15 +924,17 @@ command_upgrade() {
 
 # Runs from the new version. Everything can be repeated: until the migration the old version can go on, and after it only the new one.
 command_continue_upgrade() {
-  local before='' backup='' schema word
+  local before='' backup='' schema word name
   open_installation
   if [ -f "$folder/upgrading" ]; then read -r before word backup <"$folder/upgrading"; else before=$(version_of "$folder/current"); fi
   build_image
   plain_tool check-settings <"$settings/service.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
   printf '%s %s %s\n' "$before" "$version" "$backup" >"$folder/upgrading"
-  start_database
+  # Repairs of these programs come with an upgrade too. Without them it goes on with what is here.
+  for name in postgres:16 caddy:2; do docker pull --quiet "$name" >/dev/null 2>&1 || warn "$name could not be downloaded again. The one on this server stays."; done
   say "Stopping version $before."
-  compose stop app backup
+  stop_service
+  start_database
   if [ -z "$backup" ] || [ ! -f "$folder/backups/$backup" ]; then
     say 'Making a backup.'
     data_version=$before
@@ -1001,7 +1010,7 @@ command_operator() {
   guard
   start_database
   # These three need the service to be off, as docs/operators.md says.
-  if ((!service_on)); then compose stop app; fi
+  if ((!service_on)); then stop_service; fi
   # The service warns about a database without encryption, and this one is on a network that nothing else can reach.
   if [ -n "$confirmation" ]; then printf '%s\n' "$confirmation" | "${run[@]}" -T --entrypoint node tools "$program" "${args[@]}" 2> >(grep -v 'sslmode=disable' >&2) || status=$?
   elif [ -t 0 ]; then "${run[@]}" --entrypoint node tools "$program" "${args[@]}" || status=$?

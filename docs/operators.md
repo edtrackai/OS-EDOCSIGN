@@ -108,7 +108,9 @@ otherwise get everything twice, and there would be two different states of the s
 osedocsign send-waiting
 ```
 
-It lists the emails and webhooks that wait and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
+Only an outside signer is asked for one trial signature at each start, if you use one; it learns nothing about your documents.
+
+`send-waiting` lists the emails and webhooks that wait and asks first. Some of them may have been sent by the old server after the backup was made; those people get them again.
 
 A backup also brings back what was removed after it was made: revoked keys, deleted webhooks and erased documents. Look at your
 notes and remove them again.
@@ -128,7 +130,7 @@ documents were erased for a person who asked for it, they are also in the databa
 osedocsign upgrade 0.9.1
 ```
 
-Read the [changelog](../CHANGELOG.md) first. The script downloads the version and builds it while the service still runs. Then it stops the service, makes a backup,
+Read the [changelog](../CHANGELOG.md) first. The script downloads the version and builds it while the service still runs, and looks for repairs of PostgreSQL 16 and Caddy 2. Then it stops the service, makes a backup,
 brings the database to the new version and starts it. This takes a minute or so, longer with a large database. If something fails before the database changed, the old version goes
 on by itself. If it fails later, the script prints the exact command that goes back with the backup it just made. If the upgrade is cut off, run the same command again.
 
@@ -174,7 +176,8 @@ services:
     volumes: ["/opt/osedocsign/adapter.mjs:/adapter.mjs:ro"]
 ```
 
-These files of your own are not in the backups of the service. Keep copies of them.
+These files of your own are not in the backups of the service. Keep copies of them. When the service has restarted by itself after a crash, this container
+does not reach it any more until you run `osedocsign stop` and `osedocsign start`.
 
 ### When something does not work
 
