@@ -81,6 +81,18 @@ SH
   server send-waiting --confirm 'the old server is off'
 fi
 
+step 'A private key of the operator that only the number of the older versions can read'
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$space/client.key"
+sudo chown 1000:1000 "$space/client.key"
+sudo chmod 600 "$space/client.key"
+sed -i "s#:/mail-authority.crt:ro\"#&, \"$space/client.key:/client.key:ro\"#" "$folder/compose.override.yaml"
+grep client.key "$folder/compose.override.yaml"
+refuses "cannot read $space/client.key" server upgrade "$version" "${how[@]}"
+[ ! -e "$folder/upgrading" ] || wrong 'the upgrade did begin'
+client same first
+server status | grep "Version $published"
+sudo chown "$service_number" "$space/client.key"
+
 step 'Upgrade'
 server upgrade "$version" "${how[@]}"
 server status | grep "Version $version"
@@ -94,6 +106,7 @@ client answer asked
 client finished asked
 client address asked "$(docker network inspect --format '{{(index .IPAM.Config 0).Gateway}}' osedocsign_outside)"
 [ "$(docker inspect --format '{{.Config.User}}' osedocsign-app-1)" = "$service_number:$service_number" ] || wrong 'the service has a number that somebody can have'
+docker exec osedocsign-app-1 cat /client.key | grep -c 'PRIVATE KEY' >/dev/null || wrong 'the service cannot read the key'
 [ -s "$folder/proxy.env" ] || wrong 'an older server did not get the secret of its Caddy'
 # What the old database has no place for: a backup must hold it from now on.
 cp "$space/key" "$space/first-key"

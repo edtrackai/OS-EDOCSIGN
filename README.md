@@ -679,6 +679,9 @@ of importance for your own use case:
 
 The [server script](#put-it-on-a-server) does all of this for one server. This example is for a database of your own.
 
+The service in this example has the user number 61071. If you give it a file, such as a client key for the database, a certificate
+needs `chmod 644`, and a private key `sudo chown 61071 FILE` and `chmod 600 FILE`. Never make a private key readable for everybody.
+
 Use `compose.production.example.yaml` with an independently provisioned PostgreSQL 16
 database and a real SMTP account. Set `BASE_URL` to a public HTTPS origin and direct
 its DNS record at the proxy. The example publishes only Caddy's HTTP and HTTPS

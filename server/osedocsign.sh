@@ -289,11 +289,42 @@ wait_app() {
   done
 }
 
+# compose.override.yaml can give files of the operator to the service, which reads them with its own number. Files inside the folder of the
+# installation get its group here. Their owner stays, so that a version before 0.12.0, which had another number, can still read them on
+# the way back. Nobody else comes into this folder, so a key stays private there.
+own_files() {
+  local config file user group mode missing='' inside
+  inside=$(readlink -f "$folder")
+  # The output has the settings of the service, so it goes nowhere else.
+  config=$(compose config app tools 2>/dev/null) || return 0
+  # Somebody who chose another number looks after the files too.
+  [ "$(grep -c "^ *user: [\"']\{0,1\}$number" <<<"$config")" = 2 ] || return 0
+  while IFS= read -r file; do
+    [ -f "$file" ] || continue
+    read -r user group mode < <(stat -L -c '%u %g %a' -- "$file")
+    mode=$((8#$mode))
+    if [[ $(readlink -f -- "$file") != "$inside"/* ]] && ((mode & 4)) && head -c 100000 -- "$file" | grep -a -c 'PRIVATE KEY-----' >/dev/null; then
+      warn "EVERYBODY ON THIS SERVER CAN READ THE PRIVATE KEY $file. Correct it: ${sudo}chown ${number%:*} $file && ${sudo}chmod 600 $file"
+    fi
+    if ((mode & 4)) || { [ "$user" = "${number%:*}" ] && ((mode & 256)); } || { [ "$group" = "${number#*:}" ] && ((mode & 32)); }; then continue; fi
+    if [[ $(readlink -f -- "$file") == "$inside"/* ]] && chgrp "${number#*:}" -- "$file" 2>/dev/null && chmod g+r -- "$file"; then
+      say "The service may read $file now: it got the group ${number#*:}."
+      continue
+    fi
+    missing=yes
+    warn "The service has the user number ${number%:*} since version 0.12.0 and cannot read $file, which compose.override.yaml gives it.
+If it is a private key:  ${sudo}chown ${number%:*} $file && ${sudo}chmod 600 $file
+If it is a certificate:  ${sudo}chmod 644 $file"
+  done < <(sed -n -E "s/^ *source: [\"']?(\/[^\"']*)[\"']?$/\1/p" <<<"$config" | sort -u)
+  [ -z "$missing" ]
+}
+
 start_database() { compose up -d --wait --wait-timeout 300 db || die 'The database did not start. See: osedocsign logs db'; }
 
 start_service() {
   local front=app port=3000 problem
   if [ "$OSEDOCSIGN_WAY" = https ]; then front=caddy port=443; fi
+  own_files || warn 'The service starts without these files. After the correction run: osedocsign start'
   # Everything, with the services that compose.override.yaml adds.
   if ! compose up --detach || [[ ! $(compose port "$front" "$port" 2>/dev/null) =~ :[1-9] ]]; then
     # When the port was taken, Docker keeps a container that the next start would run without any port.
@@ -1131,6 +1162,7 @@ command_continue_upgrade() {
   fi
   build_image
   plain_tool check-settings <"$settings/accepted.env" >/dev/null || die 'The new version needs other settings. Nothing was changed: see its CHANGELOG.md and settings/service.env.'
+  own_files || die "Version $before goes on as it is, and nothing was changed. Correct this and run the upgrade again."
   printf '%s %s %s %s\n' "$before" "$version" "$backup" "$schema" >"$folder/upgrading"
   # Repairs of these programs come with an upgrade too. Without them it goes on with what is here.
   for name in postgres:16-trixie caddy:2; do docker pull --quiet "$name" >/dev/null 2>&1 || warn "$name could not be downloaded again. The one on this server stays."; done

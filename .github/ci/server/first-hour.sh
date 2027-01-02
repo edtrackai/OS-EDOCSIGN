@@ -155,9 +155,16 @@ TEXT
 grep -q 'The backup is good' "$space/said"
 docker exec -u person -w /home/person "$on" cat signing.backup >"$space/signing.backup"
 
+step 'A private key of the operator in the folder, for the number of the older versions'
+docker exec "$on" sh -c 'umask 077; printf -- "-----BEGIN PRIVATE KEY-----\n" >/opt/osedocsign/client.key; chown 1000:1000 /opt/osedocsign/client.key
+  sed -i "s#:/mail-authority.crt:ro\"#&, \"/opt/osedocsign/client.key:/client.key:ro\"#" /opt/osedocsign/compose.override.yaml; grep client.key /opt/osedocsign/compose.override.yaml'
+
 step "$guide: upgrade, and going back"
 run "$(block "$guide" 'Upgrade and going back' 'osedocsign upgrade' | sed "s/VERSION/$next/")" </dev/null
 client same first
+[ "$(docker exec "$on" stat -c '%u %g %a' /opt/osedocsign/client.key)" = "1000 $service_number 640" ] || wrong 'the key has other rights'
+docker exec "$on" docker exec osedocsign-app-1 cat /client.key
+docker exec -u 1000:1000 "$on" cat /opt/osedocsign/client.key && wrong 'the first user can read the key'
 block "$guide" 'Upgrade and going back' 'sh restore' | sed "s/VERSION/$version/g" >"$space/block"
 run "$(sed -n 1p "$space/block")" </dev/null
 time=$(grep -o "before-upgrade-from-$version-[0-9a-z]*" "$space/said" | sed 's/.*-//')

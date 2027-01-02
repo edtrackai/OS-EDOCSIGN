@@ -63,8 +63,10 @@ Use them as they are: the service believes the address in `X-Forwarded-For` and 
   signing link could choose the address that goes into the evidence. If you configure Caddy there in another way, it must send this to the
   service, or every signature gets the address of Caddy, and `status` says so: `header_up Proxy-Authorization "Bearer {env.PROXY_SECRET}"`.
 - **The keys can be read by** the administrator of the server (`root`), by everybody who may use `sudo` or Docker, and by nobody else. The service
-  runs with the user number 61071, which no person and no program gets by itself. Do not give it to anybody. Files that you
-  add for the services `app` and `tools` must be readable for everybody (`chmod 644`), and so must not be secret.
+  runs with the user number 61071, which no person and no program gets by itself. Do not give it to anybody. All keys
+  that the script knows stand in the settings, and only `root` can read these files. If you give the services `app` and `tools` a file of your own in `compose.override.yaml`, put
+  it into `/opt/osedocsign`: the script lets the service read it there, and nobody else. Somewhere else, a certificate needs `sudo chmod 644 FILE`, and a private key
+  `sudo chown 61071 FILE` and `sudo chmod 600 FILE`. **Never make a private key readable for everybody.**
   **Versions 0.10.0 and 0.11.0 ran with the number 1000**, and so the first user of the server could read the keys: see
   [When somebody may have read the keys](#when-somebody-may-have-read-the-keys).
 - **Whoever controls the project on GitHub decides what runs on your server.** A download comes over HTTPS and the script checks its version number,
