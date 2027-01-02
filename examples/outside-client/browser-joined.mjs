@@ -93,7 +93,7 @@ try{
    const path=baseUrl+'/link'+new URL(link).pathname;
    const headers={Authorization:'Bearer '+new URLSearchParams(new URL(link).hash.slice(1)).get('t')};
    const view=await (await fetch(path,{headers})).json();
-   const response=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({signature:{method:'drawn',imagePng},consent:{version:view.consent.version,accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate})});
+   const response=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({signature:{method:'drawn',imagePng},consent:{version:view.consent.version,...(view.language?{language:view.language,wordsSha256:view.consent.wordsSha256}:{}),accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate})});
    console.log('Short stroke: page enabled',acceptedByPage,'service status',response.status);
    assert.equal(response.ok,acceptedByPage,'Page and service disagree on the short stroke');
    await page.close();
@@ -120,7 +120,7 @@ try{
    const headers={Authorization:'Bearer '+new URLSearchParams(new URL(link).hash.slice(1)).get('t')};
    const view=await (await fetch(path,{headers})).json();
    const imagePng=await canvas.evaluate(node=>node.toDataURL('image/png'));
-   const response=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({signature:{method:'drawn',imagePng},consent:{version:view.consent.version,accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate})});
+   const response=await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({signature:{method:'drawn',imagePng},consent:{version:view.consent.version,...(view.language?{language:view.language,wordsSha256:view.consent.wordsSha256}:{}),accepted:true},documentSha256:view.documentSha256,printedDate:view.printedDate})});
    console.log('Separate strokes: page enabled',acceptedByPage,'service status',response.status);
    assert.equal(response.ok,acceptedByPage,'Page and service disagree on separate strokes');
    await page.close();
