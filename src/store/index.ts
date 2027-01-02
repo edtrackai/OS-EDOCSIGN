@@ -341,15 +341,16 @@ function accountTx(client: pg.PoolClient, account: string): EmailAccountTx {
       await q("UPDATE esign.accounts SET data=jsonb_set(data,'{name}',to_jsonb($2::text)) WHERE id=$1",[account,name]);
     },
     async getLook(){
-      const row=(await q('SELECT accent_color,logo_width,logo_height FROM esign.looks WHERE account_id=$1',[account])).rows[0];
-      return row?{accentColor:row.accent_color,logo:row.logo_width===null?null:{width:row.logo_width,height:row.logo_height}}:null;
+      const row=(await q('SELECT accent_color,logo_width,logo_height,changed_at,changed_by FROM esign.looks WHERE account_id=$1',[account])).rows[0];
+      return row?{accentColor:row.accent_color,logo:row.logo_width===null?null:{width:row.logo_width,height:row.logo_height},changedAt:row.changed_at&&new Date(row.changed_at).toISOString(),changedByApiKeyId:row.changed_by}:null;
     },
-    async saveAccentColor(accentColor){
-      await q('INSERT INTO esign.looks(account_id,accent_color) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET accent_color=excluded.accent_color',[account,accentColor]);
+    async saveAccentColor(accentColor,apiKeyId){
+      await q('INSERT INTO esign.looks(account_id,accent_color,changed_at,changed_by) VALUES($1,$2,now(),$3) ON CONFLICT(account_id) DO UPDATE SET accent_color=excluded.accent_color,changed_at=excluded.changed_at,changed_by=excluded.changed_by',
+        [account,accentColor,apiKeyId]);
     },
-    async saveLogo(logo){
-      await q('INSERT INTO esign.looks(account_id,logo,logo_width,logo_height) VALUES($1,$2,$3,$4) ON CONFLICT(account_id) DO UPDATE SET logo=excluded.logo,logo_width=excluded.logo_width,logo_height=excluded.logo_height',
-        [account,logo&&Buffer.from(logo.png),logo&&logo.width,logo&&logo.height]);
+    async saveLogo(logo,apiKeyId){
+      await q('INSERT INTO esign.looks(account_id,logo,logo_width,logo_height,changed_at,changed_by) VALUES($1,$2,$3,$4,now(),$5) ON CONFLICT(account_id) DO UPDATE SET logo=excluded.logo,logo_width=excluded.logo_width,logo_height=excluded.logo_height,changed_at=excluded.changed_at,changed_by=excluded.changed_by',
+        [account,logo&&Buffer.from(logo.png),logo&&logo.width,logo&&logo.height,apiKeyId]);
     },
     async readLogo(){return (await q('SELECT logo FROM esign.looks WHERE account_id=$1',[account])).rows[0]?.logo??null;},
     async findCustomer(reference){

@@ -170,10 +170,10 @@ test('goes again without a logo that the mail server refuses, and that is one tr
     expect(pictures()).toEqual(twice);
     expect(await budget(id)).toEqual({ sent: 1, tries: 2, nextAt: at(7) });
     expect(await f.events(id)).toHaveLength(1);
-    // A day later it goes out once more. The answer to the old one comes after that, and does not count again.
+    // A day later it goes out once more. The answer to the old one comes after that, and does not count again. After a try that failed, the logo stays out from the start.
     f.advance(DAY);
     await f.turn();
-    expect(pictures()).toEqual(twice);
+    expect(pictures()).toEqual([[true, false]]);
     release(); await stopped;
     expect(await budget(id)).toEqual({ sent: 2, tries: 3, nextAt: at(10) });
     expect((await f.events(id)).map(event => event.occurredAt)).toEqual([at(3), at(7)]);

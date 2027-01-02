@@ -1,7 +1,7 @@
 import nodemailer from 'nodemailer';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { LOGO_CID, type EmailMessage, type Mailer } from '../contract/index.js';
+import { type EmailMessage, type Mailer } from '../contract/index.js';
 import { isLoopback, type Config } from '../config/index.js';
 
 export function smtpOptions(config: Config['smtp']) {
@@ -15,17 +15,20 @@ export function smtpOptions(config: Config['smtp']) {
   };
 }
 
+const hashOf = (messageId: string) => createHash('sha256').update(messageId).digest('hex');
+/** Every email names its picture after itself, so that no mail program shows the logo of one sender in the email of another. */
+export const logoCid = (messageId: string) => hashOf(messageId).slice(0, 32) + '@logo';
+
 export function mailOptions(from: string, message: EmailMessage) {
   if (!z.email().safeParse(from).success || !z.email().safeParse(message.to.email).success ||
       /[\r\n\x00]/.test(message.to.name + message.subject))
     throw new Error('Invalid mail headers');
-  const id = createHash('sha256').update(message.messageId).digest('hex');
   return {
     from, to: { address: message.to.email, name: message.to.name },
     subject: message.subject, text: message.text, html: message.html,
-    messageId: `<${id}@${from.split('@')[1]}>`,
+    messageId: `<${hashOf(message.messageId)}@${from.split('@')[1]}>`,
     disableFileAccess: true, disableUrlAccess: true,
-    ...(message.logo ? { attachments: [{ filename: 'logo.png', content: Buffer.from(message.logo), contentType: 'image/png', contentDisposition: 'inline' as const, cid: LOGO_CID }] } : {}),
+    ...(message.logo ? { attachments: [{ filename: 'logo.png', content: Buffer.from(message.logo), contentType: 'image/png', contentDisposition: 'inline' as const, cid: logoCid(message.messageId) }] } : {}),
   };
 }
 

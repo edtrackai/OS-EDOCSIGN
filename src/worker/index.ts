@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { JOB_ATTEMPT_LIMITS, JOB_MAX_RUNTIME_SECONDS, type ClaimedJob, type Clock, type Job, type Logger, type SigningService, type Store } from '../contract/index.js';
 import { describeError } from '../config/logger.js';
 
-type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal: AbortSignal) => Promise<void>;
+type JobHandler<K extends Job['kind']> = (job: Extract<Job, { kind: K }>, signal: AbortSignal, tries?: number) => Promise<void>;
 
 export interface WorkerDependencies {
   system: Pick<Store['system'], 'claimJobs' | 'extendClaim' | 'completeClaim' | 'failClaim' | 'releaseClaim' | 'cleanUp'>;
@@ -50,12 +50,12 @@ export function createWorker(deps: WorkerDependencies) {
   const shutdownGraceMs = Math.min(SHUTDOWN_GRACE_MS, deps.shutdownGraceMs ?? Infinity);
   const heartbeatMs = Math.max(100, Math.floor(leaseSeconds * 1000 / 3));
 
-  async function dispatch(job: Job, signal: AbortSignal) {
+  async function dispatch({ job, tries }: ClaimedJob, signal: AbortSignal) {
     signal.throwIfAborted();
     switch (job.kind) {
-      case 'invite_signer': return signing.runInviteSigner(job, signal);
+      case 'invite_signer': return signing.runInviteSigner(job, signal, tries);
       case 'remind_signer': return signing.runRemindSigner(job, signal);
-      case 'notify_outcome': return signing.runNotifyOutcome(job, signal);
+      case 'notify_outcome': return signing.runNotifyOutcome(job, signal, tries);
       case 'finalise_request':
       case 'finalise_with_answers': return signing.runFinalise(job, signal);
       case 'fan_out_event': return webhooks.runFanOut(job, signal);
@@ -160,7 +160,7 @@ export function createWorker(deps: WorkerDependencies) {
     try {
       // Only this race's outcome may acknowledge the claim. A detached handler's
       // eventual rejection is observed, but its result cannot acknowledge the job.
-      const handled = dispatch(claimed.job, signal).then<Outcome, Outcome>(
+      const handled = dispatch(claimed, signal).then<Outcome, Outcome>(
         () => ({ success: true }),
         error => ({ success: false, error }),
       );

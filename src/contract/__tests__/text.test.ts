@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CreateSignatureRequestSchema, DeclineSchema, SENDER_CONFIRMATION, VoidRequestSchema } from '../index.js';
+import { CreateSignatureRequestSchema, DeclineSchema, OfficePersonSchema, SaveAccountSchema, SENDER_CONFIRMATION, VoidRequestSchema } from '../index.js';
 
 const base = {
   documentId: 'doc_' + 'a'.repeat(26),
@@ -21,6 +21,18 @@ describe('text the database and email headers can hold', () => {
 
   it.each(['Zoë Ångström', '山田 太郎', 'محمد علي', "O'Neill-Smith", '👩‍💼 Ana'])('accepts the name %s', (name) => {
     expect(accepts(signer(name))).toBe(true);
+  });
+
+  it.each(['\u3164', '\u2800', '\u00ad', '\u200e', '\u115f\u1160', '\u{e0041}', '\ufe0f', '\u200d', '\u034f', ' \u2800\u3000\u3164 '])('refuses %j, which nobody can see, as a name or a title', (text) => {
+    for (const change of [signer(text), { title: text }, { senderName: text }, { senderConfirmation: { ...base.senderConfirmation, confirmedBy: text } }]) expect(accepts(change)).toBe(false);
+    expect(SaveAccountSchema.safeParse({ name: text }).success).toBe(false);
+    expect(OfficePersonSchema.safeParse({ id: 'p1', name: text }).success).toBe(false);
+    // Next to something that can be seen they are part of real names.
+    expect(accepts({ senderName: 'A' + text + 'B' })).toBe(true);
+  });
+
+  it('says one thing about an empty name', () => {
+    expect(SaveAccountSchema.safeParse({ name: ' ' }).error?.issues).toHaveLength(1);
   });
 
   it('allows line breaks in longer text, but not control characters', () => {

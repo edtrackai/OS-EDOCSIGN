@@ -3,7 +3,7 @@ import pg from 'pg';
 import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { databaseConnection } from '../config/index.js';
-import { ApiScopeSchema, EsignError, idSchema, VoidRequestSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
+import { ApiScopeSchema, EsignError, idSchema, VoidRequestSchema, SaveAccountSchema, type ApiKeyService, type Clock, type SystemStore } from '../contract/index.js';
 
 export const usage = 'Usage: osedocsign [serve [--outgoing-work=send|hold] | migrate | retry-failed | create-account NAME | create-key ACCOUNT_ID LABEL SCOPE[,SCOPE...] [YYYY-MM-DD] | revoke-key ACCOUNT_ID KEY_ID]';
 export class CommandError extends Error {}
@@ -14,7 +14,7 @@ export function validateCommand(args: string[]) {
   if (command === 'serve' && values.length === 1 && /^--outgoing-work=(?:send|hold)$/.test(values[0]!)) return command;
   if (!Object.hasOwn(counts, command) || (values.length !== counts[command] && !(command === 'create-key' && values.length === 4))) throw new CommandError(usage);
   const label = z.string().trim().min(1).max(200);
-  if (command === 'create-account' && !label.safeParse(values[0]).success) throw new CommandError('Account name must contain 1 to 200 characters');
+  if (command === 'create-account' && !SaveAccountSchema.safeParse({ name: values[0] }).success) throw new CommandError('Account name must contain 1 to 200 characters on one line, and at least one that can be seen');
   if (command === 'create-key' || command === 'revoke-key') {
     if (!idSchema('account').safeParse(values[0]).success) throw new CommandError('Invalid account ID');
   }

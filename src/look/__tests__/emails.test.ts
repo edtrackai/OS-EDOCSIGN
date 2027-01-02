@@ -1,12 +1,13 @@
 import { createServer, type Socket } from 'node:net';
+import pg from 'pg';
 import { expect, test } from 'vitest';
 import { integration, until } from '../../__tests__/integration-fixture.js';
-import { createMailer, mailOptions } from '../../mail/index.js';
+import { createMailer, logoCid, mailOptions } from '../../mail/index.js';
 import { startService } from '../../index.js';
 import { signFromLink } from '../../../examples/outside-client/client.mjs';
+import { SENDER_CONFIRMATION } from '../../contract/index.js';
 import { databaseUrl } from '../../store/__tests__/database.js';
 import { drawPng } from '../../pdf/png-fixtures.js';
-import { LOGO_CID } from '../../contract/index.js';
 
 const picture = drawPng(300, 100, x => [x % 256, 30, 90, 255]);
 
@@ -32,12 +33,21 @@ test.skipIf(!databaseUrl)('every email has the logo with the name next to it and
     await signFromLink(link);
     const done = await until(() => f.mail.find(mail => mail.text.includes('/files/')));
     for (const mail of [f.mail[0]!, done]) {
-      expect(mail.html).toContain(`<img src="cid:${LOGO_CID}" alt="" width="132" height="44" style="display:block"></td><td style="padding-left:12px">${request.senderName}</td>`);
+      expect(mail.html).toContain(`<img src="cid:${logoCid(mail.messageId)}" alt="" width="132" height="44" style="display:block"></td><td style="padding-left:12px">${request.senderName}</td>`);
       expect(mail.html).toMatch(/background:#ffd400;border:1px solid #[0-9a-f]{6};border-radius:5px"><a href="http:\S+" style="[^"]*color:#000000/);
       expect(mail.html).not.toMatch(/src="(?!cid:)/);
       expect(Buffer.from(mail.logo!).subarray(1, 4).toString()).toBe('PNG');
       expect(mail.text).toMatch(/http:\S+#t=/);
     }
+    // The name can have any letters, and the picture in every email has its own id.
+    await client.createRequest({
+      documentId: request.documentId, title: 'Test', senderName: '<b>A & B</b>', signers: [{ key: 'one', name: 'Signer', email: 'letters@example.com', order: 1 }],
+      senderConfirmation: { version: SENDER_CONFIRMATION.version, accepted: true, confirmedBy: 'Sender' },
+    });
+    await until(() => f.mailbox('letters@example.com'));
+    const letters = f.mail.find(each => each.to.email === 'letters@example.com')!;
+    expect(letters.html).toContain('<td style="padding-left:12px">&lt;b&gt;A &amp; B&lt;/b&gt;</td>');
+    expect(new Set([f.mail[0]!, done, letters].map(each => each.html.match(/cid:(\S+)"/)![1])).size).toBe(3);
     // Only a colour: no logo and no table for it.
     await client.deleteLogo(); await client.saveLook('#174a80');
     await f.request(client, 'colour@example.com');
@@ -47,6 +57,50 @@ test.skipIf(!databaseUrl)('every email has the logo with the name next to it and
     expect([mail.html.startsWith('<p '), mail.html.includes('<img'), mail.html.includes('#174a80')]).toEqual([true, false, true]);
   } finally { await f.close(); }
 }, 40_000);
+
+test.skipIf(!databaseUrl)('the second try goes without the logo, whatever the mail server did with the first', async () => {
+  const f = await integration(), sockets = new Set<Socket>(), received: { to: string; picture: boolean }[] = [];
+  // For every email with a picture: a "later", a "no room" or no answer at all.
+  const server = createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.on('error', () => {});
+    let buffer = '', body: string | null = null, to = '';
+    socket.write('220 local\r\n');
+    socket.on('data', chunk => {
+      buffer += chunk.toString('latin1');
+      for (let end; (end = buffer.indexOf('\r\n')) >= 0;) {
+        const line = buffer.slice(0, end); buffer = buffer.slice(end + 2);
+        if (body !== null) {
+          if (line !== '.') { body += line; continue; }
+          const picture = body.includes('image/png'); received.push({ to, picture }); body = null;
+          if (picture && to.includes('dropped')) { socket.destroy(); return; }
+          socket.write(!picture ? '250 OK\r\n' : to.includes('full') ? '452 No room\r\n' : '451 Later\r\n');
+        } else if (/^DATA/i.test(line)) { body = ''; socket.write('354 Go\r\n'); }
+        else if (/^QUIT/i.test(line)) socket.end('221 Bye\r\n');
+        else { if (/^RCPT TO/i.test(line)) to = line.match(/<(.*?)@/)![1]!; socket.write('250 OK\r\n'); }
+      }
+    });
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const service = await startService(f.config, { mailer: createMailer({ host: '127.0.0.1', port: (server.address() as { port: number }).port, from: 'sender@example.com', user: undefined, pass: undefined }), logger: { info() {}, warn() {}, error() {} } });
+  const database = new pg.Client({ connectionString: f.db.adminUrl });
+  try {
+    await database.connect();
+    const { client } = await f.account(service);
+    await client.saveLogo(picture);
+    for (const name of ['later', 'full', 'dropped']) {
+      const request = await f.request(client, name + '@example.com'), mine = () => received.filter(each => each.to === name);
+      await until(async () => {
+        // Do not wait for the pause between two tries.
+        await database.query("UPDATE esign.jobs SET due=now() WHERE due>now() AND data->>'requestId'=$1", [request.id]);
+        return mine().length > 1 || undefined;
+      });
+      expect(mine(), name).toEqual([{ to: name, picture: true }, { to: name, picture: false }]);
+      await until(async () => (await client.evidence(request.id)).some(event => event.type === 'invited') || undefined);
+    }
+  } finally {
+    await database.end();
+    await service.close(); for (const socket of sockets) socket.destroy(); server.close(); await f.close(); }
+}, 60_000);
 
 test.skipIf(!databaseUrl)('a mail server that refuses the picture gets the email once more without it, and every other refusal is as before', async () => {
   const f = await integration(), sockets = new Set<Socket>(), received: { to: string; body: string; answer: string }[] = [];
@@ -78,7 +132,7 @@ test.skipIf(!databaseUrl)('a mail server that refuses the picture gets the email
     const [good] = await attempts('ada', 1);
     // One letter with its text, and beside that the picture inside it.
     expect(good!.body).toMatch(/multipart\/alternative[^]*text\/plain[^]*multipart\/related[^]*text\/html[^]*image\/png/);
-    expect(good!.body).toMatch(/Content-Id: <logo@sender>/i);
+    expect(good!.body).toContain('cid:' + good!.body.match(/Content-Id: <([0-9a-f]{32}@logo)>/i)![1]);
     expect(good!.body).toMatch(/Content-Disposition: inline/i);
     const both = await attempts('no-pictures', 2);
     expect(both.map(each => [each.answer, each.body.includes('image/png'), each.body.includes('cid:')])).toEqual([['554 Content refused', true, true], ['250 OK', false, false]]);

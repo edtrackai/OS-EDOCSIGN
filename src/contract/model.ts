@@ -105,6 +105,11 @@ const IsoInstantSchema = z.iso.datetime();
 const ONE_LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069\u200b\u2060-\u2064\ufeff]*$/u;
 const PLAIN_TEXT = /^(?:[^\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069\u200b\u2060-\u2064\ufeff]|[\n\r\t])*$/u;
 const lineSchema = (max: number) => z.string().regex(ONE_LINE, 'Use plain text on one line').trim().max(max);
+/** Something that leaves a mark, so not only spaces, invisible characters and the empty braille pattern. */
+const VISIBLE = /[^\p{Default_Ignorable_Code_Point}\p{Cf}\p{White_Space}\u2800]/u;
+export const canBeSeen = (text: string) => VISIBLE.test(text);
+/** A name or title that people see standing alone. For new input only: what is stored already stays readable. */
+const nameSchema = lineSchema(200).min(1).refine((value) => value === '' || canBeSeen(value), 'Use at least one character that can be seen');
 const textSchema = (max: number) => z.string().regex(PLAIN_TEXT, 'Use plain text').trim().max(max);
 
 const Sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
@@ -150,7 +155,7 @@ export type ApiScope = z.infer<typeof ApiScopeSchema>;
 /** The connecting software's own permanent id for a customer. It names an account only together with that software's key. */
 export const AccountReferenceSchema = z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9._:-]{0,127}$/,
   'Use 1 to 128 letters, numbers and . _ : - and start with a letter, a number or _');
-export const SaveAccountSchema = z.object({ name: lineSchema(200).min(1) }).strict();
+export const SaveAccountSchema = z.object({ name: nameSchema }).strict();
 export type SaveAccountInput = z.infer<typeof SaveAccountSchema>;
 export const CustomerAccountSchema = z.object({
   /** The id that certificates show and that operator commands need. */
@@ -167,7 +172,11 @@ export const SaveLookSchema = z.object({
 export type SaveLookInput = z.infer<typeof SaveLookSchema>;
 /** As the service keeps it. What was transparent in the picture is filled, with a small edge, so this can be larger than what was sent. */
 export const LogoSizeSchema = z.object({ width: z.number().int().positive(), height: z.number().int().positive() });
-export const AccountLookSchema = z.object({ accentColor: z.string().nullable(), logo: LogoSizeSchema.nullable() });
+export const AccountLookSchema = z.object({
+  accentColor: z.string().nullable(), logo: LogoSizeSchema.nullable(),
+  /** When the logo or the colour was last saved or taken away, and the key that did it. Null when that never happened. */
+  changedAt: IsoInstantSchema.nullable(), changedByApiKeyId: z.string().nullable(),
+});
 export type AccountLook = z.infer<typeof AccountLookSchema>;
 const ColourSchema = z.string().regex(/^#[0-9a-f]{6}$/);
 const LookColoursSchema = z.object({
@@ -434,7 +443,7 @@ export const SignerInputSchema = z
   .object({
     /** The caller's own label, unique in the request, for example `buyer`. */
     key: SignerKeySchema,
-    name: lineSchema(200).min(1),
+    name: nameSchema,
     email: z.email().max(254),
     /** Lower signs first. Signers with the same number can sign at the same time. */
     order: z.number().int().min(1).max(LIMITS.signers).default(1),
@@ -480,7 +489,7 @@ const SenderConfirmationSchema = z
   .object({
     version: z.literal(SENDER_CONFIRMATION.version),
     accepted: z.literal(true),
-    confirmedBy: lineSchema(200).min(1),
+    confirmedBy: nameSchema,
   })
   .strict();
 const ExpiryDaysSchema = z.number().int().min(1).max(LIMITS.expiryDaysMax);
@@ -518,11 +527,11 @@ function checkBoxes(placement: PlacementInput, people: readonly { key: string; n
 export const CreateSignatureRequestSchema = z
   .object({
     documentId: idSchema('document'),
-    title: lineSchema(200).min(1),
+    title: nameSchema,
     /** Shown to signers in the invitation email, as plain text. */
     message: textSchema(2000).optional(),
     /** Who the signers see as the sender. */
-    senderName: lineSchema(200).min(1),
+    senderName: nameSchema,
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     placement: PlacementInputSchema.default({ mode: 'signature_page' }),
     expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
@@ -582,10 +591,10 @@ export type Values = z.infer<typeof ValuesSchema>;
 export const ValueTextSchema = { line: lineSchema(LIMITS.valueChars), lines: textSchema(LIMITS.valueChars) } as const;
 
 const TemplateContentShape = {
-  name: lineSchema(200).min(1),
+  name: nameSchema,
   documentId: idSchema('document'),
   /** Title, message, days and reminders are a start for each new request and can be changed there. */
-  title: lineSchema(200).min(1),
+  title: nameSchema,
   message: textSchema(2000).optional(),
   expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
   remindEveryDays: RemindDaysSchema.optional(),
@@ -681,7 +690,7 @@ const FromTemplateShape = {
   signaturePage: z.boolean().default(false),
   /** The texts for the blanks of the template, by key. */
   values: ValuesSchema.optional(),
-  senderName: lineSchema(200).min(1),
+  senderName: nameSchema,
 };
 function checkPeople(value: { people: { role: string }[]; extraPeople: { key: string }[] }, ctx: z.RefinementCtx) {
   for (const index of duplicateIndexes(value.people.map((person) => person.role)))
@@ -700,7 +709,7 @@ export const CreateRequestFromTemplateSchema = z
   .object({
     template: TemplateChoiceSchema,
     ...FromTemplateShape,
-    title: lineSchema(200).min(1).optional(),
+    title: nameSchema.optional(),
     message: textSchema(2000).optional(),
     expiresInDays: ExpiryDaysSchema.optional(),
     remindEveryDays: RemindDaysSchema.optional(),
@@ -720,7 +729,7 @@ export const OfficeTemplateDraftSchema = z
   .object({
     template: TemplateUseSchema.strict(),
     ...FromTemplateShape,
-    title: lineSchema(200).min(1),
+    title: nameSchema,
     message: textSchema(2000),
     expiresInDays: ExpiryDaysSchema,
     /** Without it, as the template says. */
@@ -740,7 +749,7 @@ export type OfficeTemplateDraftInput = z.infer<typeof OfficeTemplateDraftSchema>
  */
 const PersonIdSchema = z.string().regex(/^(?!\s)(?![\s\S]*\s$)/, 'No spaces at the start or end').pipe(lineSchema(200).min(1));
 export const OfficePersonSchema = z
-  .object({ id: PersonIdSchema, name: lineSchema(200).min(1), email: z.email().max(254).optional() })
+  .object({ id: PersonIdSchema, name: nameSchema, email: z.email().max(254).optional() })
   .strict();
 export type OfficePerson = z.infer<typeof OfficePersonSchema>;
 
@@ -755,7 +764,7 @@ const StartShape = {
   expiresInDays: ExpiryDaysSchema.optional(),
   remindEveryDays: RemindDaysSchema.optional(),
   /** Without it, the name of the account. */
-  senderName: lineSchema(200).min(1).optional(),
+  senderName: nameSchema.optional(),
 };
 const TemplateStartSchema = z
   .object({
@@ -765,7 +774,7 @@ const TemplateStartSchema = z
     values: withoutReservedKeys(z.record(SignerKeySchema, looseText(LIMITS.valueChars).nullable()), 'The key', LIMITS.blanks)
       .refine((values) => Object.values(values).reduce((sum, value) => sum + (value?.length ?? 0), 0) <= LIMITS.valueChars, `All texts together can have at most ${LIMITS.valueChars} characters`)
       .optional(),
-    title: lineSchema(200).min(1).optional(),
+    title: nameSchema.optional(),
     ...StartShape,
   })
   .strict()
@@ -776,7 +785,7 @@ const TemplateStartSchema = z
 const DocumentStartSchema = z
   .object({
     documentId: idSchema('document'),
-    title: lineSchema(200).min(1),
+    title: nameSchema,
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers).optional(),
     placement: PlacementInputSchema.optional(),
     ...StartShape,
@@ -839,9 +848,9 @@ export type OfficeView = z.infer<typeof OfficeViewSchema>;
 export const OfficeDraftSchema = z
   .object({
     documentId: idSchema('document'),
-    title: lineSchema(200).min(1),
+    title: nameSchema,
     message: textSchema(2000).optional(),
-    senderName: lineSchema(200).min(1),
+    senderName: nameSchema,
     signers: z.array(SignerInputSchema).min(1).max(LIMITS.signers),
     expiresInDays: ExpiryDaysSchema.default(LIMITS.expiryDaysDefault),
     /** Without it, a correction keeps what the old draft has. */

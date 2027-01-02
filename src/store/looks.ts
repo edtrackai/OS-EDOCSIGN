@@ -6,7 +6,7 @@ import type pg from 'pg';
  */
 export async function addLooks(admin: pg.ClientBase, role: string): Promise<void> {
   await admin.query(`
-    CREATE TABLE IF NOT EXISTS esign.looks (account_id text PRIMARY KEY, accent_color text, logo bytea, logo_width integer, logo_height integer);
+    CREATE TABLE IF NOT EXISTS esign.looks (account_id text PRIMARY KEY, accent_color text, logo bytea, logo_width integer, logo_height integer, changed_at timestamptz, changed_by text);
     ALTER TABLE esign.looks ENABLE ROW LEVEL SECURITY;
     ALTER TABLE esign.looks FORCE ROW LEVEL SECURITY;
     DROP POLICY IF EXISTS account_isolation ON esign.looks;

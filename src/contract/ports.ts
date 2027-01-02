@@ -104,10 +104,9 @@ export interface EmailMessage {
   subject: string;
   text: string;
   html: string;
-  /** The logo of the sender, which `html` shows as `cid:` with `LOGO_CID`. It travels inside the email, because mail programs block pictures from elsewhere. */
+  /** The logo of the sender, which `html` shows as `cid:` with the `logoCid` of this message. It travels inside the email, because mail programs block pictures from elsewhere. */
   logo?: Uint8Array;
 }
-export const LOGO_CID = 'logo@sender';
 
 export interface Mailer {
   /** Resolves when the message is accepted. Rejects when it should be retried. */
@@ -368,8 +367,8 @@ export interface AccountTx {
   renameAccount(name: string): Promise<void>;
   /** Without the picture, which is only read when somebody asks for it. */
   getLook(): Promise<StoredLook | null>;
-  saveAccentColor(accentColor: string | null): Promise<void>;
-  saveLogo(logo: RedrawnLogo | null): Promise<void>;
+  saveAccentColor(accentColor: string | null, apiKeyId: string): Promise<void>;
+  saveLogo(logo: RedrawnLogo | null, apiKeyId: string): Promise<void>;
   readLogo(): Promise<Uint8Array | null>;
   /** The id of the customer's account this account's software calls `reference`. */
   findCustomer(reference: string): Promise<string | null>;
@@ -694,10 +693,10 @@ export interface SigningService {
   openFiles(requestId: string, token: string): Promise<FilesView>;
   readSignedFile(requestId: string, token: string, file: SignedFile): Promise<FileDownload>;
 
-  /** Worker entry points. Each is safe to run again after a crash. */
-  runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>, signal?: AbortSignal): Promise<void>;
+  /** Worker entry points. Each is safe to run again after a crash. From the second of `tries` on, an email goes without the logo. */
+  runInviteSigner(job: Extract<Job, { kind: 'invite_signer' }>, signal?: AbortSignal, tries?: number): Promise<void>;
   runRemindSigner(job: Extract<Job, { kind: 'remind_signer' }>, signal?: AbortSignal): Promise<void>;
-  runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal): Promise<void>;
+  runNotifyOutcome(job: Extract<Job, { kind: 'notify_outcome' }>, signal?: AbortSignal, tries?: number): Promise<void>;
   runFinalise(job: FinaliseJob, signal?: AbortSignal): Promise<void>;
   expireDue(limit: number): Promise<number>;
   /** Puts due reminders into the queue. Returns how many. */

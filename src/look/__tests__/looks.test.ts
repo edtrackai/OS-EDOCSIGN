@@ -62,7 +62,7 @@ test.skipIf(!databaseUrl)('each customer of a product has a look of its own, and
     expect(await t.logo(`/link/sign/${links[0]!.id}/logo`, links[0]!.token)).toBe(404);
     expect(await t.view('/link/sign/' + links[0]!.id, links[0]!.token)).not.toHaveProperty('look');
     expect((await t.kept(sides[1]!.id)).equals(pictures[1]!)).toBe(true);
-    expect(await sides[1]!.client.getLook()).toEqual({ accentColor: '#123451', logo: { width: 40, height: 20 } });
+    expect(await sides[1]!.client.getLook()).toMatchObject({ accentColor: '#123451', logo: { width: 40, height: 20 } });
   } finally { await t.close(); }
 }, 60_000);
 
@@ -125,7 +125,9 @@ test.skipIf(!databaseUrl)('takes only a small PNG, and only from a key that stil
       const response = await fetch(t.f.config.baseUrl + '/v1/account/look/logo', { method: 'PUT', headers: { authorization: 'Bearer ' + key.plaintext, 'content-type': type, ...headers }, body: typeof body === 'string' ? body : Buffer.from(body) });
       return [response.status, await response.json()] as [number, any];
     };
-    expect(await put(picture(1))).toEqual([200, { accentColor: null, logo: { width: 40, height: 20 } }]);
+    const start = Date.now(), { changedAt, ...first } = (await put(picture(1)))[1];
+    expect(first).toEqual({ accentColor: null, logo: { width: 40, height: 20 }, changedByApiKeyId: key.apiKeyId });
+    expect(Math.abs(Date.parse(changedAt) - start)).toBeLessThan(60_000);
     const before = await t.kept(accountId);
     for (const [body, type, path, headers] of [[picture(2), 'image/jpeg', 'Content-Type'], ['<svg/>', 'image/svg+xml', 'Content-Type'], ['<svg/>', 'image/png', 'logo'], [Buffer.alloc(200_001), 'image/png', 'logo'], [Buffer.alloc(0), 'image/png', 'logo'],
       [drawPng(601, 2, () => [0, 0, 0, 255]), 'image/png', 'logo'], [picture(2), 'image/png', 'Content-Encoding', { 'content-encoding': 'gzip' }]] as [Uint8Array | string, string, string, Record<string, string>?][]) {
@@ -147,13 +149,21 @@ test.skipIf(!databaseUrl)('migrating again keeps every look, and adds the table 
   const t = await setting();
   try {
     const { client, accountId } = await t.f.account(t.service);
-    await client.saveLogo(picture(1)); await client.saveLook('#174A80');
-    const before = await t.kept(accountId);
+    const own = await client.saveLogo(picture(1)), later = await client.saveLook('#174A80');
+    expect(later.changedByApiKeyId).toBe(own.changedByApiKeyId);
+    expect(Date.parse(later.changedAt!)).toBeGreaterThan(Date.parse(own.changedAt!));
+    // Another key that takes the logo away is the last one then.
+    const second = await t.service.keys.createKey({ accountId, label: 'Second', scopes: ['look:manage'], expiresAt: null });
+    await createClient({ baseUrl: t.f.config.baseUrl, apiKey: second.plaintext }).deleteLogo();
+    expect(await client.getLook()).toMatchObject({ logo: null, changedByApiKeyId: second.apiKeyId });
+    await client.saveLogo(picture(1));
+    const look = await client.getLook(), before = await t.kept(accountId);
     await migrate(t.admin, t.f.db.role);
-    expect(await client.getLook()).toEqual({ accentColor: '#174a80', logo: { width: 40, height: 20 } });
+    expect(look).toMatchObject({ accentColor: '#174a80', logo: { width: 40, height: 20 } });
+    expect(await client.getLook()).toEqual(look);
     expect((await t.kept(accountId)).equals(before)).toBe(true);
     await t.admin.query('DROP TABLE esign.looks');
     await migrate(t.admin, t.f.db.role);
-    expect(await client.getLook()).toEqual({ accentColor: null, logo: null });
+    expect(await client.getLook()).toEqual({ accentColor: null, logo: null, changedAt: null, changedByApiKeyId: null });
   } finally { await t.close(); }
 }, 60_000);

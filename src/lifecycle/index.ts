@@ -2,9 +2,9 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { isDeepStrictEqual } from 'node:util';
 import { contacted, evidenceTime, isCompletionFailed, nextReminder, senderStatement, type ContactRecord } from './evidence-state.js';
 import { lookColours } from '../look/colours.js';
-import { mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
+import { logoCid, mailDiagnostic, MailDeliveryError, type CancellableMailer } from '../mail/index.js';
 import {
-  EsignError, ID_PREFIX, LIMITS, LOGO_CID, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
+  EsignError, ID_PREFIX, LIMITS, canBeSeen, SENDER_CONFIRMATION, signerConsent, asksSigners, nameDifferenceStatement, SavePlacementSchema, PreviewAnswersSchema,
   pageUrl, CreateSignatureRequestSchema, PlacementInputSchema, SubmitSignatureSchema, DeclineSchema,
   VoidRequestSchema, ChangeRemindersSchema, ListRequestsQuerySchema, OfficeDraftSchema, CreateRequestFromTemplateSchema, OfficeTemplateDraftSchema, OfficeSendSchema, DocumentSchema, ProofSchema, ProofPayloadSchema, SignedFileSchema,
 } from '../contract/index.js';
@@ -39,9 +39,9 @@ export interface Dependencies {
   ids: IdGenerator; logger: Logger; linkKey: string | Uint8Array; baseUrl: string; accountStorageBytes?: number; accountEmailsPerDay?:number; proofSigner:ProofSigner; pdfSigner?:PdfSigner;
 }
 export type AtomicSigningService = Omit<SigningService,'runInviteSigner'|'runRemindSigner'|'runNotifyOutcome'|'runFinalise'> & {
-  runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal):Promise<void>;
+  runInviteSigner(job:Extract<Job,{kind:'invite_signer'}>,signal?:AbortSignal,tries?:number):Promise<void>;
   runRemindSigner(job:Extract<Job,{kind:'remind_signer'}>,signal?:AbortSignal):Promise<void>;
-  runNotifyOutcome(job:Extract<Job,{kind:'notify_outcome'}>,signal?:AbortSignal):Promise<void>;
+  runNotifyOutcome(job:Extract<Job,{kind:'notify_outcome'}>,signal?:AbortSignal,tries?:number):Promise<void>;
   runFinalise(job:FinaliseJob,signal?:AbortSignal):Promise<void>;
   recordCompletionFailed(job:FinaliseJob):Promise<void>;
   uploadDocument(caller:Caller,input:{filename:string;bytes:Uint8Array},answer?:import('../store/index.js').UploadAnswer):Promise<Document>;
@@ -386,11 +386,14 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       return {colours:look?.accentColor?lookColours(look.accentColor):null,logo:png?{png,...look!.logo!}:null};
     });}catch(error){logger.warn('look_unavailable',{requestId:r.request.id,error});return {colours:null,logo:null};}
   };
-  const mail = async(r:StoredRequest,s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel='Open the document to sign',signal?:AbortSignal) => {
-    const {colours,logo}=await lookOf(r);
+  const mail = async(r:StoredRequest,s:Signer,messageId:string,subject:string,text:string,url?:string,linkLabel='Open the document to sign',signal?:AbortSignal,tries=1) => {
+    const {colours,logo:own}=await lookOf(r);
+    // The picture may be why the first try failed, also when the server only said "later" or hung up. The email matters more.
+    // A logo never stands alone either, also when the stored name has nothing in it that can be seen.
+    const logo=tries===1&&canBeSeen(r.request.senderName)?own:null;
     // Mail programs need tables and sizes in the tags. The name stands next to the logo, also where pictures are blocked.
     const scale=logo&&Math.min(1,168/logo.width,44/logo.height);
-    const top=logo&&scale?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td><img src="cid:'+LOGO_CID+'" alt="" width="'+Math.round(logo.width*scale)+'" height="'+Math.round(logo.height*scale)+'" style="display:block"></td>'+
+    const top=logo&&scale?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td><img src="cid:'+logoCid(messageId)+'" alt="" width="'+Math.round(logo.width*scale)+'" height="'+Math.round(logo.height*scale)+'" style="display:block"></td>'+
       '<td style="padding-left:12px">'+escapeHtml(r.request.senderName)+'</td></tr></table>':'';
     const link=(address:string)=>colours?'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="'+colours.button+'" style="background:'+colours.button+';border:1px solid '+colours.light+';border-radius:5px">'+
       '<a href="'+address+'" style="display:inline-block;padding:10px 18px;color:'+colours.buttonText+';font-weight:bold;text-decoration:none">'+escapeHtml(linkLabel)+'</a></td></tr></table>':
@@ -878,7 +881,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       if(revision!==(r.placementRevision??0))throw new EsignError('placement_changed');
       await changePlacement(tx,r,placement,{reason:'Placement link'});return refreshPlacement(tx,r);
     },true),
-    runInviteSigner: (j,signal)=>worker(j,async()=>{
+    runInviteSigner: (j,signal,tries=1)=>worker(j,async()=>{
       signal?.throwIfAborted();
       const invitation=await store.forAccount(j.accountId,async tx=>{
         const r=await tx.getRequest(j.requestId);
@@ -922,7 +925,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       let failure:MailDeliveryError|undefined;
       try {
         await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}`,
-          invitationSubject(r),invitationText(r),url,undefined,signal);
+          invitationSubject(r),invitationText(r),url,undefined,signal,tries);
       } catch(error) { failure=mailDiagnostic(error); }
       await store.forAccount(j.accountId,async tx=>{
         const current=await tx.lockRequest(j.requestId);
@@ -966,7 +969,8 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
       try{
         await mail(r,s,`${r.request.id}.${s.id}.${j.linkGeneration}.r${j.number}`,'Reminder: '+invitationSubject(r),
           invitationText(r).trimEnd()+`\nYou can sign it until ${spokenTime.format(new Date(r.request.expiresAt!))} UTC.\nYou do not want to sign? You can decline on the same page, then the reminders stop.`,
-          pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal);
+          // Each try has a job of its own. After one that failed, the logo stays out, as with the other emails.
+          pageUrl(baseUrl,'sign',r.request.id,token(r,s.id,j.linkGeneration)),undefined,signal,secret(r,s).reminder!.tries-secret(r,s).reminder!.sent);
       }catch(error){
         logger.warn('reminder_not_accepted',{requestId:r.request.id,error:mailDiagnostic(error)});
         return;
@@ -982,7 +986,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         await tx.updateRequest(current);
       });
     }),
-    runNotifyOutcome: (j,signal)=>worker(j,async()=>{
+    runNotifyOutcome: (j,signal,tries=1)=>worker(j,async()=>{
       signal?.throwIfAborted();
       const outcome=await store.forAccount(j.accountId,async tx=>{
         const r=await tx.lockRequest(j.requestId);
@@ -1034,7 +1038,7 @@ export function createSigningService({store,blobs,pdf,mailer,clock,ids,logger,li
         if(linkAvailable&&!url)throw new EsignError('unavailable');
         const body=completed?text+' '+(linkAvailable?'Download your signed files using the link below by '+sec.filesTokenExpiresAt+'.':'The 90-day download link has expired. Please contact the sender for a copy.')+
           `\nSealed PDF SHA-256: ${r.request.hashes.sealed}\nCertificate SHA-256: ${r.request.hashes.certificate}`:text;
-        await mail(r,s,messageId,'Signature request update',body,url,'Download your signed files',signal);
+        await mail(r,s,messageId,'Signature request update',body,url,'Download your signed files',signal,tries);
         await store.forAccount(j.accountId,async tx=>{
           const current=await tx.lockRequest(j.requestId);
           const signer=current?.request.signers.find(person=>person.id===j.signerId);

@@ -417,7 +417,8 @@ curl -X PUT https://signing.example.com/v1/account/look/logo \
 - Transparent parts are filled with white, or with a dark colour when the logo is easier to see on that. The same picture is used on light and dark screens.
 - Every colour can be used. Buttons have exactly that colour, with black or white letters. Links and lines get a darker or lighter tone of it where it would be hard to read.
 - The logo stands next to the name of the sender and never replaces it. Warnings, mistakes and the words that people agree to look the same for everybody, and the finished PDF and its certificate never have the logo.
-- A page or an email without its logo still works. Whoever sees a page sees only the logo of the account that sent it.
+- `GET /v1/account/look` also says when the logo or the colour was last changed, and with which key.
+- A page or an email without its logo still works. An email that could not be delivered at the first try goes without it. Whoever sees a page sees only the logo of the account that sent it.
 - `{"accentColor":null}` takes the colour away, and `DELETE /v1/account/look/logo` the logo.
 
 ### Templates
