@@ -584,7 +584,7 @@ pg_restore --exit-on-error --dbname="$RESTORE_ADMIN_DATABASE_URL" "$backup_file"
 ```
 
 Use a separate private `.env.restore` with the restricted `DATABASE_URL` for the restored database and the original service keys. Store the restored migration connection separately in `.env.restore.admin`, containing only `ADMIN_DATABASE_URL`.
-Set a different `PORT` and matching loopback `BASE_URL` in `.env.restore` for the isolated trial. Before starting it, isolate mail and webhook delivery from real recipients (restored pending jobs may send emails or webhooks). Test migration, then start with the restricted database connection:
+Set a different `PORT` and matching loopback `BASE_URL` in `.env.restore` for the isolated trial. Before starting it, isolate mail and webhook delivery from real recipients (restored pending jobs may send emails or webhooks, and so may reminders that became due since the backup, one for each person). Test migration, then start with the restricted database connection:
 
 ```sh
 node --env-file=.env.restore --env-file=.env.restore.admin dist/index.js migrate
@@ -601,12 +601,14 @@ Run `pnpm install --frozen-lockfile`, `pnpm build` and the documented migration
 command using the private administrative connection. Restart with the restricted
 application role and check `/readyz`, a sample signing, and file verification.
 Version 0.1.0 uses database version 3, versions 0.2.0 and 0.2.1 use version 4, version
-0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, and versions from 0.8.0 on use version 7. The migration keeps all documents, requests, signatures and evidence, and runs as one
+0.3.0 uses version 5, versions 0.4.0 to 0.7.0 use version 6, versions 0.8.0 to 0.10.0 use version 7, and versions from 0.11.0 on use version 8. The migration keeps all documents, requests, signatures and evidence, and runs as one
 step: it either finishes or changes nothing.
 An empty or outdated schema will be refused at startup. If the upgrade fails,
 restore the pre-upgrade backup into a separate database before using the earlier
 release. Do not attempt to downgrade a migrated live schema.
-No version before 0.8.0 starts with its database. They would let somebody sign without the answers they were asked for. That is only checked when
+No version before 0.11.0 starts with its database, because they do not know reminders: a new link from them would leave the time of the next reminder as it was.
+Documents that were sent before get no reminders until somebody asks for them.
+No version before 0.8.0 starts with the database of 0.8.0. They would let somebody sign without the answers they were asked for. That is only checked when
 a service starts, so stop every old instance before you run the migration.
 An old instance that is left running can still let somebody sign without the answers, and then finishes that document for good without them,
 in the PDF and on its certificate. It leaves alone what was signed in version 0.8.0 with boxes to fill in: those documents wait until an instance of 0.8.0 runs.

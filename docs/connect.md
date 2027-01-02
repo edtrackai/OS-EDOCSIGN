@@ -228,6 +228,7 @@ Add `start` when your server asks for the link. It names one document, in one of
 | `signers` | Everybody who signs, complete, or nobody at all: then the person says who signs. |
 | `placement` | Where they sign, and what they fill in themselves. Without it, a page for the signatures is added at the end. |
 | `title`, `message`, `expiresInDays`, `senderName` | Optional, but a PDF needs its `title`. `senderName` is the name of the account when you leave it out. |
+| `remindEveryDays` | Reminds people who have not signed every so many days (1 to 30), at most 5 times. Without it, as the template says, and otherwise never. The person sees it before sending and can change it. |
 
 **What happens when something is wrong.** A mistake in your software is refused at once, and `issues` in the answer has the path, for
 example `start.values.rent`: a template or PDF that does not exist, a role or blank the template does not have, or a date or

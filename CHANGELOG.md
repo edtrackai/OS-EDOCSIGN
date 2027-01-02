@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0
+
+- **Run `migrate` when you upgrade, and stop every old instance first.** The database changes from version 7 to 8. Everything that exists is kept. Earlier versions do not start with it any more, because they do not know reminders.
+- Automatic reminders. Whoever has not signed gets the invitation again every few days, with "Reminder:" in front, the same link and the date until which it can be signed. At most 5 for each person, and none in the last 12 hours.
+- In the office screens the last step before sending has one choice: never, every 2 or 3 days, or every week. It starts with every 3 days for a document that somebody makes by hand. A sent document shows when the next reminder goes out, with a button to stop or start them.
+- In the API, `remindEveryDays` when a request is made, also from a template and in the `start` of an office session. A template can have its own. `PUT /v1/signature-requests/{requestId}/reminders` changes or stops them later, and the request shows `reminders`.
+- Invitations go first: reminders leave room in the daily email allowances of the account and of each address.
+- The evidence and the certificate have each reminder that the mail server accepted.
+- Without the new field nothing changes. Requests that are on their way get no reminders until somebody asks for them, and every answer stays as it was.
+
 ## 0.10.0
 
 - Put it on a server with one script. `server/osedocsign.sh install` needs only Docker on a Linux server. It asks a few questions, checks the mail account, makes the keys, and starts the service with its database and an HTTPS certificate, or behind a web server that is there already.

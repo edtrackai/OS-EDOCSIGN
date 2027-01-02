@@ -18,7 +18,7 @@ Not included:
 
 - Signer identity checks, multi-factor signer authentication, witnessing or notarisation.
 - Its own sign-in, or screens for operators. Your software signs people in and opens the office screens for them; operators use the command line.
-- Automatic reminders or bulk sending. The caller can resend individual requests.
+- Bulk sending, and reminders by text message. Reminders go out by email.
 - Languages other than English.
 - The certificate for a [digital signature inside the PDFs](docs/operators.md#a-digital-signature-inside-the-finished-pdfs). You can set one of your own; whether Adobe Reader and other programs trust it depends on who issued it.
 - Sender-facing webhook delivery-failure reports. Failed deliveries are visible to the operator through logs only.
@@ -305,7 +305,7 @@ The additional browser-test.mjs journey checks exact PDF mark positions, reading
 | `DATABASE_ALLOW_INSECURE` | false; true explicitly permits remote `sslmode=disable` or `sslmode=no-verify` |
 | `PORT` | 3000 |
 | `ACCOUNT_STORAGE_MB` | 5120 MiB; zero disables the limit |
-| `ACCOUNT_EMAILS_PER_DAY` | 1000 invitation emails per account per UTC day; zero prevents sending invitations |
+| `ACCOUNT_EMAILS_PER_DAY` | 1000 invitation emails per account per UTC day; zero prevents sending invitations. Reminders use at most nine tenths of it |
 
 Invalid required settings fail at startup. Remote SMTP uses TLS with certificate verification (implicit TLS on port 465, STARTTLS otherwise). An unreachable, empty or outdated database fails
 startup too. DATABASE_URL diagnostics distinguish an unreachable database, refused sign-in, missing initial setup and an older schema. For missing or older schemas, run the migration with the admin role. SMTP
@@ -343,6 +343,7 @@ The following are the machine endpoints. Braces mark path parameters.
 | `POST /v1/signature-requests/{requestId}/placement-session` | requests:write |
 | `POST /v1/signature-requests/{requestId}/send` | requests:write |
 | `POST /v1/signature-requests/{requestId}/resend` | requests:write |
+| `PUT /v1/signature-requests/{requestId}/reminders` | requests:write |
 | `POST /v1/signature-requests/{requestId}/void` | requests:write |
 | `GET /v1/signature-requests/{requestId}/evidence` | requests:read |
 | `GET /v1/signature-requests/{requestId}/files/{file}` | requests:read |
@@ -378,6 +379,21 @@ The following are the machine endpoints. Braces mark path parameters.
 | `GET /readyz` | public database readiness |
 | `GET /openapi.json` | public API description |
 
+### Reminders
+
+People forget. With `remindEveryDays` (1 to 30) when you make a request, everybody whose turn it is and who has not signed gets
+the invitation again every so many days, with "Reminder:" in front, the same link and the date until which it can be signed.
+Without the field nobody is reminded. The office screens suggest every 3 days for a document that somebody makes by hand.
+
+- Each person gets at most 5 for a request, counted from their own invitation. None goes out in the last 12 hours before the end, or after somebody signed or declined, or after the request was cancelled.
+- `PUT /v1/signature-requests/{requestId}/reminders` with `{ "everyDays": 3 }` starts or changes them, for a draft or a request in progress, and `{ "everyDays": null }` stops them. A change counts from that moment. The same value again changes nothing.
+- The request then has `reminders`: `everyDays`, how many were `sent` to all people together, and `nextAt`, the next one that is planned. It is `null` after you stopped them. A request that never had reminders does not have the field.
+- A resend makes new links and starts the days again, but not the 5. A reminder never makes a new link.
+- When the service was off, a reminder that is late is sent once, and the next one is counted from then.
+- Invitations go first. A reminder waits a day when its address already got 16 emails on that UTC day, or the account used nine tenths of its allowance. It also waits a day when the mail server refuses it.
+- Each reminder that the mail server accepted is in the evidence and on the certificate. There is no webhook for it.
+- After a crash at the wrong moment, one reminder can come twice, a day apart.
+
 ### Templates
 
 A template is a PDF that was set up once: the roles, for example landlord and tenant, the order in which they sign, the
@@ -401,7 +417,7 @@ To send it, call `POST /v1/signature-requests/from-template` with a key that has
 ```
 
 - Every role needs exactly one person. With `send: false` the result is a draft like any other. The sender confirmation is needed each time; a template never stores it.
-- `title`, `message` and `expiresInDays` come from the template unless you give others.
+- `title`, `message`, `expiresInDays` and `remindEveryDays` come from the template unless you give others. `"remindEveryDays": null` reminds nobody, whatever the template says.
 - The boxes are only for the roles. To add `extraPeople` to a template with boxes, also set `signaturePage: true`. All boxes are then left out and everybody signs on a page added at the end.
 - `reference` is your own name for the template. It is unique in the account and can never be changed. When one key serves many customers, each customer has templates of their own, and the same reference can name one in each.
 - A change makes a new version with `POST /v1/templates/{templateId}/versions`. Send the version you changed as `baseVersion`; the answer is `template_changed` if somebody else saved in the meantime. Versions are permanent, and the request, its evidence and the certificate name the one that was used.
@@ -559,7 +575,7 @@ The `create-key` command accepts an optional expiry date after the scopes (YYYY-
 - `GET /openapi.json` allows 60 calls per minute for each address. Send back its `ETag` in `If-None-Match` to ask only whether it changed.
 - Per minute, API authentication allows 3000 calls per address, 120 per key and 30 failed key checks per address. A product's key (`accounts:manage`) may make 120 calls for each customer and 600 in total, and have five uploads at a time. Confirming office sessions has limits of its own: 600 calls for each customer and 1200 for a key. Link routes allow 120 calls per address and 60 per address and request pair. IPv6 addresses are grouped by /64.
 - In the office screens each session may make 240 calls per minute, and refused attempts are limited to 1200 per address. Each person may upload one file at a time, download three, and have eight answers on the way. At most two of an account's three upload places and six of the service's eight go to the office screens, so software with an API key always finds a place; the screens wait their turn. An upload there has five minutes, and ends after 20 seconds without data. The storage and email allowances are shared by everybody in the account.
-- Invitations and resends count against daily email allowances (default 1000 per account, 20 per recipient), reset on the UTC date. Wait at least 60 seconds before resending.
+- Invitations, resends and reminders count against daily email allowances (default 1000 per account, 20 per recipient), reset on the UTC date. Wait at least 60 seconds before resending.
 - Uploads allow 8 in progress per service and 3 per account. Busy uploads and downloads return HTTP 503 with `Retry-After`.
 - Stored files are never deleted automatically. Operators must monitor disk space and are responsible for database backups, secure deployment, data retention and privacy.
 - The service keeps both the exact uploaded file and a clean presented PDF (up to 25 MiB). The uploaded file hash identifies the exact input bytes. The presented hash identifies the PDF made available for download to signers and the bytes used as the basis for sealing. The certificate records both hashes and the sealed-file hash. The service records release of the complete verified document for download immediately before yielding its last piece. This does not show that the signer received or read it.
@@ -614,7 +630,7 @@ of importance for your own use case:
    on one computer, with HTTPS and a daily backup on that same computer. Operators must copy backups to another
    computer, and arrange monitoring, disk capacity and recovery. Without the script they
    must also configure TLS and database backups.
-6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, automatic reminders, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
+6. Advanced workflows. Templates hold a fixed PDF with roles, signature boxes, blanks that are filled in before sending and boxes that signers fill in. Signers cannot choose one of several answers or attach a file, and there are no parts that come and go or amounts that are worked out. There is no bulk sending, delegation or approval roles. The API caller can resend invitations. Completed signers receive private file links.
 7. Language and accessibility. The interface is English only. There are no other UI languages or certified accessibility conformance. Names in scripts without a font are printed as character codes. See the untested environments listed near the top.
 
 
