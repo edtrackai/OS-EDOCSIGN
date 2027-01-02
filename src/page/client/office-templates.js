@@ -38,7 +38,7 @@ export function templateScreens({ call, enter, action, askFirst, load, text, whe
     if (t.message) { const line = text(parent, 'Message', t.message); line.className = 'transcript'; }
     text(parent, 'Days to sign', String(t.expiresInDays));
     const turns = turnsOf(t.roles);
-    element('h2', turns === 'together' ? 'They sign in any order' : 'They sign one after another', parent);
+    element('h2', t.roles.length === 1 ? 'Who signs' : turns === 'together' ? 'They sign in any order' : 'They sign one after another', parent);
     const roles = element('ul', undefined, parent);
     for (const role of orderOf(t.roles)) element('li', role.label + (turns === 'kept' ? ' – turn ' + role.order : ''), roles);
     element('h2', 'Where they sign', parent);

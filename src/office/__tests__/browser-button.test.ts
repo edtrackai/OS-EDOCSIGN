@@ -123,13 +123,17 @@ check('a PDF of the software opens the same way, and can be completed, corrected
   const page = await record('cleo');
   let office = await open(page, REPORT);
   await office.getByText('Person 1 needs a name.').waitFor();
-  await office.getByText('Chosen: handover-report.pdf').waitFor();
+  // The PDF is settled, so there is nothing else to choose, until the person wants an empty form.
+  await office.getByText('PDF file: handover-report.pdf').waitFor();
+  expect(await office.getByLabel('PDF file, up to 20 MB').count()).toBe(0);
+  expect(await office.getByRole('combobox', { name: 'From a template' }).count()).toBe(0);
   await b.shot(page, 'g4-own-pdf');
   await b.fill(office, ['Terry Tenant', 'cleo-tenant@example.com']);
   await press(office, 'Next: where they sign');
   await press(office, 'Add a signature page at the end');
   await ready(office);
   expect(await all('Handover report')).toHaveLength(1);
+  await office.getByRole('heading', { name: 'Who signs' }).waitFor();
 
   // A complete record. It is another document, because the data changed.
   b.record.tenant = { name: 'Terry Tenant', email: 'cleo-tenant@example.com' };
@@ -181,8 +185,21 @@ check('the boxes of the software stay when the person has to change something', 
   await press(office, 'Next: where they sign');
   await press(office, 'Save boxes');
   await ready(office);
+  await office.getByRole('heading', { name: 'They sign one after another' }).waitFor();
   for (const line of ['Box 1: Bo Buyer – signature, page 1', 'Box 2: Bo Buyer – name, page 1', 'Box 3: Sam Seller – signature, page 1']) await office.getByText(line).waitFor();
   expect((await all('Order 17'))[0]!.signers.map(({ key, order }) => [key, order])).toEqual([['buyer', 1], ['seller', 2]]);
+  await page.close();
+});
+
+check('the person can put the prepared PDF aside and start with an empty form', async () => {
+  Object.assign(b.record, { tenant: { name: '', email: '' } });
+  const page = await record('gus'), office = await open(page, REPORT);
+  await office.getByText('This document comes from your software.').waitFor();
+  await press(office, 'Start with an empty form');
+  await office.getByLabel('PDF file, up to 20 MB').waitFor();
+  await office.getByRole('combobox', { name: 'From a template' }).waitFor();
+  expect(await office.getByLabel('Title').inputValue()).toBe('');
+  expect(await office.getByText('handover-report.pdf').count()).toBe(0);
   await page.close();
 });
 

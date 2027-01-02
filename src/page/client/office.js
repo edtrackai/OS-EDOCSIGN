@@ -313,7 +313,7 @@ function newDocument(draft) {
   // Leaving the screen before stores what was typed there, so this comes first.
   enter(draft ? 'Change the details' : 'New document', draft ? 'Nothing is sent until the last step.' : unfinished?.fromStart ? 'Complete what is missing. You see the finished document before anything is sent.' : 'Choose a PDF and say who has to sign it. Nothing is sent until the last step.');
   let note;
-  const choice = !draft && !unfinished?.template && element('div', undefined, content);
+  const choice = !draft && !unfinished?.template && !unfinished?.fromStart && element('div', undefined, content);
   if (!draft) {
     if (unfinished?.template) {
       note = element('div', undefined, content); note.className = 'actions';
@@ -331,14 +331,16 @@ function newDocument(draft) {
   const about = element('section', undefined, form);
   element('h2', '1. The document', about);
   const { template } = draft, fixed = template ? template.roles.length : 0;
-  const file = control(template ? element('div') : about, 'PDF file, up to 20 MB', 'input', 'file');
+  // The PDF of a template or of the software is the one that is sent.
+  const given = template ? template.filename : draft.fromStart ? draft.filename : '';
+  const file = control(given ? element('div') : about, 'PDF file, up to 20 MB', 'input', 'file');
   file.accept = 'application/pdf,.pdf';
-  if (template) text(about, 'PDF file', template.filename);
-  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : draft.filename ? 'Chosen: ' + draft.filename : '', about);
+  if (given) text(about, 'PDF file', given);
+  const chosen = element('p', draft.file ? 'Chosen: ' + draft.file.name : draft.replaces ? 'The PDF stays the same unless you choose another one.' : '', about);
   const title = control(about, 'Title'); title.maxLength = 200; title.value = draft.title;
   file.addEventListener('change', () => {
     if (!file.files[0]) return;
-    draft.file = file.files[0]; draft.documentId = undefined; draft.fromStart = undefined; draft.uploadKey = crypto.randomUUID();
+    draft.file = file.files[0]; draft.documentId = undefined; draft.uploadKey = crypto.randomUUID();
     chosen.textContent = 'Chosen: ' + draft.file.name;
     if (!title.value.trim()) title.value = titleFrom(draft.file.name);
   });
@@ -421,7 +423,7 @@ function newDocument(draft) {
   if (choice) offerTemplates(choice, { draft, store });
   const problem = complaints();
   function fieldOf(error) {
-    if (!Array.isArray(error?.issues)) return /^document_/.test(error?.code) ? file : undefined;
+    if (!Array.isArray(error?.issues)) return /^document_/.test(error?.code) && file.isConnected ? file : undefined;
     const fields = { title, message, senderName: sender, expiresInDays: days };
     for (const { path = '' } of error.issues) {
       if (path.startsWith('values.') && texts.has(path.slice(7))) return texts.get(path.slice(7));
@@ -573,7 +575,7 @@ async function check(requestId, message = '') {
   const days = Math.round((Date.parse(request.expiresAt) - Date.parse(request.createdAt)) / 86_400_000);
   text(about, 'Days to sign', String(days));
   const signers = orderOf(request.signers), together = turnsOf(signers), ordered = together !== 'together';
-  element('h2', ordered ? 'They sign one after another' : 'They sign in any order', about);
+  element('h2', signers.length === 1 ? 'Who signs' : ordered ? 'They sign one after another' : 'They sign in any order', about);
   const people = element('ol', undefined, about);
   for (const signer of signers) element('li', signer.name + ' – ' + signer.email, people);
   for (const warning of request.warnings) element('p', (warning.code === 'value_printed_as_codes' ? 'The text for ' + (request.blanks?.find(each => each.key === warning.blank)?.label ?? warning.blank)
