@@ -1,0 +1,15 @@
+# For a self-made certificate that may sign documents and nothing else. Change the two names, then see "A digital
+# signature inside the finished PDFs" in docs/operators.md.
+[req]
+prompt = no
+string_mask = utf8only
+utf8 = yes
+distinguished_name = names
+x509_extensions = use
+[names]
+O = Example Ltd
+CN = Example Ltd documents
+[use]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature, nonRepudiation
+subjectKeyIdentifier = hash

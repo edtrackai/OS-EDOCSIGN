@@ -46,9 +46,10 @@ it('refuses a timestamp about something else, one that answers another question,
 });
 
 /** A timestamp made here, to say things that OpenSSL would not. */
-function homemade(nonce: Buffer, server: Identity, time = new Date()) {
-  const content = sequence(integer(1), oid('1.2.3.4.1'), children(readDer(timestampRequest(signature).bytes))[1]!.bytes, integer(7),
-    der(0x18, Buffer.from(time.toISOString().replace(/\D/g, '').slice(0, 14) + 'Z')), integer(nonce));
+function homemade(question: Buffer, server: Identity, time = new Date()) {
+  const [, imprint, nonce] = children(readDer(question));
+  const content = sequence(integer(1), oid('1.2.3.4.1'), imprint!.bytes, integer(7),
+    der(0x18, Buffer.from(time.toISOString().replace(/\D/g, '').slice(0, 14) + 'Z')), nonce!.bytes);
   const info = oid('1.2.840.113549.1.9.16.1.4'), sha256 = sequence(oid('2.16.840.1.101.3.4.2.1'));
   const attributes = setOf(sequence(OID.contentType, setOf(info)), sequence(OID.messageDigest, setOf(octets(createHash('sha256').update(content).digest()))));
   const inPlace = Buffer.from(attributes); inPlace[0] = 0xa0;
@@ -58,8 +59,8 @@ function homemade(nonce: Buffer, server: Identity, time = new Date()) {
 }
 
 it('refuses a server whose certificate is not for timestamps or was not valid at that time', async () => {
-  const { nonce } = timestampRequest(signature);
-  const accepted = (server: Identity, time?: Date) => readTimestamp(homemade(nonce, server, time), signature, nonce);
+  const { nonce, bytes } = timestampRequest(signature);
+  const accepted = (server: Identity, time?: Date) => readTimestamp(homemade(bytes, server, time), signature, nonce);
   await accepted(clock);
   await expect(accepted(identity('Not a clock'))).rejects.toThrow('No certificate fits');
   await expect(accepted(identity('Old clock', { kind: 'timestamps', from: -20, to: -10 }))).rejects.toThrow('No certificate fits');
@@ -106,5 +107,17 @@ it('refuses a time at which the signing certificate was not valid', async () => 
   try {
     const signer = signerFor([identity('Example seal', { from: 2, to: 20 })], { timestampUrl: server.url });
     await expect(signer.trial()).rejects.toMatchObject({ cause: { code: 'EPDF_TIMESTAMP_ANSWER' } });
+  } finally { await server.close(); }
+});
+
+it('refuses a time that is far from the clock of the service, in both directions', async () => {
+  const steady = identity('Steady clock', { kind: 'timestamps', from: -500, to: 500 }), minute = 60_000;
+  let away = 0;
+  const server = await serveOnce((_, body, response) => response.end(homemade(body, steady, new Date(Date.now() + away))));
+  try {
+    const signer = signerFor([identity('Example seal', { from: -500, to: 500 })], { timestampUrl: server.url });
+    for (away of [0, -9 * minute, 9 * minute]) await signer.trial();
+    for (away of [-11 * minute, 11 * minute, -200 * 1440 * minute, 400 * 1440 * minute])
+      await expect(signer.trial(), `${away} ms away`).rejects.toMatchObject({ cause: { code: 'EPDF_TIMESTAMP_ANSWER' } });
   } finally { await server.close(); }
 });

@@ -1,5 +1,6 @@
 import { createPrivateKey, X509Certificate, type KeyObject } from 'node:crypto';
 import type { Algorithm } from './cms.js';
+import { SELF_MADE, wrongUse } from './usage.js';
 
 export interface PdfSigningSettings {
   /** The signing certificate first, then the ones that vouch for it. */
@@ -27,6 +28,13 @@ function algorithmOf(certificate: X509Certificate): Algorithm {
   throw new Error('PDF_SIGNING_CERTIFICATE must be for an RSA key of 2048 to 8192 bits or an EC key on P-256 or P-384');
 }
 
+function assertMaySign(certificate: X509Certificate): void {
+  let wrong: string | undefined;
+  try { wrong = wrongUse(certificate.raw); }
+  catch { throw new Error('PDF_SIGNING_CERTIFICATE contains an extension that cannot be read'); }
+  if (wrong) throw new Error(`The first certificate in PDF_SIGNING_CERTIFICATE ${wrong}. Use one for signing documents. This makes a simple one: ${SELF_MADE}`);
+}
+
 function readCertificates(value: string): X509Certificate[] {
   const found = pem('PDF_SIGNING_CERTIFICATE', value).match(PEM_CERTIFICATE) ?? [];
   let certificates: X509Certificate[];
@@ -39,6 +47,7 @@ function readCertificates(value: string): X509Certificate[] {
     if (!subject.checkIssued(issuer) || !subject.verify(issuer.publicKey))
       throw new Error('PDF_SIGNING_CERTIFICATE must have the signing certificate first, and after each certificate the one that issued it');
   }
+  assertMaySign(certificates[0]!);
   return certificates;
 }
 

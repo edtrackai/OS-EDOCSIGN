@@ -15,14 +15,14 @@ const name = (text: string) => sequence(
   setOf(sequence(oid('2.5.4.3'), der(0x0c, Buffer.from(text)))));
 const time = (date: Date) => der(0x18, Buffer.from(date.toISOString().replace(/\D/g, '').slice(0, 14) + 'Z'));
 const days = (count: number) => new Date(Date.now() + count * 86_400_000);
-const extension = (id: string, value: Buffer) => sequence(oid(id), der(0x01, Buffer.from([0xff])), octets(value));
+export const extension = (id: string, value: Buffer) => sequence(oid(id), der(0x01, Buffer.from([0xff])), octets(value));
 const CERTIFICATE_SIGNATURE = { RS256: sequence(oid('1.2.840.113549.1.1.11'), NULL), ES256: ALGORITHMS.ES256.signature, ES384: ALGORITHMS.ES384.signature };
 
-export function identity(subject: string, options: { algorithm?: Algorithm; bits?: number; issuer?: Identity; from?: number; to?: number; kind?: 'signing' | 'authority' | 'timestamps' } = {}): Identity {
+export function identity(subject: string, options: { algorithm?: Algorithm; bits?: number; issuer?: Identity; from?: number; to?: number; kind?: 'signing' | 'authority' | 'timestamps'; extensions?: Buffer[] } = {}): Identity {
   const { algorithm = 'ES256', bits, issuer, from = -1, to = 365, kind = 'signing' } = options;
   const { publicKey, privateKey } = newKey(algorithm, bits), by = issuer ?? { key: privateKey, algorithm };
   const issuerName = issuer ? Buffer.from(issuer.certificate.raw) : undefined;
-  const extensions = [
+  const extensions = options.extensions ?? [
     extension('2.5.29.19', kind === 'authority' ? sequence(der(0x01, Buffer.from([0xff]))) : sequence()),
     // An authority signs certificates, everybody else signs contents and stands by it.
     extension('2.5.29.15', der(0x03, kind === 'authority' ? Buffer.from([1, 0x06]) : Buffer.from([6, 0xc0]))),

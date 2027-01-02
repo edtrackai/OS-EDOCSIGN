@@ -13,7 +13,7 @@ const verifyInBackground = promisify<string, Uint8Array, VerifyKeyObjectInput, U
 
 const CALL_TIMEOUT_MS = 15_000;
 const SIGNER_ANSWER_BYTES = 16 * 1024, TIMESTAMP_ANSWER_BYTES = 32 * 1024, TIMESTAMP_BYTES = 16 * 1024;
-const DAY = 86_400_000;
+const DAY = 86_400_000, CLOCK_DIFFERENCE_MS = 10 * 60_000;
 
 /** What the log names, so that the operator knows what to repair. The codes are explained in docs/operators.md. */
 const PROBLEMS = {
@@ -116,8 +116,8 @@ export function createPdfSigner({ certificates, algorithm, signer, timestampUrl 
     const answer = await ask(url, { 'content-type': 'application/timestamp-query', accept: 'application/timestamp-reply' }, question.bytes, TIMESTAMP_ANSWER_BYTES, timeoutMs, signal,
       { silent: 'EPDF_TIMESTAMP_UNREACHED', refused: 'EPDF_TIMESTAMP_REFUSED', unusable: 'EPDF_TIMESTAMP_ANSWER' });
     const { token, time } = await readTimestamp(answer, signature, question.nonce).catch(() => { throw problem('EPDF_TIMESTAMP_ANSWER'); });
-    // A time at which the certificate was not valid would spoil a good signature.
-    if (time < validFrom || time > validTo) throw problem('EPDF_TIMESTAMP_ANSWER');
+    // A wrong time would stay in the finished file for good, and one at which the certificate was not valid spoils the signature.
+    if (Math.abs(time - Date.now()) > CLOCK_DIFFERENCE_MS || time < validFrom || time > validTo) throw problem('EPDF_TIMESTAMP_ANSWER');
     return token;
   }
 
