@@ -12,6 +12,9 @@
 - The evidence and the certificate say when a person signed in here and how, by email code or by device. For connected software they say the same as before.
 - Connected software cannot use an id for a person that looks like the ones of these people: `mem_` and 26 letters or figures.
 - Nobody has tried this on a real iPhone, Android phone or Mac yet, only with the virtual device of Chrome.
+- The signing page says "Message from the sender:" before the words of the sender.
+- An answer to too many calls (429) now always says with `Retry-After` how long to wait.
+- The example programs give up an event only after a try has failed, also when they were off for days or the clock of the computer was wrong.
 
 ## 0.12.0
 
