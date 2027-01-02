@@ -842,15 +842,15 @@ function redrawLogo(value) {
     if (a >= 32) empty = false;
   });
   if (empty) logoIssue('This picture is empty. Use one that shows your logo.');
-  const ground = opaque ? 255 : groundFor(pixels, width, height);
+  const ground = opaque ? whiteGround : groundFor(pixels, width, height);
   const edge = opaque ? 0 : Math.ceil(height / 12), wide = width + 2 * edge, high = height + 2 * edge;
   const rows = [];
   let previous = Buffer.alloc(wide * 3);
   for (let y = 0; y < high; y++) {
-    const row = Buffer.alloc(wide * 3, ground);
+    const row = Buffer.alloc(wide * 3, Buffer.from(ground));
     for (let x = 0; x < width && y >= edge && y < edge + height; x++) {
       const from = ((y - edge) * width + x) * 4, a = pixels[from+3];
-      for (let i = 0; i < 3; i++) row[(x + edge) * 3 + i] = Math.round((pixels[from+i] * a + ground * (255 - a)) / 255);
+      for (let i = 0; i < 3; i++) row[(x + edge) * 3 + i] = Math.round((pixels[from+i] * a + ground[i] * (255 - a)) / 255);
     }
     rows.push(smallestRow(row, previous));
     previous = row;
@@ -864,20 +864,22 @@ function redrawLogo(value) {
 /** White, unless the outline of the logo is easier to see on dark. What lies inside the logo looks the same on both. */
 function groundFor(pixels, width, height) {
   const light = value => value <= 0.04045 * 255 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4;
-  const luminance = at => 0.2126 * light(pixels[at]) + 0.7152 * light(pixels[at+1]) + 0.0722 * light(pixels[at+2]);
+  const luminance = (from, at = 0) => 0.2126 * light(from[at]) + 0.7152 * light(from[at+1]) + 0.0722 * light(from[at+2]);
   const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  const dark = light(darkGround);
+  const dark = luminance(darkGround);
   const seen = (x, y) => x >= 0 && y >= 0 && x < width && y < height && pixels[(y * width + x) * 4 + 3] >= 128;
   let onWhite = 0, onDark = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
     if (!seen(x, y) || (seen(x-2, y) && seen(x+2, y) && seen(x, y-2) && seen(x, y+2))) continue;
     // More than twice the brightness is easy to see, and even more must not outweigh a part that cannot be seen at all.
-    const own = luminance((y * width + x) * 4);
+    const own = luminance(pixels, (y * width + x) * 4);
     onWhite += Math.min(2, contrast(own, 1)); onDark += Math.min(2, contrast(own, dark));
   }
-  return onDark > onWhite ? darkGround : 255;
+  return onDark > onWhite ? darkGround : whiteGround;
 }
-const darkGround = 0x20;
+const whiteGround = [255, 255, 255];
+/** The colour of our own pages on a dark screen, so that the logo has no visible edge there. */
+const darkGround = [0x20, 0x26, 0x2d];
 function pngPart(type, data) {
   const body = Buffer.concat([Buffer.from(type, 'latin1'), data]), part = Buffer.alloc(body.length + 8);
   part.writeUInt32BE(data.length, 0); body.copy(part, 4); part.writeUInt32BE(crc32(body), body.length + 4);

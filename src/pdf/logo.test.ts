@@ -46,11 +46,12 @@ it('reads every kind of PNG', async () => {
 
 it('fills what can be seen through with white, or with dark when the logo is easier to see on that', async () => {
   const ring = (...colour: [number, number, number]) => drawPng(60, 24, (x, y) => x > 4 && x < 55 && y > 4 && y < 19 && !(x > 20 && x < 40 && y > 9 && y < 14) ? [...colour, 255] : [0, 0, 0, 0]);
-  for (const [colour, ground] of [[[20, 30, 90], 255], [[255, 255, 255], 0x20], [[250, 240, 120], 0x20], [[220, 100, 0], 255], [[128, 128, 128], 255]] as const) {
+  const white = [255, 255, 255], dark = [0x20, 0x26, 0x2d];
+  for (const [colour, ground] of [[[20, 30, 90], white], [[255, 255, 255], dark], [[250, 240, 120], dark], [[220, 100, 0], white], [[128, 128, 128], white]] as const) {
     const made = read((await engine.redrawLogo(ring(...colour as [number, number, number]))).png);
     // A small edge of the same colour goes around it.
     expect([made.width, made.height]).toEqual([64, 28]);
-    expect([made.at(0, 0), made.at(32, 14), made.at(10, 10)], String(colour)).toEqual([Array(3).fill(ground), Array(3).fill(ground), [...colour]]);
+    expect([made.at(0, 0), made.at(32, 14), made.at(10, 10)], String(colour)).toEqual([[...ground], [...ground], [...colour]]);
   }
   // White letters inside a dark sign are easy to see on white too.
   const sign = drawPng(60, 24, (x, y) => x < 4 || x > 55 ? [0, 0, 0, 0] : x > 20 && x < 40 && y > 8 && y < 14 ? [255, 255, 255, 255] : [20, 30, 90, 255]);
